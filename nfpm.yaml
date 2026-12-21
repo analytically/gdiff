@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=https://nfpm.goreleaser.com/static/schema.json
+name: gdiff
+arch: "${GOARCH}"
+platform: linux
+version: "${VERSION}"
+version_schema: semver
+release: "1"
+section: utils
+priority: optional
+
+maintainer: "Mathias Bogaert <mathias.bogaert@gmail.com>"
+description: |
+  A fast terminal diff viewer for large changesets, AST-aware code review,
+  and agent-assisted workflows.
+homepage: https://github.com/analytically/gdiff
+license: MIT
+
+recommends:
+  - git
+
+overrides:
+  archlinux:
+    provides:
+      - gdiff
+    conflicts:
+      - gdiff-git
+
+contents:
+  - src: dist/pkg/gdiff
+    dst: /usr/bin/gdiff
+    file_info:
+      mode: 0755
+      owner: root
+      group: root
+  - src: dist/pkg/gdiff.bash
+    dst: /usr/share/bash-completion/completions/gdiff
+    file_info:
+      mode: 0644
+      owner: root
+      group: root
+  - src: dist/pkg/_gdiff
+    dst: /usr/share/zsh/site-functions/_gdiff
+    file_info:
+      mode: 0644
+      owner: root
+      group: root
+  - src: README.md
+    dst: /usr/share/doc/gdiff/README.md
+    file_info:
+      mode: 0644
+      owner: root
+      group: root
+  - src: LICENSE
+    dst: /usr/share/licenses/gdiff/LICENSE
+    file_info:
+      mode: 0644
+      owner: root
+      group: root

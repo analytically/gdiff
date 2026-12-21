@@ -102,6 +102,32 @@ jobs:
           fi
           rm -rf dist/pkg
 
+      - name: Build Linux packages (deb, rpm, archlinux)
+        if: matrix.goos == 'linux'
+        env:
+          GOARCH: ${{ matrix.goarch }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ver="${TAG#v}"
+          case "$ver" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) ver="0.0.0" ;;
+          esac
+          mkdir -p dist/pkg
+          # Build target binary and a host-arch helper to emit shell completions.
+          CGO_ENABLED=0 GOOS=linux GOARCH="${GOARCH}" go build -trimpath -ldflags="-s -w" -o dist/pkg/gdiff ./cmd/gdiff
+          go build -trimpath -ldflags="-s -w" -o dist/gdiff-host ./cmd/gdiff
+          ./dist/gdiff-host completion bash > dist/pkg/gdiff.bash
+          ./dist/gdiff-host completion zsh > dist/pkg/_gdiff
+          rm -f dist/gdiff-host
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+          nfpm_bin="$(go env GOPATH)/bin/nfpm"
+          for fmt in deb rpm archlinux; do
+            VERSION="${ver}" GOARCH="${GOARCH}" "${nfpm_bin}" pkg --config nfpm.yaml --packager "${fmt}" --target dist/
+          done
+          rm -rf dist/pkg
+
       - uses: actions/upload-artifact@v4
         with:
           name: gdiff-${{ matrix.goos }}-${{ matrix.goarch }}
@@ -125,12 +151,12 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          sha256sum gdiff_* > SHA256SUMS.txt
+          sha256sum gdiff* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
           files: |
-            dist/gdiff_*
+            dist/gdiff*
             dist/SHA256SUMS.txt
