@@ -2519,22 +2519,30 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	}
 	if btns&tcell.WheelUp != 0 {
 		if a.scrollCommitHeaderAt(mx, my, -2) {
+			a.focusSidebar = false
 			return
 		}
 		if a.showCommitsSidebar && inSidebar {
 			a.scrollCommitsBy(-1)
 			return
 		}
+		if !inSidebar {
+			a.focusSidebar = false
+		}
 		a.scrollByWheel(-wheel, inSidebar)
 		return
 	}
 	if btns&tcell.WheelDown != 0 {
 		if a.scrollCommitHeaderAt(mx, my, 2) {
+			a.focusSidebar = false
 			return
 		}
 		if a.showCommitsSidebar && inSidebar {
 			a.scrollCommitsBy(1)
 			return
+		}
+		if !inSidebar {
+			a.focusSidebar = false
 		}
 		a.scrollByWheel(wheel, inSidebar)
 		return
@@ -2934,6 +2942,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	diffEnd := diffTop + bodyH
 	// Click vertical scrollbar thumb to start dragging, or track to jump and drag.
 	if btns&tcell.Button1 != 0 && mx == sbX && my >= diffTop && my < diffEnd && maxScr > 0 && bodyH > 2 {
+		a.focusSidebar = false
 		a.commitPromptFocused = false
 		a.stopMomentum()
 		_, thumbH, _ := scrollbarMetricsWithMax(bodyH, total, a.scrollY, maxScr)

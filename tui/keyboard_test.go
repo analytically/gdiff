@@ -687,4 +687,30 @@ func TestMouseClicksTransferFocusBetweenSidebarAndCodePane(t *testing.T) {
 		t.Fatalf("after clicking code pane in commit mode, Down should scroll code: cursor=%d scrollY=%d->%d",
 			app.commitsCursor, beforeScroll, app.scrollY)
 	}
+
+	// 4. Wheel-scrolling over the code pane clears focusSidebar and keeps the sidebar synced to the active file.
+	app.showCommitsSidebar = false
+	app.stopMomentum()
+	app.scrollY = app.streamCommitHeaderHeight() + app.layout.offsets[1] - 1
+	app.sidebarCursor = app.sidebarFileToRow[0]
+	app.focusSidebar = true
+	app.handleMouse(tcell.NewEventMouse(codeX, topBodyY+4, tcell.WheelDown, tcell.ModNone))
+	if app.focusSidebar {
+		t.Fatal("wheel-scrolling over code pane should set focusSidebar=false so active file tracks scroll")
+	}
+	wantRow := app.sidebarFileToRow[1]
+	if app.activeFileIdx() != 1 || app.sidebarCursor != wantRow {
+		t.Fatalf("after wheel-scrolling into b.go, expected activeFileIdx=1 and sidebarCursor=%d, got active=%d cursor=%d (scrollY=%d offset1=%d)",
+			wantRow, app.activeFileIdx(), app.sidebarCursor, app.scrollY, app.layout.offsets[1])
+	}
+
+	// 5. Clicking the vertical scrollbar transfers focus back to the code pane.
+	app.focusSidebar = true
+	app.render()
+	sbX := app.width - 1
+	app.handleMouse(tcell.NewEventMouse(sbX, topBodyY+4, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(sbX, topBodyY+4, tcell.ButtonNone, tcell.ModNone))
+	if app.focusSidebar {
+		t.Fatal("clicking vertical scrollbar should set focusSidebar=false")
+	}
 }
