@@ -4,9 +4,17 @@ A fast terminal diff viewer for large changesets, AST-aware code review, and age
 
 Review massive diffs instantaneously with smooth scrolling and live file watching — no lag, no manual reloads. Switch seamlessly between split and unified views, browse commit history in a timeline sidebar, filter by commit SHA, overlay Go/LCOV test coverage onto changed lines, toggle structural AST diffs (Go, JSON, and C/C++/OpenCL/CUDA/Rust/Python/JS/TS via optional `difft`), send selected code or commits straight to coding agents with tracked review rounds across `git rebase`, and pick from **66 built-in themes** plus live Omarchy theme syncing. Modeled after [Hunk](https://github.com/modem-dev/hunk).
 
-| Diff Mode | Commit Mode (`L`) |
-| :---: | :---: |
-| ![gdiff diff mode](docs/screenshot-diff.png) | ![gdiff commit mode](docs/screenshot-commit.png) |
+### Split Diff & Coverage Overlay
+
+![gdiff split diff mode with coverage overlay](docs/screenshot-diff.png)
+
+### Commit Timeline Mode (`L`)
+
+![gdiff commit timeline mode](docs/screenshot-commit.png)
+
+### AST Structural Diff Mode (`T`)
+
+![gdiff AST structural diff mode](docs/screenshot-ast.png)
 
 ## Install
 
@@ -217,7 +225,7 @@ All 25 Go packages pass under `-race`.
 
 - **No JS/TS extension runtime:** extension CLI flags and `gdiff extension install|list|update|remove` work, but Go does not execute dynamic JavaScript/TypeScript plugins.
 - **Optional external tools:** `difft` (for C/C++/OpenCL/CUDA/Rust/Python/JS/TS AST diffs), `jj`, and `sl` are invoked when installed on `PATH`.
-- **AST comment handling:** Go AST ignores comment-only changes, while the `difft` backend currently shows them (does not pass `--ignore-comments`).
+- **AST comment handling:** both the Go AST and `difft` backends surface comment changes (there is no option to hide comment-only edits or pass `--ignore-comments` yet).
 - **Daemon auth:** uses owner-private `0600` bearer tokens rather than Ed25519 signed grants.
 - **Web view:** `--web` serves a lightweight embedded review page rather than Hunk's React/`@pierre/diffs` web app.
 
