@@ -51,6 +51,21 @@ gdiff completion bash > ~/.local/share/bash-completion/completions/gdiff
 gdiff completion zsh  > ~/.zsh/completions/_gdiff
 ```
 
+Optional: install [difftastic](https://github.com/Wilfred/difftastic) (`difft`) to enable AST structural diffs for C, C++, OpenCL, CUDA, Rust, Python, JS/TS, Nix, shell, TOML, and YAML (Go and JSON work out of the box):
+
+```bash
+# Arch Linux
+sudo pacman -S difftastic
+# macOS / Linux (Homebrew)
+brew install difftastic
+# Debian / Ubuntu (trixie / 24.10+)
+sudo apt install difftastic
+# Fedora
+sudo dnf install difftastic
+# Cargo (any platform)
+cargo install --locked difftastic
+```
+
 ## Quick Start
 
 ```bash

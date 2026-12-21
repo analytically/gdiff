@@ -18,6 +18,9 @@ license: MIT
 recommends:
   - git
 
+suggests:
+  - difftastic
+
 overrides:
   archlinux:
     provides:
