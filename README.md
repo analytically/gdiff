@@ -11,6 +11,14 @@ Review massive diffs instantaneously with smooth scrolling and live file watchin
 ## Install
 
 ```bash
+curl -fsSL https://raw.githubusercontent.com/analytically/gdiff/main/install.sh | sh
+```
+
+*(Downloads the latest release for Linux/macOS (`amd64`/`arm64`), verifies its SHA-256 checksum, and installs to `~/.local/bin`. Override with `GDIFF_VERSION=v1.0.0` or `GDIFF_INSTALL_DIR=/usr/local/bin`.)*
+
+Or with Go:
+
+```bash
 go install github.com/analytically/gdiff/cmd/gdiff@latest
 ```
 
