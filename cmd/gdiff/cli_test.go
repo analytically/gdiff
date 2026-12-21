@@ -119,7 +119,7 @@ func TestEntrypointContracts(t *testing.T) {
 		}
 	}
 
-	// Version is 0.26.0.
+	// Version is 1.0.0.
 	code, stdout, _ = runCmd(t, "", nil, "", bin, "--version")
 	if code != 0 || strings.TrimSpace(stdout) != version.Version {
 		t.Fatalf("version: code=%d out=%q want=%q", code, stdout, version.Version)
