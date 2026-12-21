@@ -594,3 +594,97 @@ func TestFocusRespectingVerticalAndPageKeys(t *testing.T) {
 		t.Fatalf("commit sidebar PgUp should return commitsCursor to 0 (not scrollY): cursor=%d scrollY=%d", app.commitsCursor, app.scrollY)
 	}
 }
+
+func TestMouseClicksTransferFocusBetweenSidebarAndCodePane(t *testing.T) {
+	ctx := t.Context()
+	app := New(changeset.Options{
+		Theme:       "github-dark-default",
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		LineNumbers: true,
+	})
+	app.width, app.height = 120, 28
+
+	lines := make([]changeset.DiffLine, 40)
+	for i := range lines {
+		lines[i] = changeset.DiffLine{Kind: changeset.LineContext, OldNum: i + 1, NewNum: i + 1, Text: "line"}
+	}
+	entries := []changeset.FileEntry{
+		{Index: 0, Path: "a.go", Status: changeset.StatusModified, Added: 1},
+		{Index: 1, Path: "b.go", Status: changeset.StatusModified, Added: 1},
+		{Index: 2, Path: "c.go", Status: changeset.StatusModified, Added: 1},
+	}
+	app.applyEntries(entries)
+	for i, e := range entries {
+		app.onPatchLoaded(i, changeset.FileDiff{
+			Entry:  e,
+			Loaded: true,
+			Hunks:  []changeset.Hunk{{Header: "@@ -1,40 +1,40 @@", OldStart: 1, OldCount: 40, NewStart: 1, NewCount: 40, Lines: lines}},
+		})
+	}
+	app.layout.rebuild(app.slots, false, true)
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(120, 28)
+	app.screen = sim
+	app.render()
+
+	// 1. Clicking filename "c.go" (row 2 of sidebar) focuses file sidebar; Up moves sidebarCursor without moving scrollY.
+	app.focusSidebar = false
+	app.handleMouse(tcell.NewEventMouse(4, topBodyY+2, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(4, topBodyY+2, tcell.ButtonNone, tcell.ModNone))
+	if !app.focusSidebar {
+		t.Fatal("clicking file in sidebar should set focusSidebar=true")
+	}
+	clickedScroll := app.scrollY
+	clickedCursor := app.sidebarCursor
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyUp, 0, tcell.ModNone))
+	if app.sidebarCursor != clickedCursor-1 || app.scrollY != clickedScroll {
+		t.Fatalf("after clicking file, Up should move sidebarCursor (%d -> %d) without scrolling code (%d -> %d)",
+			clickedCursor, app.sidebarCursor, clickedScroll, app.scrollY)
+	}
+
+	// 2. Clicking inside code pane transfers focus back to code pane; Up scrolls code.
+	codeX := app.sidebarWidth() + 10
+	app.handleMouse(tcell.NewEventMouse(codeX, topBodyY+4, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(codeX, topBodyY+4, tcell.ButtonNone, tcell.ModNone))
+	if app.focusSidebar {
+		t.Fatal("clicking inside code pane should set focusSidebar=false")
+	}
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyUp, 0, tcell.ModNone))
+	if app.scrollY != clickedScroll-1 {
+		t.Fatalf("after clicking code pane, Up should scroll code (%d -> %d)", clickedScroll, app.scrollY)
+	}
+
+	// 3. In Commit Mode, clicking a commit card sets focusSidebar=true; clicking code pane clears it.
+	app.showCommitsSidebar = true
+	app.commits = []git.CommitMeta{
+		{Hash: "aaa", Short: "aaa", Subject: "first"},
+		{Hash: "bbb", Short: "bbb", Subject: "second"},
+	}
+	app.commitsCursor = 0
+	app.focusSidebar = false
+	app.render()
+	if len(app.commitHits) > 0 {
+		ch := app.commitHits[0]
+		app.handleMouse(tcell.NewEventMouse(4, ch.startY+1, tcell.Button1, tcell.ModNone))
+		app.handleMouse(tcell.NewEventMouse(4, ch.startY+1, tcell.ButtonNone, tcell.ModNone))
+		if !app.focusSidebar {
+			t.Fatal("clicking commit card should set focusSidebar=true")
+		}
+	}
+	app.handleMouse(tcell.NewEventMouse(codeX, topBodyY+4, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(codeX, topBodyY+4, tcell.ButtonNone, tcell.ModNone))
+	if app.focusSidebar {
+		t.Fatal("clicking code pane in commit mode should set focusSidebar=false")
+	}
+	beforeScroll := app.scrollY
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
+	if app.commitsCursor != 0 || app.scrollY != beforeScroll+1 {
+		t.Fatalf("after clicking code pane in commit mode, Down should scroll code: cursor=%d scrollY=%d->%d",
+			app.commitsCursor, beforeScroll, app.scrollY)
+	}
+}

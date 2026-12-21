@@ -3031,6 +3031,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	}
 	// Click diff pane expand/collapse context gap bars (top ⇡, middle ↕, bottom ⇣, expanded ×).
 	if btns&tcell.Button1 != 0 && mx >= diffX && mx < sbX && my >= diffTop && my < diffEnd {
+		a.focusSidebar = false
 		for _, fh := range a.fileActionHits {
 			if fh.y == my && mx >= fh.startX && mx < fh.endX {
 				if fh.fileIdx >= 0 && fh.fileIdx < len(a.slots) {
@@ -3117,6 +3118,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		}
 	}
 	if btns&tcell.Button1 != 0 && inSidebar && my >= topBodyY && my < a.height-1 {
+		a.focusSidebar = true
 		if a.showCommitsSidebar {
 			for _, ch := range a.commitHits {
 				if my >= ch.startY && my < ch.endY {
@@ -3402,7 +3404,10 @@ func (a *App) jumpFile(delta int) {
 		key = ','
 	}
 	a.jumpToDiff(key, a.streamCommitHeaderHeight()+a.layout.offsets[next])
+	prevFocus := a.focusSidebar
+	a.focusSidebar = false
 	a.syncSidebarToFile(next)
+	a.focusSidebar = prevFocus
 }
 
 func (a *App) jumpHunk(delta int) {
