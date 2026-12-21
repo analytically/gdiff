@@ -1,0 +1,195 @@
+package tui
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/analytically/gdiff/changeset"
+	"github.com/analytically/gdiff/diff"
+	"github.com/gdamore/tcell/v2"
+)
+
+func TestCodeTextSelectionUnifiedAndSplit(t *testing.T) {
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: false,
+		LineNumbers: true,
+		HunkHeaders: true,
+		Theme:       "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(100, 14)
+	app.screen = sim
+	app.width, app.height = 100, 14
+
+	patch := []byte("diff --git a/demo.go b/demo.go\n" +
+		"--- a/demo.go\n+++ b/demo.go\n" +
+		"@@ -1,2 +1,2 @@\n" +
+		"-oldFirst := 1\n" +
+		"+newFirst := 2\n" +
+		" return oldFirst\n")
+	e := changeset.FileEntry{Index: 0, Path: "demo.go", Status: changeset.StatusModified, Added: 1, Deleted: 1}
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, diff.ParseSingleFile(patch, e))
+	app.render()
+
+	if len(app.codeRows) < 2 {
+		t.Fatalf("expected recorded code rows, got %d", len(app.codeRows))
+	}
+	r0 := app.codeRows[0]
+	r1 := app.codeRows[1]
+
+	// Drag across two unified lines inside the code column (gutter excluded).
+	app.handleMouse(tcell.NewEventMouse(r0.startX, r0.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r1.startX+7, r1.y, tcell.Button1, tcell.ModNone))
+	if !app.sel.active {
+		t.Fatalf("expected active selection while dragging")
+	}
+	got := app.selectedText()
+	want := "oldFirst := 1\nnewFirst"
+	if got != want {
+		t.Fatalf("selectedText() = %q, want %q", got, want)
+	}
+
+	// Selection highlight applies SidebarSel BG to selected cells.
+	app.render()
+	_, _, st, _ := sim.GetContent(r0.startX, r0.y)
+	_, bg, _ := st.Decompose()
+	if bg != app.theme.SidebarSel {
+		t.Fatalf("expected SidebarSel highlight BG on selected cell, got %v", bg)
+	}
+
+	// Ctrl+C copies selection and clears it without quitting.
+	if quit := app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModCtrl)); quit {
+		t.Fatalf("expected Ctrl+C with active selection not to quit")
+	}
+	if app.sel.active {
+		t.Fatalf("expected Ctrl+C to clear active selection")
+	}
+
+	// Split mode locks drag selection to the starting side even when dragging across the divider.
+	app.setMode(changeset.ModeSplit)
+	app.render()
+	var leftRow renderedCodeRow
+	for _, r := range app.codeRows {
+		if r.side == selSideLeft {
+			leftRow = r
+			break
+		}
+	}
+	if leftRow.endX == 0 {
+		t.Fatalf("expected a left split code row, got %+v", app.codeRows)
+	}
+	app.handleMouse(tcell.NewEventMouse(leftRow.startX, leftRow.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(95, leftRow.y, tcell.Button1, tcell.ModNone)) // far into right pane
+	gotSplit := app.selectedText()
+	if strings.Contains(gotSplit, "newFirst") || !strings.Contains(gotSplit, "oldFirst") {
+		t.Fatalf("expected split selection locked to left side, got %q", gotSplit)
+	}
+	// Release finishes drag cleanly.
+	app.handleMouse(tcell.NewEventMouse(95, leftRow.y, tcell.ButtonNone, tcell.ModNone))
+	if app.sel.dragging {
+		t.Fatalf("expected release to end dragging")
+	}
+
+	// Single click without drag leaves no selection active.
+	app.clearSelection()
+	app.handleMouse(tcell.NewEventMouse(leftRow.startX, leftRow.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(leftRow.startX, leftRow.y, tcell.ButtonNone, tcell.ModNone))
+	if app.sel.active {
+		t.Fatalf("expected click without drag not to activate selection")
+	}
+}
+
+func TestFastScreenSelectionHighlight(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(40, 6)
+	var buf bytes.Buffer
+	fs := newFastScreen(sim, &buf)
+	fs.useRaw = true
+	fs.PutStrStyled(2, 1, "hello", tcell.StyleDefault.Foreground(tcell.NewRGBColor(200, 200, 200)))
+	hl := tcell.NewRGBColor(31, 58, 95)
+	fs.highlightCellBG(2, 1, hl)
+	fs.highlightCellBG(3, 1, hl)
+	fs.Show()
+	if !bytes.Contains(buf.Bytes(), []byte("48;2;31;58;95")) {
+		t.Fatalf("expected selection highlight RGB in fastScreen output, got %q", buf.String())
+	}
+}
+
+func TestDoubleClickWordSelectionOccurrenceHighlightAndTripleClickLine(t *testing.T) {
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: false,
+		LineNumbers: true,
+		HunkHeaders: true,
+		TabWidth:    4,
+		Theme:       "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(100, 14)
+	app.screen = sim
+	app.width, app.height = 100, 14
+
+	patch := []byte("diff --git a/demo.go b/demo.go\n" +
+		"--- a/demo.go\n+++ b/demo.go\n" +
+		"@@ -1,2 +1,3 @@\n" +
+		" package demo\n" +
+		"+\ttargetToken := compute(otherToken)\n" +
+		"+return targetToken + targetTokenSuffix\n")
+	e := changeset.FileEntry{Index: 0, Path: "demo.go", Status: changeset.StatusModified, Added: 2}
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, diff.ParseSingleFile(patch, e))
+	app.render()
+
+	if len(app.codeRows) < 3 {
+		t.Fatalf("expected >= 3 codeRows, got %d", len(app.codeRows))
+	}
+	r1 := app.codeRows[1]   // "\ttargetToken := compute(otherToken)" -> 4 spaces + "targetToken..."
+	r2 := app.codeRows[2]   // "return targetToken + targetTokenSuffix"
+	clickX := r1.startX + 6 // inside "targetToken"
+
+	// 1. Double-click selects "targetToken" and highlights whole-word occurrences on other lines.
+	app.handleMouse(tcell.NewEventMouse(clickX, r1.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(clickX, r1.y, tcell.ButtonNone, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(clickX, r1.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(clickX, r1.y, tcell.ButtonNone, tcell.ModNone))
+
+	if !app.sel.active || app.selectedText() != "targetToken" {
+		t.Fatalf("double-click selectedText() = %q (active=%v), want %q", app.selectedText(), app.sel.active, "targetToken")
+	}
+	app.render()
+
+	// Whole-word occurrence of "targetToken" on row 2 (col 7) gets InfoBG, whereas "targetTokenSuffix" does NOT.
+	_, _, occSt, _ := sim.GetContent(r2.startX+8, r2.y)
+	_, occBG, _ := occSt.Decompose()
+	if occBG != app.theme.InfoBG {
+		t.Fatalf("expected occurrence highlight InfoBG on matching whole-word 'targetToken' on row 2, got %v", occBG)
+	}
+	_, _, sufSt, _ := sim.GetContent(r2.startX+22, r2.y)
+	_, sufBG, _ := sufSt.Decompose()
+	if sufBG == app.theme.InfoBG {
+		t.Fatalf("expected prefix-only 'targetTokenSuffix' NOT to receive whole-word occurrence highlight")
+	}
+
+	// 2. Third click (triple-click) selects the entire code line cleanly without line numbers or '+' sign.
+	app.handleMouse(tcell.NewEventMouse(clickX, r1.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(clickX, r1.y, tcell.ButtonNone, tcell.ModNone))
+	if got := app.selectedText(); got != "    targetToken := compute(otherToken)" {
+		t.Fatalf("triple-click selectedText() = %q, want %q", got, "    targetToken := compute(otherToken)")
+	}
+}

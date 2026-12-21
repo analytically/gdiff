@@ -1,0 +1,728 @@
+package tui
+
+import (
+	"fmt"
+	"sort"
+
+	"github.com/analytically/gdiff/changeset"
+	"github.com/analytically/gdiff/diff"
+	"github.com/analytically/gdiff/highlight"
+	"github.com/gdamore/tcell/v2"
+)
+
+type wordPair struct {
+	oldSpans []changeset.Span
+	newSpans []changeset.Span
+}
+
+const expandChunkLines = 20
+
+type gapAction byte
+
+const (
+	gapActAll gapAction = iota
+	gapActDown
+	gapActUp
+	gapActCollapse
+)
+
+type gapState struct {
+	topLines    []string // revealed downward from start of gap
+	bottomLines []string // revealed upward from end of gap
+}
+
+func (g gapState) revealed() int { return len(g.topLines) + len(g.bottomLines) }
+
+type fileSlot struct {
+	entry            changeset.FileEntry
+	rawDiff          *changeset.FileDiff
+	diff             *changeset.FileDiff
+	loading          bool
+	importsHidden    int
+	wordDiffs        map[uint64]wordPair
+	unifiedWordDiffs map[int]map[int][]changeset.Span
+	mdHunks          map[int]*renderedMDHunk
+	mdHunksTheme     string
+	rowCount         int
+	// Cached hunk start offsets relative to the file's start row.
+	hunkOffsets []int
+	// Expanded collapsed-context gaps keyed by hunk index:
+	// 0 = top gap above hunk 0, 1..len-1 = middle gap before hunk hi, len = bottom gap after last hunk.
+	expandedGaps map[int]gapState
+	// Known total line count of the new file (used to render the bottom expand-down bar).
+	totalLines int
+	// Lazily loaded per-line git blame info (only populated when opts.Blame is enabled).
+	blame        map[int]changeset.BlameLine
+	oldBlame     map[int]changeset.BlameLine
+	blameLoading bool
+	// Lazily loaded pure-Go AST structural diff (.go, .json).
+	structuralDiff    *changeset.FileDiff
+	structuralReady   bool
+	structuralLoading bool
+}
+
+func (s *fileSlot) getWordDiff(hunkIdx, rowIdx int, row changeset.SplitRow, hunkLines []changeset.DiffLine, mdRendered bool, pal highlight.Palette) wordPair {
+	if !mdRendered && (len(row.OldASTSpans) > 0 || len(row.NewASTSpans) > 0) {
+		return wordPair{oldSpans: row.OldASTSpans, newSpans: row.NewASTSpans}
+	}
+	key := uint64(hunkIdx)<<32 | uint64(rowIdx)
+	if s.wordDiffs != nil {
+		if wp, ok := s.wordDiffs[key]; ok {
+			return wp
+		}
+	} else {
+		s.wordDiffs = make(map[uint64]wordPair)
+	}
+	if mdRendered && isTableLine(row.OldText) && isTableLine(row.NewText) {
+		oldIdx, newIdx := -1, -1
+		for li, l := range hunkLines {
+			if oldIdx < 0 && l.Kind != changeset.LineAdd && l.OldNum == row.OldNum {
+				oldIdx = li
+			}
+			if newIdx < 0 && l.Kind != changeset.LineDelete && l.NewNum == row.NewNum {
+				newIdx = li
+			}
+		}
+		os, ns := computeMarkdownTableWordDiff(hunkLines, oldIdx, newIdx, row.OldText, row.NewText, pal)
+		wp := wordPair{oldSpans: os, newSpans: ns}
+		s.wordDiffs[key] = wp
+		return wp
+	}
+	oldText, newText := row.OldText, row.NewText
+	if mdRendered {
+		rh := buildRenderedMDHunk(changeset.Hunk{Lines: hunkLines}, pal, nil)
+		if m, ok := rh.oldByLine[row.OldNum]; ok && row.OldNum > 0 {
+			oldText = m.text
+		} else {
+			oldText, _, _ = renderMarkdownLine(oldText, pal)
+		}
+		if m, ok := rh.newByLine[row.NewNum]; ok && row.NewNum > 0 {
+			newText = m.text
+		} else {
+			newText, _, _ = renderMarkdownLine(newText, pal)
+		}
+	}
+	os, ns := diff.ComputeWordDiff(oldText, newText)
+	wp := wordPair{oldSpans: os, newSpans: ns}
+	s.wordDiffs[key] = wp
+	return wp
+}
+
+func (s *fileSlot) getRenderedMDHunk(hunkIdx int, hk changeset.Hunk, themeName string, pal highlight.Palette, hl *highlight.Highlighter) *renderedMDHunk {
+	if s.mdHunksTheme != themeName {
+		s.mdHunks = nil
+		s.mdHunksTheme = themeName
+	}
+	if s.mdHunks != nil {
+		if rh, ok := s.mdHunks[hunkIdx]; ok {
+			return rh
+		}
+	} else {
+		s.mdHunks = make(map[int]*renderedMDHunk)
+	}
+	rh := buildRenderedMDHunk(hk, pal, hl)
+	s.mdHunks[hunkIdx] = rh
+	return rh
+}
+
+// getUnifiedWordDiff lazily pairs consecutive delete/add runs inside a hunk
+// and caches per-line inline word-diff spans for unified rendering. When a line
+// carries ASTSpans from a structural backend (e.g. difft), those exact AST token
+// spans take precedence so even reshaped expressions get crisp word emphasis.
+func (s *fileSlot) getUnifiedWordDiff(hunkIdx, lineIdx int, lines []changeset.DiffLine, mdRendered bool, pal highlight.Palette) []changeset.Span {
+	if !mdRendered && lineIdx >= 0 && lineIdx < len(lines) && len(lines[lineIdx].ASTSpans) > 0 {
+		return lines[lineIdx].ASTSpans
+	}
+	if s.unifiedWordDiffs == nil {
+		s.unifiedWordDiffs = make(map[int]map[int][]changeset.Span)
+	}
+	hm, ok := s.unifiedWordDiffs[hunkIdx]
+	if !ok {
+		var mdHunk *renderedMDHunk
+		if mdRendered {
+			mdHunk = buildRenderedMDHunk(changeset.Hunk{Lines: lines}, pal, nil)
+		}
+		hm = make(map[int][]changeset.Span)
+		i := 0
+		for i < len(lines) {
+			if lines[i].Kind != changeset.LineDelete {
+				i++
+				continue
+			}
+			delStart := i
+			for i < len(lines) && lines[i].Kind == changeset.LineDelete {
+				i++
+			}
+			delEnd := i
+			addStart := i
+			for i < len(lines) && lines[i].Kind == changeset.LineAdd {
+				i++
+			}
+			addEnd := i
+			pairs := delEnd - delStart
+			if n := addEnd - addStart; n < pairs {
+				pairs = n
+			}
+			for p := 0; p < pairs; p++ {
+				oldT := lines[delStart+p].Text
+				newT := lines[addStart+p].Text
+				var os, ns []changeset.Span
+				if mdRendered && isTableLine(oldT) && isTableLine(newT) {
+					os, ns = computeMarkdownTableWordDiff(lines, delStart+p, addStart+p, oldT, newT, pal)
+				} else {
+					if mdRendered {
+						if mdHunk != nil && delStart+p < len(mdHunk.byIdx) && addStart+p < len(mdHunk.byIdx) {
+							oldT = mdHunk.byIdx[delStart+p].text
+							newT = mdHunk.byIdx[addStart+p].text
+						} else {
+							oldT, _, _ = renderMarkdownLine(oldT, pal)
+							newT, _, _ = renderMarkdownLine(newT, pal)
+						}
+					}
+					os, ns = diff.ComputeWordDiff(oldT, newT)
+				}
+				if len(os) > 0 {
+					hm[delStart+p] = os
+				}
+				if len(ns) > 0 {
+					hm[addStart+p] = ns
+				}
+			}
+		}
+		s.unifiedWordDiffs[hunkIdx] = hm
+	}
+	return hm[lineIdx]
+}
+
+type streamRowKind byte
+
+const (
+	rowFileHeader streamRowKind = iota
+	rowHunkHeader
+	rowUnifiedLine
+	rowSplitLine
+	rowMessage
+	rowPlaceholder
+	rowCollapsedGap
+	rowExpandedContext
+	rowFileGap
+)
+
+type gapKind byte
+
+const (
+	gapNone gapKind = iota
+	gapTop
+	gapMiddle
+	gapBottom
+)
+
+type streamRow struct {
+	kind        streamRowKind
+	fileIdx     int
+	hunkIdx     int
+	lineIdx     int
+	oldLineIdx  int
+	gap         gapKind
+	gapAct      gapAction
+	gapExpanded bool
+	message     string
+	hunkHeader  string // optional inline @@ header merged into a collapsed gap bar
+}
+
+// hunkHasInlineGap reports whether hunk hi is preceded by a positive line gap
+// in regular (non-AST) diff mode. When unexpanded, hunk hi's @@ header is merged
+// into the collapsed gap bar; when expanded, contiguous lines merge seamlessly
+// without a duplicate @@ or "Hide N unchanged lines" separator bar.
+func hunkHasInlineGap(slot *fileSlot, hi int) bool {
+	if slot.structuralReady && slot.structuralDiff != nil && slot.diff == slot.structuralDiff {
+		return false
+	}
+	if slot.diff == nil || hi < 0 || hi >= len(slot.diff.Hunks) {
+		return false
+	}
+	if hi == 0 {
+		return slot.diff.Hunks[0].NewStart > 1
+	}
+	prev := slot.diff.Hunks[hi-1]
+	return slot.diff.Hunks[hi].NewStart > prev.NewStart+prev.NewCount
+}
+
+// hunkHasCollapsedGap reports whether hunk hi has an unexpanded gap immediately above it.
+func hunkHasCollapsedGap(slot *fileSlot, hi int) bool {
+	return hunkHasInlineGap(slot, hi) && slot.expandedGaps[hi].revealed() == 0
+}
+
+func middleGapControlRows(gap int, st gapState) int {
+	rem := gap - st.revealed()
+	if rem <= 0 {
+		return 0 // Fully expanded: seamless continuous lines like GitHub
+	}
+	if rem > expandChunkLines {
+		return 2 // GitHub-style dual ⇣ (down) and ⇡ (up) rows
+	}
+	return 1 // single ↕ (expand remaining)
+}
+
+func effectiveMiddleHunkGap(hunkGap, gap int, st gapState) int {
+	if gap > 0 && (len(st.topLines) > 0 || gap-st.revealed() <= 0) {
+		return 0
+	}
+	return hunkGap
+}
+
+// estimateFileRows estimates rows for an unloaded file so scrollbar proportions stay steady.
+func estimateFileRows(e changeset.FileEntry, hunkHeaders bool) int {
+	// 1 file header + content + 1 file gap
+	if e.Binary {
+		return 3
+	}
+	n := e.Added + e.Deleted
+	if n == 0 {
+		return 3
+	}
+	if n > 2000 {
+		// Cap unloaded placeholders gently until exact patch loads.
+		n = 2000
+	}
+	if hunkHeaders {
+		n++
+	}
+	return 1 + n + 1
+}
+
+// computeFileRows calculates the exact visual row count for a file slot.
+func computeFileRows(slot *fileSlot, split bool, hunkHeaders bool, fileGap, hunkGap int) int {
+	if fileGap < 0 {
+		fileGap = 1
+	}
+	if slot.diff == nil || !slot.diff.Loaded {
+		slot.hunkOffsets = nil
+		return estimateFileRows(slot.entry, hunkHeaders)
+	}
+	fd := slot.diff
+	isAST := slot.structuralReady && slot.structuralDiff != nil && fd == slot.structuralDiff
+	if fd.LoadErr != nil || fd.Skipped || fd.Binary || len(fd.Hunks) == 0 {
+		slot.hunkOffsets = nil
+		return 1 + 1 + fileGap // header + message + gap
+	}
+
+	offsets := make([]int, len(fd.Hunks))
+	rows := 1 // file header
+	for hi := range fd.Hunks {
+		if !isAST {
+			if hi == 0 {
+				if fd.Hunks[0].NewStart > 1 {
+					gap := fd.Hunks[0].NewStart - 1
+					st := slot.expandedGaps[0]
+					if gap-len(st.bottomLines) > 0 {
+						rows++ // top ⇡ control bar while lines remain collapsed
+					}
+					rows += len(st.bottomLines)
+				}
+			} else {
+				prev := fd.Hunks[hi-1]
+				gap := fd.Hunks[hi].NewStart - (prev.NewStart + prev.NewCount)
+				st := slot.expandedGaps[hi]
+				rows += effectiveMiddleHunkGap(hunkGap, gap, st)
+				if gap > 0 {
+					rows += middleGapControlRows(gap, st) + st.revealed()
+				}
+			}
+		} else if hi > 0 {
+			rows += hunkGap
+		}
+		offsets[hi] = rows
+		if hunkHeaders && !hunkHasInlineGap(slot, hi) {
+			rows++
+		}
+		if split {
+			rows += len(fd.Hunks[hi].SplitRows)
+		} else {
+			rows += len(fd.Hunks[hi].Lines)
+		}
+	}
+	slot.hunkOffsets = offsets
+	if len(fd.Hunks) > 0 && slot.totalLines > 0 && !isAST {
+		last := fd.Hunks[len(fd.Hunks)-1]
+		lastEnd := last.NewStart + last.NewCount
+		gap := slot.totalLines - lastEnd + 1
+		if gap > 0 {
+			st := slot.expandedGaps[len(fd.Hunks)]
+			rows += len(st.topLines)
+			if gap-len(st.topLines) > 0 {
+				rows++ // bottom expand-down bar while lines remain collapsed
+			}
+		}
+	}
+	rows += fileGap
+	return rows
+}
+
+// resolveStreamRow maps a local row index within a single file slot to a streamRow descriptor.
+func resolveStreamRow(slot *fileSlot, fileIdx, localRow int, split, hunkHeaders bool, fileGap, hunkGap int) streamRow {
+	if fileGap < 0 {
+		fileGap = 1
+	}
+	if localRow == 0 {
+		return streamRow{kind: rowFileHeader, fileIdx: fileIdx}
+	}
+	if localRow >= slot.rowCount-fileGap {
+		return streamRow{kind: rowFileGap, fileIdx: fileIdx}
+	}
+	if slot.diff == nil || !slot.diff.Loaded {
+		msg := ""
+		if localRow == 1 {
+			msg = "loading patch…"
+		}
+		return streamRow{kind: rowPlaceholder, fileIdx: fileIdx, message: msg}
+	}
+	fd := slot.diff
+	if fd.LoadErr != nil {
+		return streamRow{kind: rowMessage, fileIdx: fileIdx, message: "error: " + fd.LoadErr.Error()}
+	}
+	if fd.Skipped {
+		return streamRow{kind: rowMessage, fileIdx: fileIdx, message: "skipped: " + fd.SkipReason}
+	}
+	if fd.Binary {
+		return streamRow{kind: rowMessage, fileIdx: fileIdx, message: formatBinarySummary(fd)}
+	}
+	if len(fd.Hunks) == 0 {
+		msg := "(no text changes — mode or empty file)"
+		if slot.importsHidden > 0 {
+			msg = "◈ only Go import changes (hidden — press I to show)"
+		} else if slot.structuralReady && slot.structuralDiff != nil && fd == slot.structuralDiff {
+			msg = "◈ no structural AST changes (formatting/order/comments only)"
+		}
+		return streamRow{kind: rowMessage, fileIdx: fileIdx, message: msg}
+	}
+
+	// Binary search hunk offset.
+	hi := sort.Search(len(slot.hunkOffsets), func(i int) bool {
+		return slot.hunkOffsets[i] > localRow
+	}) - 1
+	if hi < 0 {
+		// Collapsed/expanded context gap immediately above hunk 0 (expands upward via bottomLines).
+		if len(fd.Hunks) > 0 && fd.Hunks[0].NewStart > 1 {
+			gap := fd.Hunks[0].NewStart - 1
+			st := slot.expandedGaps[0]
+			rem := gap - len(st.bottomLines)
+			lineStartRow := 1
+			if rem > 0 {
+				lineStartRow = 2
+				if localRow == 1 {
+					hdr := ""
+					if hunkHeaders && len(st.bottomLines) == 0 {
+						hdr = fd.Hunks[0].Header
+					}
+					act := gapActAll
+					if rem > expandChunkLines {
+						act = gapActUp
+					}
+					return streamRow{kind: rowCollapsedGap, fileIdx: fileIdx, hunkIdx: 0, gap: gapTop, gapAct: act, hunkHeader: hdr}
+				}
+			}
+			idx := localRow - lineStartRow
+			if idx >= 0 && idx < len(st.bottomLines) {
+				lineNum := fd.Hunks[0].NewStart - len(st.bottomLines) + idx
+				oldNum := 0
+				if fd.Entry.Status != changeset.StatusAdded && fd.Entry.Status != changeset.StatusUntracked {
+					oldNum = max(1, fd.Hunks[0].OldStart-len(st.bottomLines)+idx)
+				}
+				return streamRow{kind: rowExpandedContext, fileIdx: fileIdx, hunkIdx: 0, lineIdx: lineNum, oldLineIdx: oldNum, message: st.bottomLines[idx]}
+			}
+		}
+		return streamRow{kind: rowFileGap, fileIdx: fileIdx}
+	}
+	// Check if localRow sits inside a hunk gap / collapsed-or-expanded context before hunk hi+1.
+	if hi+1 < len(slot.hunkOffsets) {
+		prev := fd.Hunks[hi]
+		hunkBodyLen := len(prev.Lines)
+		if split {
+			hunkBodyLen = len(prev.SplitRows)
+		}
+		hunkEnd := slot.hunkOffsets[hi] + hunkBodyLen
+		if hunkHeaders && !hunkHasInlineGap(slot, hi) {
+			hunkEnd++
+		}
+		if localRow >= hunkEnd && localRow < slot.hunkOffsets[hi+1] {
+			rel := localRow - hunkEnd
+			gapStart := prev.NewStart + prev.NewCount
+			oldGapStart := prev.OldStart + prev.OldCount
+			gap := fd.Hunks[hi+1].NewStart - gapStart
+			st := slot.expandedGaps[hi+1]
+			effGap := effectiveMiddleHunkGap(hunkGap, gap, st)
+			if rel < effGap {
+				return streamRow{kind: rowFileGap, fileIdx: fileIdx}
+			}
+			if gap > 0 {
+				sub := rel - effGap
+				if sub < len(st.topLines) {
+					oldNum := 0
+					if fd.Entry.Status != changeset.StatusAdded && fd.Entry.Status != changeset.StatusUntracked {
+						oldNum = oldGapStart + sub
+					}
+					return streamRow{kind: rowExpandedContext, fileIdx: fileIdx, hunkIdx: hi + 1, lineIdx: gapStart + sub, oldLineIdx: oldNum, message: st.topLines[sub]}
+				}
+				sub -= len(st.topLines)
+				ctrl := middleGapControlRows(gap, st)
+				if sub < ctrl {
+					if ctrl == 2 {
+						if sub == 0 {
+							return streamRow{kind: rowCollapsedGap, fileIdx: fileIdx, hunkIdx: hi + 1, gap: gapMiddle, gapAct: gapActDown}
+						}
+						hdr := ""
+						if hunkHeaders && len(st.bottomLines) == 0 {
+							hdr = fd.Hunks[hi+1].Header
+						}
+						return streamRow{kind: rowCollapsedGap, fileIdx: fileIdx, hunkIdx: hi + 1, gap: gapMiddle, gapAct: gapActUp, hunkHeader: hdr}
+					}
+					hdr := ""
+					if hunkHeaders && len(st.bottomLines) == 0 {
+						hdr = fd.Hunks[hi+1].Header
+					}
+					return streamRow{kind: rowCollapsedGap, fileIdx: fileIdx, hunkIdx: hi + 1, gap: gapMiddle, gapAct: gapActAll, hunkHeader: hdr}
+				}
+				sub -= ctrl
+				if sub >= 0 && sub < len(st.bottomLines) {
+					lineNum := fd.Hunks[hi+1].NewStart - len(st.bottomLines) + sub
+					oldNum := 0
+					if fd.Entry.Status != changeset.StatusAdded && fd.Entry.Status != changeset.StatusUntracked {
+						oldNum = max(1, fd.Hunks[hi+1].OldStart-len(st.bottomLines)+sub)
+					}
+					return streamRow{kind: rowExpandedContext, fileIdx: fileIdx, hunkIdx: hi + 1, lineIdx: lineNum, oldLineIdx: oldNum, message: st.bottomLines[sub]}
+				}
+			}
+			return streamRow{kind: rowFileGap, fileIdx: fileIdx}
+		}
+	}
+	inner := localRow - slot.hunkOffsets[hi]
+	if hunkHeaders && !hunkHasInlineGap(slot, hi) {
+		if inner == 0 {
+			return streamRow{kind: rowHunkHeader, fileIdx: fileIdx, hunkIdx: hi}
+		}
+		inner--
+	}
+	if split {
+		if inner >= 0 && inner < len(fd.Hunks[hi].SplitRows) {
+			return streamRow{kind: rowSplitLine, fileIdx: fileIdx, hunkIdx: hi, lineIdx: inner}
+		}
+	} else {
+		if inner >= 0 && inner < len(fd.Hunks[hi].Lines) {
+			return streamRow{kind: rowUnifiedLine, fileIdx: fileIdx, hunkIdx: hi, lineIdx: inner}
+		}
+	}
+	// Trailing expand-down gap after the last hunk.
+	if hi == len(fd.Hunks)-1 && slot.totalLines > 0 {
+		last := fd.Hunks[hi]
+		lastEnd := last.NewStart + last.NewCount
+		hunkBodyLen := len(last.Lines)
+		if split {
+			hunkBodyLen = len(last.SplitRows)
+		}
+		afterHunk := slot.hunkOffsets[hi] + hunkBodyLen
+		if hunkHeaders && !hunkHasInlineGap(slot, hi) {
+			afterHunk++
+		}
+		gap := slot.totalLines - lastEnd + 1
+		if gap > 0 && localRow >= afterHunk {
+			rel := localRow - afterHunk
+			gapKey := len(fd.Hunks)
+			st := slot.expandedGaps[gapKey]
+			rem := gap - len(st.topLines)
+			if rel < len(st.topLines) {
+				oldNum := 0
+				if fd.Entry.Status != changeset.StatusAdded && fd.Entry.Status != changeset.StatusUntracked {
+					oldNum = (last.OldStart + last.OldCount) + rel
+				}
+				return streamRow{kind: rowExpandedContext, fileIdx: fileIdx, hunkIdx: gapKey, lineIdx: lastEnd + rel, oldLineIdx: oldNum, message: st.topLines[rel]}
+			}
+			if rem > 0 && rel == len(st.topLines) {
+				act := gapActAll
+				if rem > expandChunkLines {
+					act = gapActDown
+				}
+				return streamRow{kind: rowCollapsedGap, fileIdx: fileIdx, hunkIdx: gapKey, gap: gapBottom, gapAct: act}
+			}
+		}
+	}
+	return streamRow{kind: rowFileGap, fileIdx: fileIdx}
+}
+
+// splitForFile returns whether slot renders side-by-side.
+// In smart mode, newly added/untracked and deleted files use full-width unified layout
+// so no empty split half is wasted.
+func splitForFile(slot *fileSlot, split, smart bool) bool {
+	if !split {
+		return false
+	}
+	if smart {
+		switch slot.entry.Status {
+		case changeset.StatusAdded, changeset.StatusUntracked, changeset.StatusDeleted:
+			return false
+		}
+	}
+	return true
+}
+
+// layoutIndex maintains prefix sums of file row counts for O(log N) lookup.
+type layoutIndex struct {
+	offsets   []int
+	totalRows int
+	fileGap   int
+	hunkGap   int
+	smart     bool
+}
+
+func (l layoutIndex) clone() layoutIndex {
+	if l.offsets != nil {
+		cp := make([]int, len(l.offsets))
+		copy(cp, l.offsets)
+		l.offsets = cp
+	}
+	return l
+}
+
+func (l *layoutIndex) rebuild(slots []fileSlot, split, hunkHeaders bool) {
+	if cap(l.offsets) < len(slots) {
+		l.offsets = make([]int, len(slots))
+	} else {
+		l.offsets = l.offsets[:len(slots)]
+	}
+	sum := 0
+	for i := range slots {
+		rc := computeFileRows(&slots[i], splitForFile(&slots[i], split, l.smart), hunkHeaders, l.fileGap, l.hunkGap)
+		slots[i].rowCount = rc
+		l.offsets[i] = sum
+		sum += rc
+	}
+	l.totalRows = sum
+}
+
+// updateFile adjusts prefix sums after a single file's row count changes and returns the delta.
+func (l *layoutIndex) updateFile(slots []fileSlot, idx int, split, hunkHeaders bool) int {
+	oldCount := slots[idx].rowCount
+	newCount := computeFileRows(&slots[idx], splitForFile(&slots[idx], split, l.smart), hunkHeaders, l.fileGap, l.hunkGap)
+	slots[idx].rowCount = newCount
+	delta := newCount - oldCount
+	if delta == 0 {
+		return 0
+	}
+	for i := idx + 1; i < len(l.offsets); i++ {
+		l.offsets[i] += delta
+	}
+	l.totalRows += delta
+	return delta
+}
+
+// locate returns the file index and local row offset for a global stream row.
+func (l *layoutIndex) locate(row int) (fileIdx, localRow int) {
+	if len(l.offsets) == 0 {
+		return 0, 0
+	}
+	if row <= 0 {
+		return 0, 0
+	}
+	if row >= l.totalRows {
+		last := len(l.offsets) - 1
+		return last, l.totalRows - l.offsets[last] - 1
+	}
+	i := sort.Search(len(l.offsets), func(i int) bool {
+		return l.offsets[i] > row
+	}) - 1
+	if i < 0 {
+		i = 0
+	}
+	return i, row - l.offsets[i]
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		buf[i] = '-'
+	}
+	return string(buf[i:])
+}
+
+func formatByteSize(n int64) string {
+	if n < 0 {
+		n = -n
+	}
+	switch {
+	case n < 1024:
+		return fmt.Sprintf("%d B", n)
+	case n < 1024*1024:
+		return fmt.Sprintf("%.1f KiB", float64(n)/1024.0)
+	case n < 1024*1024*1024:
+		return fmt.Sprintf("%.2f MiB", float64(n)/(1024.0*1024.0))
+	default:
+		return fmt.Sprintf("%.2f GiB", float64(n)/(1024.0*1024.0*1024.0))
+	}
+}
+
+func formatBinarySummary(fd *changeset.FileDiff) string {
+	if fd == nil || !fd.HasSizes {
+		return "Binary file skipped"
+	}
+	if fd.Entry.Status == changeset.StatusAdded {
+		return "Binary · added " + formatByteSize(fd.NewSize)
+	}
+	if fd.Entry.Status == changeset.StatusDeleted {
+		return "Binary · deleted " + formatByteSize(fd.OldSize)
+	}
+	delta := fd.NewSize - fd.OldSize
+	if delta == 0 {
+		return fmt.Sprintf("Binary · %s (same size; contents changed)", formatByteSize(fd.NewSize))
+	}
+	sign := "+"
+	if delta < 0 {
+		sign = "-"
+	}
+	pct := ""
+	if fd.OldSize > 0 {
+		pct = fmt.Sprintf(", %s%.2f%%", sign, float64(absInt64(delta))*100.0/float64(fd.OldSize))
+	}
+	return fmt.Sprintf("Binary · %s → %s (%s%s%s)",
+		formatByteSize(fd.OldSize), formatByteSize(fd.NewSize), sign, formatByteSize(delta), pct)
+}
+
+func formatBinaryDeltaBadge(fd *changeset.FileDiff, th Theme) (string, tcell.Color) {
+	if fd == nil || !fd.HasSizes {
+		return "bin", th.Muted
+	}
+	if fd.Entry.Status == changeset.StatusAdded {
+		return "bin +" + formatByteSize(fd.NewSize), th.AddFG
+	}
+	if fd.Entry.Status == changeset.StatusDeleted {
+		return "bin -" + formatByteSize(fd.OldSize), th.DelFG
+	}
+	delta := fd.NewSize - fd.OldSize
+	if delta == 0 {
+		return "bin " + formatByteSize(fd.NewSize), th.Muted
+	}
+	if delta > 0 {
+		return "bin +" + formatByteSize(delta), th.AddFG
+	}
+	return "bin -" + formatByteSize(delta), th.DelFG
+}
+
+func absInt64(n int64) int64 {
+	if n < 0 {
+		return -n
+	}
+	return n
+}

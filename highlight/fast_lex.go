@@ -1,0 +1,371 @@
+package highlight
+
+import "unicode"
+
+type fastLang uint8
+
+const (
+	langNone fastLang = iota
+	langJS
+	langJSON
+	langYAML
+	langTOML
+	langShell
+	langNix
+	langPy
+	langRust
+	langC
+	langAsm
+)
+
+func detectFastLang(ext string) fastLang {
+	switch ext {
+	case ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts":
+		return langJS
+	case ".json", ".jsonc":
+		return langJSON
+	case ".yaml", ".yml":
+		return langYAML
+	case ".toml":
+		return langTOML
+	case ".sh", ".bash", ".zsh":
+		return langShell
+	case ".nix":
+		return langNix
+	case ".py", ".pyi":
+		return langPy
+	case ".rs":
+		return langRust
+	case ".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx",
+		".cu", ".cuh", ".cl", ".metal", ".glsl", ".vert", ".frag", ".comp":
+		return langC
+	case ".s", ".asm", ".nasm":
+		return langAsm
+	default:
+		return langNone
+	}
+}
+
+var (
+	jsKeywords = map[string]bool{
+		"async": true, "await": true, "break": true, "case": true, "catch": true,
+		"class": true, "const": true, "continue": true, "default": true, "delete": true,
+		"do": true, "else": true, "enum": true, "export": true, "extends": true,
+		"false": true, "finally": true, "for": true, "from": true, "function": true,
+		"if": true, "implements": true, "import": true, "in": true, "instanceof": true,
+		"interface": true, "let": true, "new": true, "null": true, "of": true,
+		"private": true, "protected": true, "public": true, "readonly": true, "return": true,
+		"static": true, "super": true, "switch": true, "this": true, "throw": true,
+		"true": true, "try": true, "type": true, "typeof": true, "undefined": true,
+		"var": true, "void": true, "while": true, "yield": true, "as": true, "satisfies": true,
+	}
+	pyKeywords = map[string]bool{
+		"False": true, "None": true, "True": true, "and": true, "as": true,
+		"assert": true, "async": true, "await": true, "break": true, "class": true,
+		"continue": true, "def": true, "del": true, "elif": true, "else": true,
+		"except": true, "finally": true, "for": true, "from": true, "global": true,
+		"if": true, "import": true, "in": true, "is": true, "lambda": true,
+		"match": true, "nonlocal": true, "not": true, "or": true, "pass": true,
+		"raise": true, "return": true, "self": true, "try": true, "while": true,
+		"with": true, "yield": true,
+	}
+	rustKeywords = map[string]bool{
+		"as": true, "async": true, "await": true, "break": true, "const": true,
+		"continue": true, "crate": true, "dyn": true, "else": true, "enum": true,
+		"extern": true, "false": true, "fn": true, "for": true, "if": true,
+		"impl": true, "in": true, "let": true, "loop": true, "match": true,
+		"mod": true, "move": true, "mut": true, "pub": true, "ref": true,
+		"return": true, "self": true, "Self": true, "static": true, "struct": true,
+		"super": true, "trait": true, "true": true, "type": true, "unsafe": true,
+		"use": true, "where": true, "while": true,
+	}
+	nixKeywords = map[string]bool{
+		"assert": true, "builtins": true, "else": true, "false": true, "if": true,
+		"import": true, "in": true, "inherit": true, "let": true, "null": true,
+		"or": true, "rec": true, "then": true, "true": true, "with": true,
+	}
+	shKeywords = map[string]bool{
+		"case": true, "do": true, "done": true, "elif": true, "else": true,
+		"esac": true, "export": true, "false": true, "fi": true, "for": true,
+		"function": true, "if": true, "in": true, "local": true, "readonly": true,
+		"return": true, "set": true, "then": true, "true": true, "unset": true,
+		"while": true,
+	}
+	dataKeywords = map[string]bool{
+		"true": true, "false": true, "null": true, "yes": true, "no": true,
+	}
+)
+
+func highlightFastLine(lang fastLang, text string, pal Palette) []Span {
+	if len(text) == 0 {
+		return nil
+	}
+	if lang == langC {
+		return highlightCLine(text, pal)
+	}
+	if lang == langAsm {
+		return highlightAsmLine(text, pal)
+	}
+	var spans []Span
+	startIdx := 0
+	// TOML section or [[array-of-tables]] header styling (continuing to scan trailing comments).
+	if lang == langTOML {
+		trim := 0
+		for trim < len(text) && (text[trim] == ' ' || text[trim] == '\t') {
+			trim++
+		}
+		if trim < len(text) && text[trim] == '[' {
+			isDouble := trim+1 < len(text) && text[trim+1] == '['
+			end := trim + 1
+			if isDouble {
+				end++
+			}
+			for end < len(text) && text[end] != ']' {
+				end++
+			}
+			if end < len(text) {
+				end++
+				if isDouble && end < len(text) && text[end] == ']' {
+					end++
+				}
+				spans = append(spans, Span{Start: trim, End: end, FG: pal.Type, Bold: true})
+				startIdx = end
+			}
+		}
+	}
+
+	slashComment := lang == langJS || lang == langJSON || lang == langRust
+	hashComment := lang == langYAML || lang == langTOML || lang == langShell || lang == langNix || lang == langPy
+	allowBacktick := lang == langJS || lang == langShell
+	kw := fastKeywordSet(lang)
+
+	n := len(text)
+	for i := startIdx; i < n; {
+		ch := text[i]
+		// Line comments.
+		if slashComment && ch == '/' && i+1 < n && text[i+1] == '/' {
+			spans = append(spans, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
+			break
+		}
+		if slashComment && ch == '/' && i+1 < n && text[i+1] == '*' {
+			j := i + 2
+			for j+1 < n && (text[j] != '*' || text[j+1] != '/') {
+				j++
+			}
+			end := n
+			if j+1 < n {
+				end = j + 2
+			}
+			spans = append(spans, Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
+			i = end
+			continue
+		}
+		if hashComment && ch == '#' && (i == 0 || text[i-1] == ' ' || text[i-1] == '\t' || lang == langYAML || lang == langTOML) {
+			spans = append(spans, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
+			break
+		}
+		// Rust lifetimes ('a, 'static) vs character literals ('x', '\n').
+		if lang == langRust && ch == '\'' {
+			if endChar, ok := scanRustCharLiteral(text, i); ok {
+				spans = append(spans, Span{Start: i, End: endChar, FG: pal.String})
+				i = endChar
+				continue
+			}
+			if i+1 < n && isFastIdentStart(text[i+1]) {
+				j := i + 2
+				for j < n && isFastIdentPart(text[j]) {
+					j++
+				}
+				spans = append(spans, Span{Start: i, End: j, FG: pal.Type})
+				i = j
+				continue
+			}
+			i++
+			continue
+		}
+		// Nix multiline ''...'' strings (lone ' is part of primed identifiers like x').
+		if lang == langNix && ch == '\'' {
+			if i+1 < n && text[i+1] == '\'' {
+				j := i + 2
+				for j+1 < n && (text[j] != '\'' || text[j+1] != '\'') {
+					j++
+				}
+				end := n
+				if j+1 < n {
+					end = j + 2
+				}
+				spans = append(spans, Span{Start: i, End: end, FG: pal.String})
+				i = end
+				continue
+			}
+			i++
+			continue
+		}
+		// Strings: double, single, or backtick.
+		if ch == '"' || ch == '\'' || (allowBacktick && ch == '`') {
+			quote := ch
+			noBackslashEscape := quote == '`' || (quote == '\'' && (lang == langShell || lang == langTOML || lang == langYAML))
+			j := i + 1
+			for j < n {
+				if text[j] == '\\' && !noBackslashEscape {
+					j += 2
+					continue
+				}
+				if text[j] == quote {
+					j++
+					break
+				}
+				j++
+			}
+			if j > n {
+				j = n
+			}
+			fg := pal.String
+			if lang == langJSON {
+				k := j
+				for k < n && (text[k] == ' ' || text[k] == '\t') {
+					k++
+				}
+				if k < n && text[k] == ':' {
+					fg = pal.Func
+				}
+			}
+			spans = append(spans, Span{Start: i, End: j, FG: fg})
+			i = j
+			continue
+		}
+		// Numbers.
+		if ch >= '0' && ch <= '9' && (i == 0 || !isFastIdentPart(text[i-1])) {
+			j := i + 1
+			for j < n && (isFastIdentPart(text[j]) || text[j] == '.') {
+				j++
+			}
+			spans = append(spans, Span{Start: i, End: j, FG: pal.Number})
+			i = j
+			continue
+		}
+		// Identifiers / keywords / keys / types / function calls.
+		if isFastIdentStart(ch) {
+			j := i + 1
+			for j < n && (isFastIdentPart(text[j]) || (lang == langYAML || lang == langTOML || lang == langNix) && text[j] == '-' || lang == langNix && text[j] == '\'') {
+				j++
+			}
+			word := text[i:j]
+			if (lang == langYAML || lang == langTOML) && j < n {
+				k := j
+				for k < n && (text[k] == ' ' || text[k] == '\t') {
+					k++
+				}
+				if k < n && (text[k] == ':' || (lang == langTOML && text[k] == '=')) {
+					spans = append(spans, Span{Start: i, End: j, FG: pal.Func})
+					i = j
+					continue
+				}
+			}
+			if kw != nil && kw[word] {
+				fg := pal.Keyword
+				if word == "true" || word == "false" || word == "null" || word == "nil" || word == "None" || word == "True" || word == "False" || word == "undefined" {
+					fg = pal.Number
+				}
+				spans = append(spans, Span{Start: i, End: j, FG: fg})
+				i = j
+				continue
+			}
+			if lang == langJS || lang == langPy || lang == langRust || lang == langNix {
+				if j < n && text[j] == '(' {
+					spans = append(spans, Span{Start: i, End: j, FG: pal.Func})
+					i = j
+					continue
+				}
+				if len(word) > 1 && unicode.IsUpper(rune(word[0])) && (lang == langJS || lang == langPy || lang == langRust) {
+					spans = append(spans, Span{Start: i, End: j, FG: pal.Type})
+					i = j
+					continue
+				}
+			}
+			i = j
+			continue
+		}
+		// Shell / Nix $var interpolation hint.
+		if (lang == langShell || lang == langNix) && ch == '$' && i+1 < n && (isFastIdentStart(text[i+1]) || text[i+1] == '{') {
+			j := i + 1
+			if text[j] == '{' {
+				j++
+				for j < n && text[j] != '}' {
+					j++
+				}
+				if j < n {
+					j++
+				}
+			} else {
+				for j < n && isFastIdentPart(text[j]) {
+					j++
+				}
+			}
+			spans = append(spans, Span{Start: i, End: j, FG: pal.Accent})
+			i = j
+			continue
+		}
+		i++
+	}
+	return spans
+}
+
+func fastKeywordSet(lang fastLang) map[string]bool {
+	switch lang {
+	case langJS:
+		return jsKeywords
+	case langPy:
+		return pyKeywords
+	case langRust:
+		return rustKeywords
+	case langNix:
+		return nixKeywords
+	case langShell:
+		return shKeywords
+	case langJSON, langYAML, langTOML:
+		return dataKeywords
+	default:
+		return nil
+	}
+}
+
+func isFastIdentStart(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}
+
+func isFastIdentPart(b byte) bool {
+	return isFastIdentStart(b) || (b >= '0' && b <= '9')
+}
+
+func scanRustCharLiteral(text string, i int) (int, bool) {
+	n := len(text)
+	if i+2 >= n || text[i] != '\'' {
+		return 0, false
+	}
+	if text[i+1] == '\\' {
+		j := i + 3
+		for j < n && j <= i+10 {
+			if text[j] == '\'' {
+				return j + 1, true
+			}
+			j++
+		}
+		return 0, false
+	}
+	// Single UTF-8 rune followed immediately by closing '\''
+	j := i + 1
+	if text[j] < 0x80 {
+		if j+1 < n && text[j+1] == '\'' {
+			return j + 2, true
+		}
+		return 0, false
+	}
+	for j < n && j <= i+5 {
+		if text[j] == '\'' && j > i+1 {
+			return j + 1, true
+		}
+		j++
+	}
+	return 0, false
+}

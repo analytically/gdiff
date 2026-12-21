@@ -1,0 +1,136 @@
+package highlight
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/gdamore/tcell/v2"
+)
+
+func TestHighlighterCachesAndBounds(t *testing.T) {
+	h := New("github-dark")
+	line := `func main() { fmt.Println("hello") }`
+	s1 := h.Line("main.go", line)
+	if len(s1) == 0 {
+		t.Fatal("expected Go syntax spans")
+	}
+	s2 := h.Line("main.go", line)
+	if len(s2) != len(s1) {
+		t.Fatal("cache hit returned different span count")
+	}
+	if h.Line("main.go", strings.Repeat("a", maxLineBytes+1)) != nil {
+		t.Fatal("expected nil for oversized line")
+	}
+	h.SetStyle("bw")
+	if got := h.Line("main.go", ""); got != nil {
+		t.Fatal("expected nil for empty line")
+	}
+}
+
+func TestHighlighterChromaBoundsRustNixGoBlockCommentsAndStyleFallback(t *testing.T) {
+	h := New("github-dark")
+	pal := defaultPalette()
+	h.SetPalette(pal)
+
+	// 1. Chroma EnsureNL lexer (Makefile) must never emit Span.End > len(text).
+	mkText := "# build"
+	for _, sp := range h.Line("Makefile", mkText) {
+		if sp.Start < 0 || sp.End > len(mkText) || sp.Start >= sp.End {
+			t.Fatalf("Makefile span %+v out of bounds for len=%d", sp, len(mkText))
+		}
+	}
+
+	// 2. Rust lifetimes ('a) must not swallow the line as a string literal.
+	rsLine := "pub fn borrow<'a>(s: &str) -> Result<usize, Error> {"
+	foundResultType := false
+	for _, sp := range h.Line("lib.rs", rsLine) {
+		if rsLine[sp.Start:sp.End] == "Result" && sp.FG == pal.Type {
+			foundResultType = true
+		}
+		if sp.FG == pal.String {
+			t.Fatalf("Rust lifetime falsely lexed %q as string literal", rsLine[sp.Start:sp.End])
+		}
+	}
+	if !foundResultType {
+		t.Fatalf("expected Result highlighted as Type after Rust lifetime 'a")
+	}
+
+	// 3. Nix primed identifier x' must not swallow = 1; in as string.
+	nixLine := `let x' = 1; in "ok"`
+	for _, sp := range h.Line("flake.nix", nixLine) {
+		if sp.FG == pal.String && nixLine[sp.Start:sp.End] != `"ok"` {
+			t.Fatalf("Nix primed ident falsely lexed %q as string", nixLine[sp.Start:sp.End])
+		}
+	}
+
+	// 4. Go /* don't */ block comment must not open a rune literal on apostrophe.
+	goLine := `res := compute(/* don't allocate */ input, "ok")`
+	foundComment, foundOKStr := false, false
+	for _, sp := range h.Line("main.go", goLine) {
+		tok := goLine[sp.Start:sp.End]
+		if tok == "/* don't allocate */" && sp.FG == pal.Comment && sp.Italic {
+			foundComment = true
+		}
+		if tok == `"ok"` && sp.FG == pal.String {
+			foundOKStr = true
+		}
+	}
+	if !foundComment || !foundOKStr {
+		t.Fatalf("Go block comment corrupted line lexing: comment=%v str=%v spans=%+v", foundComment, foundOKStr, h.Line("main.go", goLine))
+	}
+
+	// 5. New("bw") without SetPalette must not emit Tokyo-Night RGB colors.
+	bw := New("bw")
+	for _, sp := range bw.Line("main.go", `func main() { return }`) {
+		if r, _, _ := sp.FG.RGB(); r >= 0 && sp.FG != tcell.ColorDefault {
+			t.Fatalf("expected bw style to avoid hardcoded dark RGB palette, got %+v", sp)
+		}
+	}
+
+	// 6. Markdown double-backtick code spans, C hex 0x1e+offset, and TOML [[array]] # comment.
+	mdLine := "Use ``foo`` and **bold** ``bar`` here"
+	foundBold := false
+	for _, sp := range h.Line("README.md", mdLine) {
+		if mdLine[sp.Start:sp.End] == "**bold**" && sp.Bold {
+			foundBold = true
+		}
+	}
+	if !foundBold {
+		t.Fatalf("double-backtick Markdown spans swallowed **bold**: %+v", h.Line("README.md", mdLine))
+	}
+
+	cLine := "int x = 0x1e+offset;"
+	for _, sp := range h.Line("k.c", cLine) {
+		if sp.FG == pal.Number && cLine[sp.Start:sp.End] != "0x1e" {
+			t.Fatalf("C hex literal swallowed operator/ident: %q", cLine[sp.Start:sp.End])
+		}
+	}
+
+	tomlLine := "[[package]] # lock"
+	tomlSpans := h.Line("Cargo.toml", tomlLine)
+	if len(tomlSpans) < 2 || tomlLine[tomlSpans[0].Start:tomlSpans[0].End] != "[[package]]" || tomlSpans[len(tomlSpans)-1].FG != pal.Comment {
+		t.Fatalf("TOML [[package]] # lock mislexed: %+v", tomlSpans)
+	}
+
+	// 7. Shell/TOML literal single-quoted strings ending in '\' and Rust '\'' char literal.
+	shLine := `awk -F'\' '{print $1}' # split`
+	shSpans := h.Line("run.sh", shLine)
+	if len(shSpans) == 0 || shSpans[len(shSpans)-1].FG != pal.Comment {
+		t.Fatalf("Shell single-quoted '\\\\' swallowed trailing comment: %+v", shSpans)
+	}
+	tomlLit := `dir = 'C:\Users\admin\' # path`
+	tLitSpans := h.Line("cfg.toml", tomlLit)
+	if len(tLitSpans) == 0 || tLitSpans[len(tLitSpans)-1].FG != pal.Comment {
+		t.Fatalf("TOML literal string 'C:\\...\\' swallowed trailing comment: %+v", tLitSpans)
+	}
+	rsChar := `let q = '\'';`
+	foundEscChar := false
+	for _, sp := range h.Line("lib.rs", rsChar) {
+		if sp.FG == pal.String && rsChar[sp.Start:sp.End] == `'\''` {
+			foundEscChar = true
+		}
+	}
+	if !foundEscChar {
+		t.Fatalf("Rust escaped single-quote char literal mislexed: %+v", h.Line("lib.rs", rsChar))
+	}
+}

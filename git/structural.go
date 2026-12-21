@@ -1,0 +1,361 @@
+package git
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/analytically/gdiff/changeset"
+	"github.com/analytically/gdiff/diff"
+)
+
+// AnalyzeStructural runs pure-Go moved-block detection across the patch and Go AST
+// declaration diffing for every changed .go file. If ref is empty, it inspects the
+// working tree against HEAD.
+func AnalyzeStructural(ctx context.Context, repoDir, ref string, pathspecs []string) (diff.StructuralReport, error) {
+	if ref != "" {
+		if err := validateGitRef(ref); err != nil {
+			return diff.StructuralReport{}, err
+		}
+	}
+	var args []string
+	if ref == "" {
+		args = []string{"diff", "-M", "--no-color", "--no-ext-diff", "-U3", "--end-of-options", "HEAD"}
+	} else {
+		args = []string{"show", "--first-parent", "--format=", "--patch", "-M", "--no-color", "--no-ext-diff", "-U3", "--end-of-options", ref}
+	}
+	if len(pathspecs) > 0 {
+		args = append(append(args, "--"), pathspecs...)
+	}
+	patchOut, err := runGit(ctx, repoDir, args...)
+	if err != nil {
+		return diff.StructuralReport{}, err
+	}
+	return analyzeStructuralFromPatch(ctx, repoDir, ref, patchOut), nil
+}
+
+func readSafeWorkFile(repoDir, rel string, maxBytes int64) []byte {
+	if repoDir == "" || !isSafeRelPath(rel) {
+		return nil
+	}
+	root, err := os.OpenRoot(repoDir)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = root.Close() }()
+	clean := filepath.Clean(rel)
+	info, err := root.Lstat(clean)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxBytes {
+		return nil
+	}
+	b, err := root.ReadFile(clean)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+// ReadNewSideFile reads the new-side content of relPath for opts (from disk for working tree /
+// SourceFiles, from the index for SourceStaged, or from the target commit for SourceShow /
+// SourceRange / SourceStash), bounded to maxBytes and confined against symlinks.
+func ReadNewSideFile(ctx context.Context, opts changeset.Options, relPath string, maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 {
+		maxBytes = 2 << 20
+	}
+	switch opts.Source {
+	case changeset.SourcePatch:
+		return nil, fmt.Errorf("source unavailable for patch input")
+	case changeset.SourceFiles:
+		if opts.To == "" {
+			return nil, fmt.Errorf("missing target file")
+		}
+		info, err := os.Stat(opts.To)
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() || info.Size() > maxBytes {
+			return nil, fmt.Errorf("target file unsuitable or exceeds %d bytes", maxBytes)
+		}
+		return os.ReadFile(opts.To)
+	}
+	if opts.RepoDir == "" || !isSafeRelPath(relPath) {
+		return nil, fmt.Errorf("invalid repository or path %q", relPath)
+	}
+	if err := validateRefOpts(opts); err != nil {
+		return nil, err
+	}
+	clean := filepath.ToSlash(filepath.Clean(relPath))
+	var spec string
+	switch opts.Source {
+	case changeset.SourceShow:
+		target := opts.Target
+		if target == "" {
+			target = "HEAD"
+		}
+		spec = target + ":" + clean
+	case changeset.SourceRange:
+		to := opts.To
+		if to == "" {
+			to = "HEAD"
+		}
+		spec = to + ":" + clean
+	case changeset.SourceStaged:
+		spec = ":" + clean
+	case changeset.SourceStash:
+		target := opts.Target
+		if target == "" {
+			target = "stash@{0}"
+		}
+		spec = target + ":" + clean
+	default:
+		if opts.Staged {
+			spec = ":" + clean
+		}
+	}
+	if spec != "" {
+		out, err := runGit(ctx, opts.RepoDir, "show", "--end-of-options", spec)
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(out)) > maxBytes {
+			return nil, fmt.Errorf("blob exceeds %d bytes", maxBytes)
+		}
+		return out, nil
+	}
+	data := readSafeWorkFile(opts.RepoDir, filepath.Clean(relPath), maxBytes)
+	if data == nil {
+		// Distinguish empty regular file from missing/symlink/oversized file.
+		root, err := os.OpenRoot(opts.RepoDir)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = root.Close() }()
+		info, err := root.Lstat(filepath.Clean(relPath))
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() || info.Size() > maxBytes {
+			return nil, fmt.Errorf("worktree file unsuitable")
+		}
+		return []byte{}, nil
+	}
+	return data, nil
+}
+
+// ReadOldSideFile reads the old-side content of relPath for opts (e.g. for deleted files or
+// pre-change snapshots), bounded to maxBytes and confined against symlinks.
+func ReadOldSideFile(ctx context.Context, opts changeset.Options, relPath string, maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 {
+		maxBytes = 2 << 20
+	}
+	switch opts.Source {
+	case changeset.SourcePatch:
+		return nil, fmt.Errorf("source unavailable for patch input")
+	case changeset.SourceFiles:
+		if opts.From == "" {
+			return nil, fmt.Errorf("missing source file")
+		}
+		info, err := os.Stat(opts.From)
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() || info.Size() > maxBytes {
+			return nil, fmt.Errorf("source file unsuitable or exceeds %d bytes", maxBytes)
+		}
+		return os.ReadFile(opts.From)
+	}
+	if opts.RepoDir == "" || !isSafeRelPath(relPath) {
+		return nil, fmt.Errorf("invalid repository or path %q", relPath)
+	}
+	if err := validateRefOpts(opts); err != nil {
+		return nil, err
+	}
+	clean := filepath.ToSlash(filepath.Clean(relPath))
+	var spec string
+	switch opts.Source {
+	case changeset.SourceShow:
+		target := opts.Target
+		if target == "" {
+			target = "HEAD"
+		}
+		spec = target + "^:" + clean
+	case changeset.SourceRange:
+		from := opts.From
+		if from == "" {
+			from = "HEAD"
+		}
+		spec = from + ":" + clean
+	case changeset.SourceRef:
+		target := opts.Target
+		if target == "" {
+			target = "HEAD"
+		}
+		spec = target + ":" + clean
+	case changeset.SourceStash:
+		target := opts.Target
+		if target == "" {
+			target = "stash@{0}"
+		}
+		spec = target + "^:" + clean
+	default:
+		spec = "HEAD:" + clean
+	}
+	out, err := runGit(ctx, opts.RepoDir, "show", "--end-of-options", spec)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(out)) > maxBytes {
+		return nil, fmt.Errorf("blob exceeds %d bytes", maxBytes)
+	}
+	return out, nil
+}
+
+func analyzeStructuralFromPatch(ctx context.Context, repoDir, ref string, patchOut []byte) diff.StructuralReport {
+	slices := diff.IndexPatch(patchOut)
+	diffs := make([]changeset.FileDiff, 0, len(slices))
+	var rep diff.StructuralReport
+
+	for _, sl := range slices {
+		fd := diff.ParseSingleFile(patchOut[sl.Offset:sl.Offset+sl.Length], sl.Entry)
+		diffs = append(diffs, fd)
+		if !strings.HasSuffix(sl.Entry.Path, ".go") || fd.Binary {
+			continue
+		}
+		oldPath := sl.Entry.Path
+		if sl.Entry.OldPath != "" {
+			oldPath = sl.Entry.OldPath
+		}
+		var oldSrc, newSrc []byte
+		if ref == "" {
+			if sl.Entry.Status != changeset.StatusAdded && sl.Entry.Status != changeset.StatusUntracked {
+				oldSrc, _ = runGit(ctx, repoDir, "show", "--end-of-options", "HEAD:"+oldPath)
+			}
+			if sl.Entry.Status != changeset.StatusDeleted {
+				newSrc = readSafeWorkFile(repoDir, sl.Entry.Path, 2<<20)
+			}
+		} else {
+			if sl.Entry.Status != changeset.StatusAdded {
+				oldSrc, _ = runGit(ctx, repoDir, "show", "--end-of-options", ref+"^:"+oldPath)
+			}
+			if sl.Entry.Status != changeset.StatusDeleted {
+				newSrc, _ = runGit(ctx, repoDir, "show", "--end-of-options", ref+":"+sl.Entry.Path)
+			}
+		}
+		if changes := diff.AnalyzeGoFile(sl.Entry.Path, oldSrc, newSrc); len(changes) > 0 {
+			rep.Symbols = append(rep.Symbols, changes...)
+		}
+	}
+	rep.Moved = diff.DetectMovedBlocks(diffs, 3)
+	return rep
+}
+
+// LoadFileStructuralDiff loads the old and new versions of entry according to opts
+// and builds a pure-Go AST structural FileDiff (or difft AST diff) for supported languages.
+func LoadFileStructuralDiff(ctx context.Context, opts changeset.Options, entry changeset.FileEntry) (changeset.FileDiff, bool) {
+	if entry.Binary || !diff.SupportsStructuralDiff(entry.Path) {
+		return changeset.FileDiff{}, false
+	}
+	if opts.Source == changeset.SourcePatch || opts.Source == changeset.SourceStash {
+		return changeset.FileDiff{}, false
+	}
+	if opts.Source == changeset.SourceFiles {
+		oldInfo, err1 := os.Stat(opts.From)
+		newInfo, err2 := os.Stat(opts.To)
+		if err1 != nil || err2 != nil || !oldInfo.Mode().IsRegular() || !newInfo.Mode().IsRegular() || oldInfo.Size() > 2<<20 || newInfo.Size() > 2<<20 {
+			return changeset.FileDiff{}, false
+		}
+		oldSrc, err1 := os.ReadFile(opts.From)
+		newSrc, err2 := os.ReadFile(opts.To)
+		if err1 != nil || err2 != nil {
+			return changeset.FileDiff{}, false
+		}
+		if fd, ok := diff.BuildStructuralFileDiff(entry, oldSrc, newSrc); ok {
+			return fd, true
+		}
+		return diff.BuildDifftStructuralDiff(ctx, entry, oldSrc, newSrc)
+	}
+	if opts.RepoDir == "" {
+		return changeset.FileDiff{}, false
+	}
+	if err := validateRefOpts(opts); err != nil {
+		return changeset.FileDiff{}, false
+	}
+	oldPath := entry.Path
+	if entry.OldPath != "" {
+		oldPath = entry.OldPath
+	}
+	if !isSafeRelPath(oldPath) || !isSafeRelPath(entry.Path) {
+		return changeset.FileDiff{}, false
+	}
+	cleanOld := filepath.Clean(oldPath)
+	cleanNew := filepath.Clean(entry.Path)
+
+	var oldSrc, newSrc []byte
+	switch opts.Source {
+	case changeset.SourceShow:
+		target := opts.Target
+		if target == "" {
+			target = "HEAD"
+		}
+		if entry.Status != changeset.StatusAdded {
+			oldSrc, _ = runGit(ctx, opts.RepoDir, "show", "--end-of-options", target+"^:"+cleanOld)
+		}
+		if entry.Status != changeset.StatusDeleted {
+			newSrc, _ = runGit(ctx, opts.RepoDir, "show", "--end-of-options", target+":"+cleanNew)
+		}
+	case changeset.SourceRange:
+		from, to := opts.From, opts.To
+		if from == "" {
+			from = "HEAD"
+		}
+		if to == "" {
+			to = "HEAD"
+		}
+		if entry.Status != changeset.StatusAdded {
+			oldSrc, _ = runGit(ctx, opts.RepoDir, "show", "--end-of-options", from+":"+cleanOld)
+		}
+		if entry.Status != changeset.StatusDeleted {
+			newSrc, _ = runGit(ctx, opts.RepoDir, "show", "--end-of-options", to+":"+cleanNew)
+		}
+	case changeset.SourceRef:
+		target := opts.Target
+		if target == "" {
+			target = "HEAD"
+		}
+		if entry.Status != changeset.StatusAdded {
+			oldSrc, _ = runGit(ctx, opts.RepoDir, "show", "--end-of-options", target+":"+cleanOld)
+		}
+		if entry.Status != changeset.StatusDeleted {
+			newSrc = readSafeWorkFile(opts.RepoDir, cleanNew, 2<<20)
+		}
+	case changeset.SourceStaged:
+		if entry.Status != changeset.StatusAdded {
+			oldSrc, _ = runGit(ctx, opts.RepoDir, "show", "--end-of-options", "HEAD:"+cleanOld)
+		}
+		if entry.Status != changeset.StatusDeleted {
+			newSrc, _ = runGit(ctx, opts.RepoDir, "show", "--end-of-options", ":"+cleanNew)
+		}
+	default:
+		if opts.Staged {
+			if entry.Status != changeset.StatusAdded {
+				oldSrc, _ = runGit(ctx, opts.RepoDir, "show", "--end-of-options", "HEAD:"+cleanOld)
+			}
+			if entry.Status != changeset.StatusDeleted {
+				newSrc, _ = runGit(ctx, opts.RepoDir, "show", "--end-of-options", ":"+cleanNew)
+			}
+		} else {
+			if entry.Status != changeset.StatusAdded && entry.Status != changeset.StatusUntracked {
+				oldSrc, _ = runGit(ctx, opts.RepoDir, "show", "--end-of-options", "HEAD:"+cleanOld)
+			}
+			if entry.Status != changeset.StatusDeleted {
+				newSrc = readSafeWorkFile(opts.RepoDir, cleanNew, 2<<20)
+			}
+		}
+	}
+	if fd, ok := diff.BuildStructuralFileDiff(entry, oldSrc, newSrc); ok {
+		return fd, true
+	}
+	return diff.BuildDifftStructuralDiff(ctx, entry, oldSrc, newSrc)
+}

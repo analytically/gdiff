@@ -1,0 +1,14 @@
+version: "2"
+
+linters:
+  settings:
+    errcheck:
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+    staticcheck:
+      checks:
+        - all
+        - -ST1005 # Preserve CLI/daemon error message capitalization.
+        - -SA1019 # tcell.Screen requires implementing GetContent; SimulationScreen tests inspect cells via GetContent.

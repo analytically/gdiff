@@ -1,0 +1,1211 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/analytically/gdiff/changeset"
+	"github.com/analytically/gdiff/config"
+	"github.com/analytically/gdiff/search"
+	"github.com/analytically/gdiff/theme"
+	"github.com/gdamore/tcell/v2"
+)
+
+type menuID int
+
+const (
+	menuNone menuID = iota
+	menuView
+	menuNavigate
+	menuAgent
+	menuTheme
+	menuHelp
+)
+
+type menuSpec struct {
+	id    menuID
+	label string
+	left  int
+	width int
+}
+
+type menuItem struct {
+	label     string
+	hint      string
+	checked   *bool
+	separator bool
+	action    func(*App) bool // returns true to quit
+}
+
+const topBodyY = 2 // row 0 = menu bar, row 1 = hairline divider
+
+func (a *App) effectiveBreadcrumbs() string {
+	// Hide file breadcrumbs in commits mode so the commit header card sits flush at top.
+	if a.showCommitsSidebar {
+		return "off"
+	}
+	return a.opts.Breadcrumbs
+}
+
+func (a *App) diffTopY() int {
+	y := topBodyY + a.pinnedCommitHeaderHeight()
+	if a.effectiveBreadcrumbs() == "top" {
+		y++
+	}
+	return y
+}
+
+func (a *App) sidebarPanelH() int {
+	sub := topBodyY + 1 + a.commitPromptBarHeight()
+	if a.height <= sub {
+		return 1
+	}
+	return a.height - sub
+}
+
+func (a *App) bodyH() int {
+	sub := topBodyY + 1 + a.commitPromptBarHeight() + a.pinnedCommitHeaderHeight()
+	bc := a.effectiveBreadcrumbs()
+	if bc == "top" || bc == "bottom" {
+		sub++
+	}
+	if a.height <= sub {
+		return 1
+	}
+	return a.height - sub
+}
+
+var staticMenuSpecs = [5]menuSpec{
+	{id: menuView, label: "View"},
+	{id: menuNavigate, label: "Navigate"},
+	{id: menuAgent, label: "Agent"},
+	{id: menuTheme, label: "Theme"},
+	{id: menuHelp, label: "Help"},
+}
+
+func (a *App) menuSpecs() [5]menuSpec {
+	specs := staticMenuSpecs
+	specs[4].label = "?"
+	x := 1
+	for i := range specs {
+		specs[i].left = x
+		specs[i].width = len(specs[i].label) + 2
+		x += specs[i].width + 1
+	}
+	return specs
+}
+
+func (a *App) applyTheme(id string) {
+	a.themePreviewActive = false
+	a.themePreviewOrig = ""
+	a.theme = theme.Resolve(id)
+	a.opts.Theme = id
+	a.hl.SetStyle(a.theme.ChromaStyle)
+	a.hl.SetPalette(paletteFromTheme(a.theme))
+	a.savePref(func(p *config.Preferences) { p.Theme = id })
+	if id == theme.OmarchyThemeID {
+		a.omarchyGen = theme.OmarchyGeneration()
+		a.ensureOmarchyWatch()
+		if name := theme.OmarchyThemeName(); name != "" {
+			a.statusMsg = "theme: omarchy (" + name + ")"
+			return
+		}
+	} else {
+		a.stopOmarchyWatch()
+	}
+	a.statusMsg = "theme: " + id
+}
+
+func (a *App) beginThemePreview() {
+	if a.themePreviewActive {
+		return
+	}
+	orig := a.opts.Theme
+	if orig == "" {
+		orig = a.theme.Name
+	}
+	a.themePreviewOrig = orig
+	a.themePreviewActive = true
+}
+
+func (a *App) previewTheme(id string) {
+	th := theme.Resolve(id)
+	if a.theme.Name == th.Name {
+		return
+	}
+	a.theme = th
+	a.hl.SetStyle(th.ChromaStyle)
+	a.hl.SetPalette(paletteFromTheme(th))
+}
+
+func (a *App) cancelThemePreview() {
+	if !a.themePreviewActive {
+		return
+	}
+	orig := a.themePreviewOrig
+	a.themePreviewActive = false
+	a.themePreviewOrig = ""
+	a.previewTheme(orig)
+}
+
+func (a *App) syncPaletteThemePreview() {
+	cmds := a.paletteCommands()
+	if a.paletteIdx >= 0 && a.paletteIdx < len(cmds) {
+		if strings.HasPrefix(cmds[a.paletteIdx].label, "Theme: ") {
+			a.beginThemePreview()
+			a.previewTheme(strings.TrimPrefix(cmds[a.paletteIdx].label, "Theme: "))
+			return
+		}
+	}
+	a.cancelThemePreview()
+}
+
+func (a *App) syncMenuThemePreview() {
+	if a.activeMenu != menuTheme {
+		return
+	}
+	items := a.menuItems(menuTheme)
+	if a.menuCursor >= 0 && a.menuCursor < len(items) && !items[a.menuCursor].separator {
+		a.beginThemePreview()
+		a.previewTheme(items[a.menuCursor].label)
+	}
+}
+
+func (a *App) cycleTheme(delta int) {
+	ids := theme.IDs()
+	if len(ids) == 0 {
+		return
+	}
+	cur := a.opts.Theme
+	if cur == "" {
+		cur = a.theme.Name
+	}
+	idx := -1
+	for i, id := range ids {
+		if id == cur || theme.Resolve(id).Name == a.theme.Name {
+			idx = i
+			break
+		}
+	}
+	next := (idx + delta) % len(ids)
+	if next < 0 {
+		next += len(ids)
+	}
+	a.applyTheme(ids[next])
+}
+
+func (a *App) activeThemeMenuIndex() int {
+	ids := theme.IDs()
+	cur := a.opts.Theme
+	if cur == "" {
+		cur = a.theme.Name
+	}
+	for i, id := range ids {
+		if id == cur || theme.Resolve(id).Name == a.theme.Name {
+			return i
+		}
+	}
+	return 0
+}
+
+func (a *App) menuItems(id menuID) []menuItem {
+	t := true
+	f := false
+	reloadLabel := "Reload diff"
+	if a.showCommitsSidebar {
+		reloadLabel = "Reload commits"
+	}
+	switch id {
+	case menuView:
+		isSplit := a.opts.Mode == changeset.ModeSplit
+		isUni := a.opts.Mode == changeset.ModeUnified
+		isAuto := a.opts.Mode == changeset.ModeAuto
+		isSmart := a.opts.Mode == changeset.ModeSmart
+		bc := a.opts.Breadcrumbs
+		if bc == "" {
+			bc = "off"
+		}
+		cursor := a.opts.CursorLine
+		if cursor == "" {
+			cursor = "off"
+		}
+		return []menuItem{
+			// Layout
+			{label: "Auto layout", hint: "m", checked: boolPtr(isAuto), action: func(a *App) bool { a.setMode(changeset.ModeAuto); return false }},
+			{label: "Split view", hint: "2", checked: boolPtr(isSplit), action: func(a *App) bool { a.setMode(changeset.ModeSplit); return false }},
+			{label: "Unified view", hint: "1", checked: boolPtr(isUni), action: func(a *App) bool { a.setMode(changeset.ModeUnified); return false }},
+			{label: "Smart (unified new/del)", hint: "3", checked: boolPtr(isSmart), action: func(a *App) bool { a.setMode(changeset.ModeSmart); return false }},
+			{separator: true},
+			// Ignore diff mode
+			{label: "Ignore: " + a.effectiveIgnoreMode().Label(), hint: "W", action: func(a *App) bool {
+				a.toggleIgnoreWhitespace(a.runCtx)
+				return false
+			}},
+			{separator: true},
+			// Appearance
+			{label: "Italic comments", checked: &a.opts.ItalicComments, action: func(a *App) bool {
+				a.toggleItalicComments()
+				return false
+			}},
+			{label: "Show whitespaces", checked: &a.opts.ShowWhitespaces, action: func(a *App) bool {
+				a.opts.ShowWhitespaces = !a.opts.ShowWhitespaces
+				a.savePref(func(p *config.Preferences) { p.ShowWhitespaces = ptrBool(a.opts.ShowWhitespaces) })
+				return false
+			}},
+			{label: "Show line numbers", checked: &a.opts.LineNumbers, action: func(a *App) bool {
+				a.opts.LineNumbers = !a.opts.LineNumbers
+				a.savePref(func(p *config.Preferences) { p.LineNumbers = ptrBool(a.opts.LineNumbers) })
+				return false
+			}},
+			{label: "Blame gutter", hint: "B", checked: &a.opts.Blame, action: func(a *App) bool {
+				a.toggleBlame()
+				return false
+			}},
+			{label: "Soft-wrap", hint: "w", checked: &a.opts.Wrap, action: func(a *App) bool {
+				a.opts.Wrap = !a.opts.Wrap
+				a.savePref(func(p *config.Preferences) { p.Wrap = ptrBool(a.opts.Wrap) })
+				return false
+			}},
+			{label: "Hunk headers", checked: &a.opts.HunkHeaders, action: func(a *App) bool {
+				a.opts.HunkHeaders = !a.opts.HunkHeaders
+				a.savePref(func(p *config.Preferences) { p.HunkHeaders = ptrBool(a.opts.HunkHeaders) })
+				a.rebuildLayoutPreservingActiveFile(nil)
+				return false
+			}},
+			{label: "Files sidebar", hint: "s", checked: &a.showSidebar, action: func(a *App) bool {
+				a.showSidebar = !a.showSidebar
+				if !a.showSidebar || a.sidebarWidth() == 0 {
+					a.focusSidebar = false
+				}
+				a.savePref(func(p *config.Preferences) { p.ShowSidebar = ptrBool(a.showSidebar) })
+				a.rebuildLayoutPreservingActiveFile(nil)
+				return false
+			}},
+			{label: "Commits sidebar", hint: "L", checked: &a.showCommitsSidebar, action: func(a *App) bool {
+				a.toggleCommitsSidebar()
+				return false
+			}},
+			{label: "Breadcrumbs: " + bc, action: func(a *App) bool {
+				a.cycleBreadcrumbs()
+				return false
+			}},
+			{label: "Cursor: " + cursor, action: func(a *App) bool {
+				switch a.opts.CursorLine {
+				case "row":
+					a.opts.CursorLine = "number"
+				case "number":
+					a.opts.CursorLine = "off"
+				default:
+					a.opts.CursorLine = "row"
+				}
+				a.savePref(func(p *config.Preferences) { p.CursorLine = a.opts.CursorLine })
+				return false
+			}},
+			{separator: true},
+			// Content filters
+			{label: "Structural AST diff", hint: "T", checked: &a.opts.Structural, action: func(a *App) bool {
+				a.toggleStructural()
+				return false
+			}},
+			{label: "Render markdown", hint: "P", checked: &a.opts.RenderMarkdown, action: func(a *App) bool {
+				a.toggleRenderMarkdown()
+				return false
+			}},
+			{label: "Hide mermaid diffs", hint: "M", checked: &a.opts.HideMermaid, action: func(a *App) bool {
+				a.toggleHideMermaid()
+				return false
+			}},
+			{label: "Hide Go import changes", hint: "I", checked: &a.opts.HideGoImports, action: func(a *App) bool {
+				a.toggleHideGoImports()
+				return false
+			}},
+			{label: "Coverage overlay", hint: "C", checked: &a.showCoverage, action: func(a *App) bool {
+				if a.cov != nil {
+					a.showCoverage = !a.showCoverage
+					a.savePref(func(p *config.Preferences) { p.ShowCoverage = ptrBool(a.showCoverage) })
+				}
+				return false
+			}},
+			{separator: true},
+			// Transparency
+			{label: "Transparent file list", checked: &a.opts.TransparentSidebar, action: func(a *App) bool {
+				a.opts.TransparentSidebar = !a.opts.TransparentSidebar
+				a.savePref(func(p *config.Preferences) { p.TransparentSidebar = ptrBool(a.opts.TransparentSidebar) })
+				return false
+			}},
+			{label: "Transparent code view", checked: &a.opts.TransparentCode, action: func(a *App) bool {
+				a.opts.TransparentCode = !a.opts.TransparentCode
+				a.savePref(func(p *config.Preferences) { p.TransparentCode = ptrBool(a.opts.TransparentCode) })
+				return false
+			}},
+			{label: "Transparent all", checked: &a.opts.TransparentBG, action: func(a *App) bool {
+				a.opts.TransparentBG = !a.opts.TransparentBG
+				a.savePref(func(p *config.Preferences) { p.TransparentBG = ptrBool(a.opts.TransparentBG) })
+				return false
+			}},
+			{separator: true},
+			{label: reloadLabel, hint: "r", action: func(a *App) bool {
+				a.reloadActiveView(a.runCtx)
+				return false
+			}},
+		}
+	case menuNavigate:
+		return []menuItem{
+			{label: "Next hunk", hint: "]", action: func(a *App) bool { a.jumpHunk(1); return false }},
+			{label: "Previous hunk", hint: "[", action: func(a *App) bool { a.jumpHunk(-1); return false }},
+			{label: "Next file", hint: ".", action: func(a *App) bool { a.jumpFile(1); return false }},
+			{label: "Previous file", hint: ",", action: func(a *App) bool { a.jumpFile(-1); return false }},
+			{label: "Next note", hint: "}", action: func(a *App) bool { a.jumpNote(1); return false }},
+			{label: "Previous note", hint: "{", action: func(a *App) bool { a.jumpNote(-1); return false }},
+			{label: "Next uncovered line", hint: "U", action: func(a *App) bool { a.jumpNextUncovered(); return false }},
+			{separator: true},
+			{label: "Search modified files", hint: "/", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeModified); return false }},
+			{label: "Search entire repo", hint: "→", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeRepo); return false }},
+			{label: "Filter file tree", hint: "f", action: func(a *App) bool {
+				if !a.showSidebar && a.width >= 60 {
+					a.showSidebar = true
+					a.layout.rebuild(a.slots, a.currentSplit(), a.opts.HunkHeaders)
+				}
+				a.filterStartScrollY = a.scrollY
+				a.inputMode = inputFilter
+				a.inputBuf = a.sidebarFilter
+				return false
+			}},
+			{separator: true},
+			{label: "Top of stream", hint: "g", action: func(a *App) bool { a.scrollY = 0; return false }},
+			{label: "Bottom of stream", hint: "G", action: func(a *App) bool { a.scrollY = a.totalStreamRows(); return false }},
+		}
+	case menuAgent:
+		return []menuItem{
+			{label: "Show agent notes", checked: &a.opts.AgentNotes, action: func(a *App) bool {
+				a.opts.AgentNotes = !a.opts.AgentNotes
+				a.opts.NoAgentNotes = !a.opts.AgentNotes
+				a.savePref(func(p *config.Preferences) { p.AgentNotes = ptrBool(a.opts.AgentNotes) })
+				return false
+			}},
+			{label: "Comment in agent bar", hint: "c", action: func(a *App) bool {
+				if a.commitPromptBarHeight() > 0 {
+					a.commitPromptFocused = true
+					a.inputMode = inputNone
+					a.inputBuf = ""
+				}
+				return false
+			}},
+			{label: "Add inline note", hint: "i", action: func(a *App) bool { a.inputMode = inputNote; a.inputBuf = ""; return false }},
+			{label: "Copy commit for agent", hint: "Y", action: func(a *App) bool { a.copyCommitForAgent(a.runCtx); return false }},
+			{label: "Send commit to session…", hint: "o", action: func(a *App) bool { a.openAgentPicker(a.runCtx, sendKindCommit); return false }},
+			{label: "Send pointer to session…", hint: "p", action: func(a *App) bool { a.openAgentPicker(a.runCtx, sendKindPointer); return false }},
+			{label: "Copy rebase command", hint: "R", action: func(a *App) bool {
+				if a.commitMeta != nil {
+					_ = copyToClipboard(a.commitMeta.RebaseCommand())
+					a.statusMsg = "copied rebase cmd"
+				}
+				return false
+			}},
+			{separator: true},
+			{label: reloadLabel, hint: "r", action: func(a *App) bool { a.reloadActiveView(a.runCtx); return false }},
+		}
+	case menuTheme:
+		ids := theme.IDs()
+		items := make([]menuItem, 0, len(ids))
+		for _, tid := range ids {
+			id := tid
+			th := theme.Resolve(id)
+			activeID := a.opts.Theme
+			if a.themePreviewActive && a.themePreviewOrig != "" {
+				activeID = a.themePreviewOrig
+			}
+			isCur := activeID == id || (!a.themePreviewActive && activeID == "" && a.theme.Name == th.Name)
+			hint := ""
+			if id == theme.OmarchyThemeID {
+				hint = theme.OmarchyThemeName()
+				if th.Light {
+					if hint != "" {
+						hint += " · light"
+					} else {
+						hint = "light"
+					}
+				}
+			} else if th.Light {
+				hint = "light"
+			}
+			items = append(items, menuItem{
+				label:   id,
+				hint:    hint,
+				checked: boolPtr(isCur),
+				action: func(a *App) bool {
+					a.applyTheme(id)
+					return false
+				},
+			})
+		}
+		return items
+	case menuHelp:
+		_ = t
+		_ = f
+		return []menuItem{
+			{label: "Keyboard shortcuts", hint: "?", action: func(a *App) bool { a.showHelp = true; return false }},
+			{label: "Command palette", hint: ":", action: func(a *App) bool { a.showPalette = true; a.paletteBuf = ""; a.paletteIdx = 0; return false }},
+			{separator: true},
+			{label: "Quit", hint: "q", action: func(a *App) bool { return true }},
+		}
+	}
+	return nil
+}
+
+func (a *App) setMode(m changeset.DiffMode) {
+	a.opts.Mode = m
+	a.layout.smart = m == changeset.ModeSmart
+	a.savePref(func(p *config.Preferences) { p.Mode = m.String() })
+	anchor := a.activeFileIdx()
+	a.layout.rebuild(a.slots, a.currentSplit(), a.opts.HunkHeaders)
+	if anchor >= 0 && anchor < len(a.layout.offsets) {
+		a.scrollY = a.streamCommitHeaderHeight() + a.layout.offsets[anchor]
+	}
+	a.statusMsg = "mode: " + m.String()
+}
+
+func boolPtr(v bool) *bool { return &v }
+
+func (a *App) drawMenuBar(w int) {
+	bg := a.surface(a.theme.HeaderBG)
+	st := tcell.StyleDefault.Background(bg).Foreground(a.theme.HeaderFG)
+	fillRow(a.screen, 0, 0, w, st)
+
+	specs := a.menuSpecs()
+	x := 1
+	if w >= 60 {
+		btnSt := tcell.StyleDefault.Background(a.theme.SidebarAct).Foreground(a.theme.FG)
+		activeSt := tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.Accent).Bold(true)
+		for i, sp := range specs {
+			if i > 0 {
+				x++
+			}
+			mst := btnSt
+			if a.activeMenu == sp.id {
+				mst = activeSt
+			}
+			x = drawText(a.screen, x, 0, w-1, " ", mst)
+			x = drawText(a.screen, x, 0, w-1, sp.label, mst)
+			x = drawText(a.screen, x, 0, w-1, " ", mst)
+		}
+	} else {
+		x = drawText(a.screen, x, 0, w-1, " F10 menu ", tcell.StyleDefault.Background(a.theme.SidebarAct).Foreground(a.theme.FG))
+	}
+
+	// Right-aligned changeset label, short commit ID + copy button, and "N files changed" summary.
+	a.commitCopyHit = [2]int{}
+	if len(a.slots) > 0 {
+		x = drawText(a.screen, x, 0, w-1, " │ ", st.Foreground(a.theme.Border))
+		label := a.opts.Label
+		if a.showCommitsSidebar && a.commitShort != "" {
+			label = ""
+		} else if label == "" {
+			label = "working tree"
+		}
+		nFiles := len(a.slots)
+		sumSuffix := " files changed"
+		if nFiles == 1 {
+			sumSuffix = " file changed"
+		}
+		showTypes := false
+		typePartW := 0
+		if a.fileTypeSummary != "" {
+			// Measure display columns (not UTF-8 bytes) so "·" separators align flush right.
+			typeDispW := textDisplayWidth(a.fileTypeSummary)
+			fullW := uintWidth(nFiles) + len(sumSuffix) + 1 + typeDispW
+			if w-x-fullW >= 24 {
+				showTypes = true
+				typePartW = 1 + typeDispW
+			}
+		}
+		sumW := uintWidth(nFiles) + len(sumSuffix) + typePartW
+		if !showTypes && w-x-sumW < 18 {
+			if nFiles == 1 {
+				sumSuffix = " file"
+			} else {
+				sumSuffix = " files"
+			}
+			sumW = uintWidth(nFiles) + len(sumSuffix)
+		}
+		commitW := 0
+		if a.commitShort != "" && w-x-sumW > len(a.commitShort)+12 {
+			commitW = len(a.commitShort) + 2 // "<short> ⧉"
+			if label != "" {
+				commitW += 2
+			}
+		}
+		if label != "" {
+			maxW := w - x - sumW - commitW - 3
+			if maxW > 4 {
+				x = drawEllipsizedLeft(a.screen, x, 0, x+maxW, label, maxW, st.Bold(true))
+			}
+		}
+		if commitW > 0 {
+			if label != "" {
+				x += 2
+			}
+			x = drawText(a.screen, x, 0, w-1-sumW, a.commitShort, st.Foreground(a.theme.Accent).Bold(true))
+			x++
+			copyStart := x
+			x = drawText(a.screen, x, 0, w-1-sumW, "⧉", st.Foreground(a.theme.Muted))
+			a.commitCopyHit = [2]int{copyStart - 1, x + 1}
+		}
+		a.marqueeGap = [2]int{}
+		if a.showCommitsSidebar && a.commitMeta != nil {
+			gapStart := x + 2
+			gapEnd := w - 1 - sumW - 2
+			gapW := gapEnd - gapStart
+			if gapW >= 12 {
+				if summary := a.commitMenuSummary(); summary != "" {
+					a.marqueeGap = [2]int{gapStart, gapEnd}
+					off := a.currentMarqueeOffset()
+					drawText(a.screen, gapStart, 0, gapEnd, marqueeSliceAt(summary, gapW, off), st.Foreground(a.theme.FooterFG))
+					a.ensureMarqueeLoop(!a.marqueePaused && textDisplayWidth(summary) > gapW)
+				}
+			}
+		}
+		if sx := w - 1 - sumW; sx > x {
+			mst := st.Foreground(a.theme.Muted)
+			numSt := st.Foreground(a.theme.FG).Bold(true)
+			sx = drawUint(a.screen, sx, 0, w-1, nFiles, numSt)
+			sx = drawText(a.screen, sx, 0, w-1, sumSuffix, mst)
+			if showTypes && len(a.fileTypeItems) > 0 {
+				sx = drawText(a.screen, sx, 0, w-1, " (", mst)
+				sepSt := st.Foreground(a.theme.Border)
+				cntSt := st.Foreground(a.theme.FG)
+				for i, it := range a.fileTypeItems {
+					if i > 0 {
+						sx = drawText(a.screen, sx, 0, w-1, " · ", sepSt)
+					}
+					sx = drawText(a.screen, sx, 0, w-1, it.ext, st.Foreground(a.fileTypeColor(it.ext)))
+					if it.count > 1 {
+						sx = drawText(a.screen, sx, 0, w-1, " ", mst)
+						sx = drawUint(a.screen, sx, 0, w-1, it.count, cntSt)
+					}
+				}
+				if a.fileTypeOther > 0 {
+					sx = drawText(a.screen, sx, 0, w-1, " · +", mst)
+					sx = drawUint(a.screen, sx, 0, w-1, a.fileTypeOther, mst)
+				}
+				drawText(a.screen, sx, 0, w-1, ")", mst)
+			}
+		}
+	} else {
+		drawText(a.screen, x+1, 0, w-1, a.opts.Label+" — clean", st.Foreground(a.theme.AddFG))
+	}
+
+	// Crisp hairline divider row beneath the menu bar with sidebar tee junction.
+	if a.height >= 4 {
+		ruleBG := a.surface(a.theme.BG)
+		ruleSt := tcell.StyleDefault.Background(ruleBG).Foreground(a.theme.Border)
+		for cx := 0; cx < w; cx++ {
+			a.screen.Put(cx, 1, "─", ruleSt)
+		}
+		if _, borderX, _, _ := a.sidebarBounds(w); borderX >= 0 && borderX < w {
+			teeSt := ruleSt
+			if a.focusSidebar {
+				teeSt = teeSt.Foreground(a.theme.Accent)
+			}
+			a.screen.Put(borderX, 1, "┬", teeSt)
+		}
+	}
+}
+
+func (a *App) drawMenuDropdown(w, h int) {
+	if a.activeMenu == menuNone {
+		return
+	}
+	var anchorX int
+	for _, sp := range a.menuSpecs() {
+		if sp.id == a.activeMenu {
+			anchorX = sp.left
+			break
+		}
+	}
+	items := a.menuItems(a.activeMenu)
+	if len(items) == 0 {
+		return
+	}
+	hasChecks := false
+	maxContentW := 22
+	for _, it := range items {
+		if it.separator {
+			continue
+		}
+		if it.checked != nil {
+			hasChecks = true
+		}
+		lw := len([]rune(it.label))
+		if it.hint != "" {
+			lw += 3 + len([]rune(it.hint))
+		}
+		if lw > maxContentW {
+			maxContentW = lw
+		}
+	}
+	checkW := 0
+	if hasChecks {
+		checkW = 2
+	}
+	boxW := maxContentW + checkW + 4
+	if boxW > w-2 {
+		boxW = w - 2
+	}
+	if anchorX+boxW >= w {
+		anchorX = max(0, w-boxW-1)
+	}
+	topY := 1
+	maxVisible := h - topY - 3
+	if maxVisible < 3 {
+		maxVisible = 3
+	}
+	shown := len(items)
+	if shown > maxVisible {
+		shown = maxVisible
+	}
+	start := 0
+	if len(items) > maxVisible {
+		if a.menuCursor < a.menuScroll {
+			a.menuScroll = a.menuCursor
+		}
+		if a.menuCursor >= a.menuScroll+maxVisible {
+			a.menuScroll = a.menuCursor - maxVisible + 1
+		}
+		if a.menuScroll > len(items)-maxVisible {
+			a.menuScroll = len(items) - maxVisible
+		}
+		if a.menuScroll < 0 {
+			a.menuScroll = 0
+		}
+		start = a.menuScroll
+	} else {
+		a.menuScroll = 0
+	}
+	boxH := shown + 2
+	if boxH > h-topY-1 {
+		boxH = h - topY - 1
+	}
+	a.menuBox = [4]int{anchorX, topY, boxW, boxH}
+	bg := tcell.StyleDefault.Background(a.theme.HeaderBG).Foreground(a.theme.FG)
+	border := bg.Foreground(a.theme.Accent)
+
+	for r := 0; r < boxH; r++ {
+		fillRow(a.screen, anchorX, topY+r, boxW, bg)
+		a.screen.SetContent(anchorX, topY+r, '│', nil, border)
+		a.screen.SetContent(anchorX+boxW-1, topY+r, '│', nil, border)
+	}
+	for c := 0; c < boxW; c++ {
+		a.screen.SetContent(anchorX+c, topY, '─', nil, border)
+		a.screen.SetContent(anchorX+c, topY+boxH-1, '─', nil, border)
+	}
+	a.screen.SetContent(anchorX, topY, '╭', nil, border)
+	a.screen.SetContent(anchorX+boxW-1, topY, '╮', nil, border)
+	a.screen.SetContent(anchorX, topY+boxH-1, '╰', nil, border)
+	a.screen.SetContent(anchorX+boxW-1, topY+boxH-1, '╯', nil, border)
+	if len(items) > maxVisible {
+		rangeLbl := fmt.Sprintf(" %d–%d / %d ", start+1, start+shown, len(items))
+		if rw := textDisplayWidth(rangeLbl); rw < boxW-4 {
+			drawText(a.screen, anchorX+boxW-2-rw, topY+boxH-1, anchorX+boxW-1, rangeLbl, bg.Foreground(a.theme.Muted))
+		}
+	}
+
+	for v := 0; v < shown; v++ {
+		i := start + v
+		it := items[i]
+		ry := topY + 1 + v
+		if ry >= topY+boxH-1 {
+			break
+		}
+		if it.separator {
+			for c := 1; c < boxW-1; c++ {
+				a.screen.SetContent(anchorX+c, ry, '─', nil, bg.Foreground(a.theme.Border))
+			}
+			continue
+		}
+		st := bg
+		hintSt := st.Foreground(a.theme.Muted)
+		if i == a.menuCursor {
+			st = tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.FG).Bold(true)
+			hintSt = st.Foreground(a.theme.Accent).Bold(true)
+			fillRow(a.screen, anchorX+1, ry, boxW-2, st)
+		}
+		cx := anchorX + 2
+		if hasChecks {
+			check := "  "
+			if it.checked != nil && *it.checked {
+				check = "✓ "
+			}
+			cx = drawText(a.screen, cx, ry, anchorX+boxW-2, check, st.Foreground(a.theme.AddFG))
+		}
+		hintW := textDisplayWidth(it.hint)
+		drawText(a.screen, cx, ry, anchorX+boxW-2-hintW-1, it.label, st)
+		if it.hint != "" {
+			drawText(a.screen, anchorX+boxW-2-hintW, ry, anchorX+boxW-2, it.hint, hintSt)
+		}
+	}
+}
+
+func scrollbarMetrics(h, total, scrollY int) (thumbPos, thumbH, maxScroll int) {
+	if h <= 2 || total <= h {
+		return 0, h, 0
+	}
+	thumbH = (h * h) / total
+	if thumbH < 2 {
+		thumbH = 2
+	}
+	if thumbH > h {
+		thumbH = h
+	}
+	maxScroll = total - h
+	if scrollY < 0 {
+		scrollY = 0
+	}
+	if scrollY > maxScroll {
+		scrollY = maxScroll
+	}
+	if maxScroll > 0 {
+		thumbPos = (scrollY * (h - thumbH)) / maxScroll
+		if thumbPos < 0 {
+			thumbPos = 0
+		}
+		if thumbPos > h-thumbH {
+			thumbPos = h - thumbH
+		}
+	}
+	return thumbPos, thumbH, maxScroll
+}
+
+var lowerEighths = [8]rune{'█', '▇', '▆', '▅', '▄', '▃', '▂', '▁'}
+
+func (a *App) drawScrollbar(x, y, h int) {
+	total := a.totalStreamRows()
+	if h <= 2 || total <= h {
+		return
+	}
+	bg := a.codeSurface(a.theme.BG)
+	trackSt := tcell.StyleDefault.Background(bg).Foreground(a.theme.Border)
+	thumbFG := a.theme.Muted
+	if a.draggingScrollbar {
+		thumbFG = a.theme.Accent
+	}
+	thumbSt := tcell.StyleDefault.Background(bg).Foreground(thumbFG)
+
+	_, thumbH, maxScroll := scrollbarMetrics(h, total, a.scrollY)
+	maxScroll = max(maxScroll, a.maxDiffScroll(h))
+	clampedY := min(max(0, a.scrollY), maxScroll)
+	// Use 8x sub-cell resolution for smooth thumb motion when BG is opaque.
+	if bg != tcell.ColorDefault && maxScroll > 0 && h > thumbH {
+		pos8 := (clampedY * (h - thumbH) * 8) / maxScroll
+		top := pos8 / 8
+		sub := pos8 % 8
+		for i := 0; i < h; i++ {
+			a.screen.SetContent(x, y+i, '│', nil, trackSt)
+		}
+		if sub == 0 {
+			for i := 0; i < thumbH && top+i < h; i++ {
+				a.screen.SetContent(x, y+top+i, '█', nil, thumbSt)
+			}
+			return
+		}
+		// Top fractional cap: bottom (8-sub)/8 filled with thumbFG.
+		if top >= 0 && top < h {
+			a.screen.SetContent(x, y+top, lowerEighths[sub], nil, thumbSt)
+		}
+		// Full interior cells.
+		for i := 1; i < thumbH && top+i < h; i++ {
+			a.screen.SetContent(x, y+top+i, '█', nil, thumbSt)
+		}
+		// Bottom fractional cap: top sub/8 filled with thumbFG (inverted lowerEighths[sub]).
+		if bot := top + thumbH; bot >= 0 && bot < h {
+			invSt := tcell.StyleDefault.Background(thumbFG).Foreground(bg)
+			a.screen.SetContent(x, y+bot, lowerEighths[sub], nil, invSt)
+		}
+		return
+	}
+
+	pos := 0
+	if maxScroll > 0 {
+		pos = (clampedY * (h - thumbH)) / maxScroll
+	}
+	thumbRune := '┃'
+	if a.draggingScrollbar {
+		thumbRune = '█'
+	}
+	for i := 0; i < h; i++ {
+		if i >= pos && i < pos+thumbH {
+			a.screen.SetContent(x, y+i, thumbRune, nil, thumbSt)
+		} else {
+			a.screen.SetContent(x, y+i, '│', nil, trackSt)
+		}
+	}
+}
+
+type paletteCmd struct {
+	label  string
+	group  string
+	action func(*App) bool
+}
+
+func (a *App) paletteCommands() []paletteCmd {
+	cmds := []paletteCmd{
+		{label: "View: Auto layout", group: "View", action: func(a *App) bool { a.setMode(changeset.ModeAuto); return false }},
+		{label: "View: Split mode", group: "View", action: func(a *App) bool { a.setMode(changeset.ModeSplit); return false }},
+		{label: "View: Unified mode (1)", group: "View", action: func(a *App) bool { a.setMode(changeset.ModeUnified); return false }},
+		{label: "View: Smart mode — unified new/del (3)", group: "View", action: func(a *App) bool { a.setMode(changeset.ModeSmart); return false }},
+		{label: "View: Toggle wrap", group: "View", action: func(a *App) bool { a.opts.Wrap = !a.opts.Wrap; return false }},
+		{label: "View: Toggle sidebar", group: "View", action: func(a *App) bool {
+			a.showSidebar = !a.showSidebar
+			if !a.showSidebar || a.sidebarWidth() == 0 {
+				a.focusSidebar = false
+			}
+			a.layout.rebuild(a.slots, a.currentSplit(), a.opts.HunkHeaders)
+			return false
+		}},
+		{label: "View: Toggle line numbers", group: "View", action: func(a *App) bool { a.opts.LineNumbers = !a.opts.LineNumbers; return false }},
+		{label: "View: Toggle hunk headers", group: "View", action: func(a *App) bool {
+			a.opts.HunkHeaders = !a.opts.HunkHeaders
+			a.layout.rebuild(a.slots, a.currentSplit(), a.opts.HunkHeaders)
+			return false
+		}},
+		{label: "View: Toggle coverage overlay (C)", group: "View", action: func(a *App) bool {
+			if a.cov != nil {
+				a.showCoverage = !a.showCoverage
+			}
+			return false
+		}},
+		{label: "Navigate: Next uncovered line (U)", group: "Nav", action: func(a *App) bool {
+			a.jumpNextUncovered()
+			return false
+		}},
+		{label: "View: Toggle moved-block indicators (S)", group: "View", action: func(a *App) bool {
+			a.toggleMovedBlocks()
+			return false
+		}},
+		{label: "View: Toggle hide mermaid diffs (M)", group: "View", action: func(a *App) bool {
+			a.toggleHideMermaid()
+			return false
+		}},
+		{label: "View: Toggle render markdown (P)", group: "View", action: func(a *App) bool {
+			a.toggleRenderMarkdown()
+			return false
+		}},
+		{label: "View: Toggle hide Go import changes (I)", group: "View", action: func(a *App) bool {
+			a.toggleHideGoImports()
+			return false
+		}},
+		{label: "Ignore: None", group: "View", action: func(a *App) bool { a.setIgnoreMode(a.runCtx, changeset.IgnoreNone); return false }},
+		{label: "Ignore: Trim whitespaces", group: "View", action: func(a *App) bool { a.setIgnoreMode(a.runCtx, changeset.IgnoreTrimWhitespace); return false }},
+		{label: "Ignore: Ignore whitespaces (W)", group: "View", action: func(a *App) bool { a.setIgnoreMode(a.runCtx, changeset.IgnoreWhitespace); return false }},
+		{label: "Ignore: Whitespaces & empty lines", group: "View", action: func(a *App) bool { a.setIgnoreMode(a.runCtx, changeset.IgnoreWhitespaceEmpty); return false }},
+		{label: "Ignore: Imports & formatting", group: "View", action: func(a *App) bool { a.setIgnoreMode(a.runCtx, changeset.IgnoreImportsFormat); return false }},
+		{label: "Appearance: Toggle italic comments", group: "View", action: func(a *App) bool {
+			a.toggleItalicComments()
+			return false
+		}},
+		{label: "Appearance: Toggle show whitespaces", group: "View", action: func(a *App) bool {
+			a.opts.ShowWhitespaces = !a.opts.ShowWhitespaces
+			a.savePref(func(p *config.Preferences) { p.ShowWhitespaces = ptrBool(a.opts.ShowWhitespaces) })
+			return false
+		}},
+		{label: "Appearance: Breadcrumbs off", group: "View", action: func(a *App) bool { a.setBreadcrumbs("off"); return false }},
+		{label: "Appearance: Breadcrumbs top", group: "View", action: func(a *App) bool { a.setBreadcrumbs("top"); return false }},
+		{label: "Appearance: Breadcrumbs bottom", group: "View", action: func(a *App) bool { a.setBreadcrumbs("bottom"); return false }},
+		{label: "View: Cycle ignore diff mode (W)", group: "View", action: func(a *App) bool {
+			a.toggleIgnoreWhitespace(a.runCtx)
+			return false
+		}},
+		{label: "View: Expand/collapse context gap (z)", group: "View", action: func(a *App) bool {
+			a.toggleContextGap(a.runCtx)
+			return false
+		}},
+		{label: "View: Toggle agent notes", group: "View", action: func(a *App) bool {
+			a.opts.AgentNotes = !a.opts.AgentNotes
+			a.opts.NoAgentNotes = !a.opts.AgentNotes
+			a.savePref(func(p *config.Preferences) { p.AgentNotes = ptrBool(a.opts.AgentNotes) })
+			return false
+		}},
+		{label: "View: Toggle transparent file list", group: "View", action: func(a *App) bool {
+			a.opts.TransparentSidebar = !a.opts.TransparentSidebar
+			a.savePref(func(p *config.Preferences) { p.TransparentSidebar = ptrBool(a.opts.TransparentSidebar) })
+			return false
+		}},
+		{label: "View: Toggle transparent code view", group: "View", action: func(a *App) bool {
+			a.opts.TransparentCode = !a.opts.TransparentCode
+			a.savePref(func(p *config.Preferences) { p.TransparentCode = ptrBool(a.opts.TransparentCode) })
+			return false
+		}},
+		{label: "View: Toggle transparent all", group: "View", action: func(a *App) bool {
+			a.opts.TransparentBG = !a.opts.TransparentBG
+			a.savePref(func(p *config.Preferences) { p.TransparentBG = ptrBool(a.opts.TransparentBG) })
+			return false
+		}},
+		{label: "Navigate: Search modified files (/)", group: "Nav", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeModified); return false }},
+		{label: "Navigate: Search entire repo (rg)", group: "Nav", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeRepo); return false }},
+		{label: "Navigate: Next file", group: "Nav", action: func(a *App) bool { a.jumpFile(1); return false }},
+		{label: "Navigate: Previous file", group: "Nav", action: func(a *App) bool { a.jumpFile(-1); return false }},
+		{label: "Navigate: Next hunk", group: "Nav", action: func(a *App) bool { a.jumpHunk(1); return false }},
+		{label: "Navigate: Previous hunk", group: "Nav", action: func(a *App) bool { a.jumpHunk(-1); return false }},
+		{label: "Agent: Add inline note", group: "Agent", action: func(a *App) bool { a.inputMode = inputNote; a.inputBuf = ""; return false }},
+		{label: "Agent: Copy commit for review (Y)", group: "Agent", action: func(a *App) bool { a.copyCommitForAgent(a.runCtx); return false }},
+		{label: "Agent: Send commit to session (o)", group: "Agent", action: func(a *App) bool { a.openAgentPicker(a.runCtx, sendKindCommit); return false }},
+		{label: "Agent: Send code pointer to session (p)", group: "Agent", action: func(a *App) bool { a.openAgentPicker(a.runCtx, sendKindPointer); return false }},
+		{label: "View: Reload diff / commits (r)", group: "View", action: func(a *App) bool { a.reloadActiveView(a.runCtx); return false }},
+		{label: "Help: Keyboard shortcuts", group: "Help", action: func(a *App) bool { a.showHelp = true; return false }},
+		{label: "App: Quit", group: "App", action: func(a *App) bool { return true }},
+	}
+	for _, tid := range theme.IDs() {
+		id := tid
+		cmds = append(cmds, paletteCmd{
+			label: "Theme: " + id,
+			group: "Theme",
+			action: func(a *App) bool {
+				a.applyTheme(id)
+				return false
+			},
+		})
+	}
+	rawQ := strings.TrimSpace(a.paletteBuf)
+	q := strings.ToLower(rawQ)
+	if q == "" {
+		return cmds
+	}
+	var out []paletteCmd
+	if isHexCommitQuery(rawQ) && len(rawQ) >= 7 && a.opts.RepoDir != "" {
+		targetQ := rawQ
+		out = append(out, paletteCmd{
+			label: "Navigate: Jump to commit " + ellipsizeRight(targetQ, 12),
+			group: "Nav",
+			action: func(a *App) bool {
+				a.jumpToCommitQuery(a.runCtx, targetQ)
+				return false
+			},
+		})
+	}
+	for _, c := range cmds {
+		if strings.Contains(strings.ToLower(c.label), q) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func splitPaletteEntry(c paletteCmd) (group, name, hint string) {
+	group = c.group
+	name = c.label
+	if colon := strings.Index(name, ": "); colon > 0 && colon < 14 {
+		prefix := name[:colon]
+		if group == "" || prefix == "Ignore" || prefix == "Appearance" {
+			group = prefix
+		}
+		name = name[colon+2:]
+	}
+	if strings.HasSuffix(name, ")") {
+		if open := strings.LastIndex(name, " ("); open > 0 {
+			cand := name[open+2 : len(name)-1]
+			if len(cand) <= 4 && !strings.Contains(cand, " ") {
+				hint = cand
+				name = name[:open]
+			}
+		}
+	}
+	return group, name, hint
+}
+
+func (a *App) paletteGroupColor(group string) tcell.Color {
+	switch group {
+	case "View", "Appearance":
+		return a.theme.Accent
+	case "Ignore":
+		return a.theme.ModFG
+	case "Nav", "Navigate":
+		return a.theme.AddFG
+	case "Agent":
+		return a.theme.RenFG
+	case "Theme":
+		return a.theme.HunkFG
+	case "Help":
+		return a.theme.FooterFG
+	default:
+		return a.theme.Muted
+	}
+}
+
+func (a *App) drawPalette(w, h int) {
+	cmds := a.paletteCommands()
+	boxW := 66
+	if boxW > w-4 {
+		boxW = w - 4
+	}
+	if boxW < 28 || h < 7 {
+		return
+	}
+	maxItems := 14
+	if maxItems > h-6 {
+		maxItems = h - 6
+	}
+	if maxItems < 1 {
+		maxItems = 1
+	}
+	shown := len(cmds)
+	if shown > maxItems {
+		shown = maxItems
+	}
+	if shown == 0 {
+		shown = 1
+	}
+	// Keep active cursor inside the visible scrolling window.
+	start := 0
+	if len(cmds) > maxItems {
+		if a.paletteIdx >= maxItems {
+			start = a.paletteIdx - maxItems + 1
+		}
+		if start+maxItems > len(cmds) {
+			start = len(cmds) - maxItems
+		}
+		if start < 0 {
+			start = 0
+		}
+	}
+
+	boxH := shown + 4
+	bx := (w - boxW) / 2
+	by := max(1, (h-boxH)/4)
+	a.paletteBox = [4]int{bx, by, boxW, boxH}
+	a.paletteStart = start
+
+	bg := tcell.StyleDefault.Background(a.theme.HeaderBG).Foreground(a.theme.FG)
+	border := bg.Foreground(a.theme.Accent)
+	rule := bg.Foreground(a.theme.Border)
+	for r := 0; r < boxH; r++ {
+		fillRow(a.screen, bx, by+r, boxW, bg)
+		a.screen.SetContent(bx, by+r, '│', nil, border)
+		a.screen.SetContent(bx+boxW-1, by+r, '│', nil, border)
+	}
+	for c := 1; c < boxW-1; c++ {
+		a.screen.SetContent(bx+c, by, '─', nil, border)
+		a.screen.SetContent(bx+c, by+2, '─', nil, rule)
+		a.screen.SetContent(bx+c, by+boxH-1, '─', nil, border)
+	}
+	a.screen.SetContent(bx, by, '╭', nil, border)
+	a.screen.SetContent(bx+boxW-1, by, '╮', nil, border)
+	a.screen.SetContent(bx, by+2, '├', nil, border)
+	a.screen.SetContent(bx+boxW-1, by+2, '┤', nil, border)
+	a.screen.SetContent(bx, by+boxH-1, '╰', nil, border)
+	a.screen.SetContent(bx+boxW-1, by+boxH-1, '╯', nil, border)
+
+	// Top border title + live count / scroll range.
+	drawText(a.screen, bx+2, by, bx+boxW-2, " Command Palette ", bg.Foreground(a.theme.Accent).Bold(true))
+	countLabel := fmt.Sprintf(" %d cmds ", len(cmds))
+	if len(cmds) > maxItems {
+		countLabel = fmt.Sprintf(" %d–%d / %d ", start+1, start+shown, len(cmds))
+	} else if strings.TrimSpace(a.paletteBuf) != "" {
+		countLabel = fmt.Sprintf(" %d match%s ", len(cmds), map[bool]string{true: "", false: "es"}[len(cmds) == 1])
+	}
+	if cw := textDisplayWidth(countLabel); bx+boxW-2-cw > bx+22 {
+		drawText(a.screen, bx+boxW-2-cw, by, bx+boxW-1, countLabel, bg.Foreground(a.theme.Muted))
+	}
+
+	// Input row with '>' prompt, cursor, and placeholder when empty.
+	cx := drawText(a.screen, bx+2, by+1, bx+boxW-2, "› ", bg.Foreground(a.theme.Accent).Bold(true))
+	if a.paletteBuf == "" {
+		a.screen.SetContent(cx, by+1, '█', nil, bg.Foreground(a.theme.Accent))
+		drawTextEllipRight(a.screen, cx+1, by+1, bx+boxW-2, " Type to filter commands…", bg.Foreground(a.theme.Muted))
+	} else {
+		cx = drawText(a.screen, cx, by+1, bx+boxW-3, a.paletteBuf, bg.Foreground(a.theme.FG).Bold(true))
+		a.screen.SetContent(cx, by+1, '█', nil, bg.Foreground(a.theme.Accent))
+	}
+
+	// Empty state.
+	if len(cmds) == 0 {
+		drawTextEllipRight(a.screen, bx+3, by+3, bx+boxW-2, fmt.Sprintf("No command matches %q", a.paletteBuf), bg.Foreground(a.theme.Muted))
+	} else {
+		qLow := strings.ToLower(strings.TrimSpace(a.paletteBuf))
+		for i := 0; i < shown; i++ {
+			idx := start + i
+			ry := by + 3 + i
+			isSel := idx == a.paletteIdx
+			st := bg
+			if isSel {
+				st = tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.HeaderFG)
+				fillRow(a.screen, bx+1, ry, boxW-2, st)
+				a.screen.SetContent(bx+1, ry, '▎', nil, st.Foreground(a.theme.Accent).Bold(true))
+			}
+
+			group, name, hint := splitPaletteEntry(cmds[idx])
+			// Fixed-width aligned group label for instant scannability.
+			gx := bx + 3
+			groupColW := 10
+			if boxW < 48 {
+				groupColW = 6
+			}
+			gFG := a.paletteGroupColor(group)
+			if isSel {
+				gFG = a.theme.Accent
+			}
+			drawTextEllipRight(a.screen, gx, ry, gx+groupColW, group, st.Foreground(gFG).Bold(true))
+
+			// Right-aligned keycap hint.
+			nameMax := bx + boxW - 2
+			if hint != "" && boxW >= 40 {
+				hx := bx + boxW - 2 - textDisplayWidth(hint)
+				keySt := st.Foreground(a.theme.FooterFG)
+				if !isSel {
+					keySt = tcell.StyleDefault.Background(a.theme.SidebarAct).Foreground(a.theme.FooterFG)
+				}
+				drawText(a.screen, hx-1, ry, bx+boxW-1, " "+hint+" ", keySt)
+				nameMax = hx - 2
+			}
+
+			// Action label with matched query substring emphasized.
+			nx := gx + groupColW + 1
+			nameSt := st
+			if isSel {
+				nameSt = st.Bold(true)
+			}
+			if qLow != "" {
+				if spans := findAllCaseInsensitive(name, qLow); len(spans) > 0 {
+					sp := spans[0]
+					px := drawTextEllipRight(a.screen, nx, ry, nameMax, name[:sp.Start], nameSt)
+					px = drawText(a.screen, px, ry, nameMax, name[sp.Start:sp.End], nameSt.Foreground(a.theme.Accent).Bold(true))
+					drawTextEllipRight(a.screen, px, ry, nameMax, name[sp.End:], nameSt)
+					continue
+				}
+			}
+			drawTextEllipRight(a.screen, nx, ry, nameMax, name, nameSt)
+		}
+	}
+
+	// Bottom border key legend.
+	footer := " ↑/↓ move · Enter run · Esc close "
+	if textDisplayWidth(footer) < boxW-4 {
+		drawText(a.screen, bx+2, by+boxH-1, bx+boxW-2, footer, bg.Foreground(a.theme.Muted))
+	}
+}
+
+// allowTransparency prevents unreadable opposing-polarity rendering
+// (e.g. light-theme dark ink over a dark terminal background via ColorDefault).
+func (a *App) allowTransparency() bool {
+	return a.theme.Light == a.termCaps.LightBG
+}
+
+func (a *App) surface(c tcell.Color) tcell.Color {
+	if a.opts.TransparentBG && a.allowTransparency() {
+		return tcell.ColorDefault
+	}
+	return c
+}
+
+func (a *App) sidebarSurface(c tcell.Color) tcell.Color {
+	if (a.opts.TransparentBG || a.opts.TransparentSidebar) && a.allowTransparency() {
+		return tcell.ColorDefault
+	}
+	return c
+}
+
+func (a *App) codeSurface(c tcell.Color) tcell.Color {
+	if (a.opts.TransparentBG || a.opts.TransparentCode) && a.allowTransparency() {
+		return tcell.ColorDefault
+	}
+	return c
+}

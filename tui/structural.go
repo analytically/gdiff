@@ -1,0 +1,118 @@
+package tui
+
+import (
+	"time"
+
+	"github.com/analytically/gdiff/changeset"
+	"github.com/analytically/gdiff/config"
+	"github.com/analytically/gdiff/diff"
+	"github.com/analytically/gdiff/git"
+)
+
+type structuralLoadedEvent struct {
+	when time.Time
+	gen  uint64
+	idx  int
+	diff changeset.FileDiff
+	ok   bool
+}
+
+func (e *structuralLoadedEvent) When() time.Time { return e.when }
+
+func (a *App) toggleStructural() {
+	a.opts.Structural = !a.opts.Structural
+	a.savePref(func(p *config.Preferences) { p.Structural = ptrBool(a.opts.Structural) })
+	a.stopMomentum()
+	activeBefore := a.activeFileIdx()
+	for i := range a.slots {
+		a.applySlotFilters(&a.slots[i])
+	}
+	a.layout.rebuild(a.slots, a.currentSplit(), a.opts.HunkHeaders)
+	if activeBefore >= 0 && activeBefore < len(a.slots) {
+		a.scrollY = a.streamCommitHeaderHeight() + a.layout.offsets[activeBefore]
+		a.clampScroll(a.bodyH())
+		a.syncSidebarToFile(activeBefore)
+	}
+	if a.opts.Structural {
+		if diff.HasDifft() {
+			a.statusMsg = "structural AST diff: on (.go, .json, C/C++/CL via difft)"
+		} else {
+			a.statusMsg = "structural AST diff: on (.go, .json)"
+		}
+		a.enqueueStructuralVisible()
+	} else {
+		a.statusMsg = "structural AST diff: off"
+	}
+}
+
+func (a *App) enqueueStructuralVisible() {
+	if !a.opts.Structural || a.opts.RepoDir == "" || a.runCtx == nil || a.screen == nil || len(a.slots) == 0 {
+		return
+	}
+	rng := a.visibleFileRange(1)
+	for i := rng.start; i <= rng.end && i < len(a.slots); i++ {
+		slot := &a.slots[i]
+		if slot.structuralReady || slot.structuralLoading || slot.entry.Binary || !diff.SupportsStructuralDiff(slot.entry.Path) {
+			continue
+		}
+		slot.structuralLoading = true
+		gen := a.generation
+		entry := slot.entry
+		idx := i
+		opts := a.opts
+		ctx := a.runCtx
+		screen := a.screen
+		sem := a.bgSem
+		a.wg.Add(1)
+		go func() {
+			defer a.wg.Done()
+			if sem != nil {
+				select {
+				case sem <- struct{}{}:
+					defer func() { <-sem }()
+				case <-ctx.Done():
+					return
+				}
+			}
+			fd, ok := git.LoadFileStructuralDiff(ctx, opts, entry)
+			if ctx.Err() != nil {
+				return
+			}
+			_ = screen.PostEvent(&structuralLoadedEvent{
+				when: time.Now(),
+				gen:  gen,
+				idx:  idx,
+				diff: fd,
+				ok:   ok,
+			})
+		}()
+	}
+}
+
+func (a *App) onStructuralLoaded(idx int, fd changeset.FileDiff, ok bool) {
+	if idx < 0 || idx >= len(a.slots) {
+		return
+	}
+	slot := &a.slots[idx]
+	slot.structuralLoading = false
+	slot.structuralReady = true
+	if !ok {
+		slot.structuralDiff = nil
+		return
+	}
+	cp := fd
+	slot.structuralDiff = &cp
+	if !a.opts.Structural {
+		return
+	}
+	activeBefore := a.activeFileIdx()
+	a.applySlotFilters(slot)
+	delta := a.layout.updateFile(a.slots, idx, a.currentSplit(), a.opts.HunkHeaders)
+	if a.applyPendingDiffAnchor(a.streamCommitHeaderHeight()) {
+		return
+	}
+	if delta != 0 && idx < activeBefore {
+		a.scrollY += delta
+		a.clampScroll(a.bodyH())
+	}
+}

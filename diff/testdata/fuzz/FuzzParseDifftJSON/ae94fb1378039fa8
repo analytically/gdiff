@@ -1,0 +1,4 @@
+go test fuzz v1
+string("kernel void k() {\n    int a = 1;\n    int b = 2;\n    int c = 3;\n    int d = 4;\n}\n")
+string("kernel void k() {\n  * int x = 0;\n    int a = 1;\n    int b = 2;\n    int c = 3;\n    int d = 99;\n}\n")
+string("{\"Aligned_lines\":[[1,4]],\"Chunks\":[[{\"lhs\":{},\"rhs\":{\"line_numBer\":5}}]]}")

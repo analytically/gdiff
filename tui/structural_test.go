@@ -1,0 +1,82 @@
+package tui
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/analytically/gdiff/changeset"
+	"github.com/analytically/gdiff/config"
+	"github.com/analytically/gdiff/diff"
+	"github.com/gdamore/tcell/v2"
+)
+
+func TestStructuralASTModeToggleAndRendering(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	app := New(changeset.Options{
+		Mode:         changeset.ModeUnified,
+		ShowSidebar:  false,
+		LineNumbers:  true,
+		HunkHeaders:  true,
+		TabWidth:     4,
+		Theme:        "github-dark-default",
+		PersistPrefs: true,
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(110, 20)
+	app.screen = sim
+	app.width, app.height = 110, 20
+
+	eFmt := changeset.FileEntry{Index: 0, Path: "fmt.go", Status: changeset.StatusModified, Added: 2, Deleted: 2}
+	eSem := changeset.FileEntry{Index: 1, Path: "sem.go", Status: changeset.StatusModified, Added: 3, Deleted: 2}
+	app.applyEntries([]changeset.FileEntry{eFmt, eSem})
+	app.onPatchLoaded(0, diff.ParseSingleFile([]byte("diff --git a/fmt.go b/fmt.go\n--- a/fmt.go\n+++ b/fmt.go\n@@ -1,1 +1,1 @@\n-func A(){return 1}\n+func A() { return 1 }\n"), eFmt))
+	app.onPatchLoaded(1, diff.ParseSingleFile([]byte("diff --git a/sem.go b/sem.go\n--- a/sem.go\n+++ b/sem.go\n@@ -1,1 +1,1 @@\n-func Old(a int) int { return a }\n+func New(a int) int { return a }\n"), eSem))
+
+	// Toggle AST structural mode on via 'T'.
+	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyRune, 'T', tcell.ModNone))
+	if !app.opts.Structural {
+		t.Fatalf("expected 'T' to enable Structural AST mode")
+	}
+	prefs := config.LoadPreferencesFrom(filepath.Join(config.UserStateDir(), "gdiff", "preferences.json"))
+	if prefs.Structural == nil || !*prefs.Structural {
+		t.Fatalf("expected Structural persisted true, got %+v", prefs.Structural)
+	}
+
+	// Inject structural results computed by the pure-Go AST engine.
+	fdFmt, ok := diff.BuildStructuralFileDiff(eFmt, []byte("package p\nfunc A(){return 1}\n"), []byte("package p\nfunc A() { return 1 }\n"))
+	if !ok {
+		t.Fatal("expected Go structural diff for fmt.go")
+	}
+	fdSem, ok := diff.BuildStructuralFileDiff(eSem, []byte("package p\nfunc Old(a int) int { return a }\n"), []byte("package p\nfunc New(a int) int { return a }\n"))
+	if !ok {
+		t.Fatal("expected Go structural diff for sem.go")
+	}
+	app.onStructuralLoaded(0, fdFmt, true)
+	app.onStructuralLoaded(1, fdSem, true)
+
+	app.render()
+	frame := readSimScreen(sim, 110, 20)
+	if !strings.Contains(frame, "ast") {
+		t.Fatalf("expected 'ast' footer badge, got:\n%s", frame)
+	}
+	if !strings.Contains(frame, "no structural AST changes") {
+		t.Fatalf("expected zero-AST-change banner for fmt.go, got:\n%s", frame)
+	}
+	if !strings.Contains(frame, "⇄ renamed func Old → New") {
+		t.Fatalf("expected semantic rename header for sem.go, got:\n%s", frame)
+	}
+
+	// Toggle back off with 'T' -> raw line diff returns cleanly.
+	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyRune, 'T', tcell.ModNone))
+	app.render()
+	raw := readSimScreen(sim, 110, 20)
+	if strings.Contains(raw, "no structural AST changes") {
+		t.Fatalf("expected raw diff restored after disabling AST mode, got:\n%s", raw)
+	}
+}

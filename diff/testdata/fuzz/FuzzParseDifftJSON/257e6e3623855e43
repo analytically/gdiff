@@ -1,0 +1,4 @@
+go test fuzz v1
+string("\n\n\n0")
+string("\n\n\n\n0")
+string("{\"Aligned_lines\":[[0,4]],\"Chunks\":[[{\"lhs\":{},\"rhs\":{\"line_numBer\":5}}]]}")

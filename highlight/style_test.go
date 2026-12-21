@@ -1,0 +1,106 @@
+package highlight
+
+import (
+	"testing"
+
+	"github.com/gdamore/tcell/v2"
+)
+
+func TestMarkdownHighlighting(t *testing.T) {
+	h := New("tokyonight-night")
+	pal := Palette{
+		FG:      tcell.NewRGBColor(200, 200, 220),
+		Muted:   tcell.NewRGBColor(100, 100, 120),
+		Accent:  tcell.NewRGBColor(120, 160, 250),
+		Keyword: tcell.NewRGBColor(190, 150, 250),
+		Type:    tcell.NewRGBColor(40, 195, 220),
+		Func:    tcell.NewRGBColor(120, 160, 250),
+		String:  tcell.NewRGBColor(150, 205, 105),
+		Number:  tcell.NewRGBColor(255, 158, 100),
+		Warning: tcell.NewRGBColor(225, 175, 105),
+		Error:   tcell.NewRGBColor(245, 120, 140),
+		Comment: tcell.NewRGBColor(100, 110, 145),
+	}
+	h.SetPalette(pal)
+
+	// Heading gets bold Keyword color.
+	h1 := h.Line("README.md", "# Title")
+	if len(h1) < 2 || !h1[1].Bold || h1[1].FG != pal.Keyword {
+		t.Fatalf("expected bold H1 heading span, got %+v", h1)
+	}
+
+	// Mermaid fence highlights "mermaid" in bold Keyword.
+	fence := h.Line("README.md", "```mermaid")
+	if len(fence) < 2 || !fence[1].Bold || fence[1].FG != pal.Keyword {
+		t.Fatalf("expected bold mermaid fence lang span, got %+v", fence)
+	}
+
+	// Inline link gets underlined Accent label and Muted URL.
+	link := h.Line("README.md", "See [docs](https://example.com) now")
+	foundUnderline := false
+	for _, sp := range link {
+		if sp.Underline && sp.FG == pal.Accent {
+			foundUnderline = true
+		}
+	}
+	if !foundUnderline {
+		t.Fatalf("expected underlined link label, got %+v", link)
+	}
+
+	// Alert callout badge.
+	alert := h.Line("README.md", "> [!WARNING] Careful")
+	if len(alert) < 2 || alert[1].FG != pal.Warning || !alert[1].Bold {
+		t.Fatalf("expected bold WARNING badge, got %+v", alert)
+	}
+
+	// Inline code and bold use sky-blue Type color (GitHub Dark readability on green/red diff lines).
+	code := h.Line("README.md", "State `core/llm/batch.go` and **P2**")
+	hasCode, hasBold := false, false
+	for _, sp := range code {
+		if sp.FG == pal.Type && !sp.Bold {
+			hasCode = true
+		}
+		if sp.FG == pal.Type && sp.Bold {
+			hasBold = true
+		}
+	}
+	if !hasCode || !hasBold {
+		t.Fatalf("expected inline code and bold in Type color, got %+v", code)
+	}
+}
+
+func TestGoSemanticHighlighting(t *testing.T) {
+	h := New("tokyonight-night")
+	pal := defaultPalette()
+	h.SetPalette(pal)
+
+	// Func declaration keyword + bold name + builtin + comment.
+	decl := h.Line("app.go", "func Render(x int) string { // note")
+	hasFuncBold, hasCommentItalic, hasType := false, false, false
+	for _, sp := range decl {
+		if sp.Bold && sp.FG == pal.Func {
+			hasFuncBold = true
+		}
+		if sp.Italic && sp.FG == pal.Comment {
+			hasCommentItalic = true
+		}
+		if sp.FG == pal.Type {
+			hasType = true
+		}
+	}
+	if !hasFuncBold || !hasCommentItalic || !hasType {
+		t.Fatalf("expected bold func, italic comment, and type highlight, got %+v", decl)
+	}
+
+	// Struct tag highlights in Type color.
+	tag := h.Line("app.go", "  Name string `json:\"name,omitempty\"`")
+	hasTag := false
+	for _, sp := range tag {
+		if sp.FG == pal.Type && sp.End-sp.Start > 10 {
+			hasTag = true
+		}
+	}
+	if !hasTag {
+		t.Fatalf("expected struct tag highlighted in Type color, got %+v", tag)
+	}
+}

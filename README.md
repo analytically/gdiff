@@ -1,1 +1,213 @@
-# gunk
+# gdiff
+
+A fast terminal diff viewer written in Go (zero-CGO on Linux and cross-builds; optional native macOS `FSEvents` via CGO) built for large changesets, AST-aware code review, and agent-assisted workflows.
+
+`gdiff` renders diffs instantaneously via lazy, visible-first loading, watches files with direct Linux `inotify` + `epoll` + `eventfd` (and native macOS `FSEvents` on CGO builds, falling back to `kqueue` for pure-Go cross-builds), overlays Go/LCOV test coverage onto changed lines, provides unified AST structural diffs (pure-Go `go/parser` + optional `difft` for C/C++/OpenCL/CUDA/Rust/Python/JS/TS), ships **66 built-in themes (65 contrast-calibrated + `mono`) plus live Omarchy auto-follow**, includes a full commits timeline sidebar, and tracks per-commit review rounds across `git rebase`. Modeled after [Hunk](https://github.com/modem-dev/hunk).
+
+| Diff Mode | Commit Mode (`L`) |
+| :---: | :---: |
+| ![gdiff diff mode](docs/screenshot-diff.png) | ![gdiff commit mode](docs/screenshot-commit.png) |
+
+## Install
+
+```bash
+go install github.com/analytically/gdiff/cmd/gdiff@latest
+```
+
+Or build from source (pure Go, zero CGO):
+
+```bash
+go build -trimpath -ldflags="-s -w" -o gdiff ./cmd/gdiff
+```
+
+Optional shell completions:
+
+```bash
+gdiff completion bash > ~/.local/share/bash-completion/completions/gdiff
+gdiff completion zsh  > ~/.zsh/completions/_gdiff
+```
+
+## Quick Start
+
+```bash
+# Review working tree changes (auto split/unified layout; always watches for changes)
+gdiff diff
+
+# Compare against a branch, remote ref, tag, or range directly as the first argument
+gdiff origin/main
+gdiff origin/main..HEAD
+
+# Filter paths or exclude untracked files
+gdiff diff origin/main --exclude-untracked -- . ':!*_test.go'
+
+# Review staged changes or compare two files directly
+gdiff diff --staged
+gdiff diff --files before.ts after.ts
+
+# Review a commit with pinned raw commit message, AST diffs, and review-round tracking
+gdiff show HEAD
+
+# Pure-Go AST symbol diff + moved-block report (no external tools required)
+gdiff structural HEAD
+gdiff structural HEAD --json
+
+# Build an agent-ready commit review pack (metadata, AST summary, uncovered lines, diff, rebase recipe)
+gdiff review-pack HEAD --record
+
+# Inspect review rounds across branches and mark a commit approved
+gdiff reviews
+gdiff reviews approve HEAD
+
+# Use as a Git pager or review piped patches
+git diff | gdiff patch
+git -c core.pager="gdiff pager" log -p -n 3
+```
+
+## Comparison with Other Tools
+
+| Feature | **gdiff** | [Hunk](https://github.com/modem-dev/hunk) | [delta](https://github.com/dandavison/delta) | [difftastic](https://github.com/Wilfred/difftastic) | [lazygit](https://github.com/jesseduffield/lazygit) | [tig](https://github.com/jonas/tig) | GitHub PR UI |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Runtime | Pure Go, zero CGO | Bun bundle (~186 MiB) | Rust | Rust | Go | C | Browser |
+| Interactive TUI + mouse | ✓ | ✓ | — (pager) | — (pager) | ✓ | ✓ | Web |
+| Lazy visible-first diffing | ✓ | ✓ | — | — | Partial | Partial | Virtualized |
+| Smooth momentum scrolling & text selection | ✓ | ✓ | — | — | Basic | — | Browser |
+| Split / Unified / Smart layout | ✓ | ✓ | Side-by-side / Unified | Side-by-side / Inline | Unified | Unified | Split / Unified |
+| Inline word-diff emphasis | ✓ (+ AST spans) | ✓ | ✓ | ✓ (AST) | Basic | — | ✓ |
+| Built-in AST diff (zero external tools) | Go + JSON | — | — | ✓ (30+ langs) | — | — | — |
+| C/C++/OpenCL/CUDA/Rust/Py/JS AST | ✓ (via `difft`) | — | — | ✓ | — | — | — |
+| Enclosing symbol & context in AST hunks | ✓ | — | Function header | Optional | — | — | Context |
+| Moved-block detection (`↪`) | ✓ | — | — | — | — | — | — |
+| Live file watching (`inotify`+`epoll`+`eventfd`) | ✓ | ✓ | — | — | Manual / poll | Manual | — |
+| Commits timeline + pinned raw body scroll | ✓ | — | — | — | ✓ | ✓ | Commit list |
+| Diff test coverage overlay (Go / LCOV) | ✓ | — | — | — | — | — | External CI |
+| Blame gutter (`B`) | ✓ | — | — | — | File view | ✓ | File view |
+| Themes + live preview | 66 + Omarchy live | 65 + terminal | Many (bat) | Basic ANSI | Custom | Basic | Light / Dark |
+| Ignore diff modes (trim / ws / ws+blank / fmt) | ✓ | `-w` | `-w` | AST-aware | `-w` | `-w` | Hide whitespace |
+| Agent handoff (`review-pack`, Send to agent) | ✓ | ✓ (sessions) | — | — | — | — | Comments / API |
+| Rebase-safe review-round tracking | ✓ | — | — | — | — | — | — |
+| Live HTTP/WS session daemon + `--web` | ✓ | ✓ | — | — | — | — | Native |
+| JS/TS plugin runtime | CLI flags only | ✓ | — | — | — | — | Actions / Apps |
+
+**Where each tool shines:**
+- Use **`delta`** or **`difft`** when you want a fast stateless pager for `git log -p`.
+- Use **`lazygit`** for full interactive staging, rebasing, and branch management.
+- Use **`Hunk`** when you want its Shiki/React web UI and JS/TS extension runtime.
+- Use **`gdiff`** when you want a single pure-Go binary with instant lazy diffing, AST-aware review (including OpenCL/C/C++ via `difft`), coverage + blame overlays, 66 built-in themes (65 contrast-calibrated + `mono`) with live Omarchy following, smooth scrolling, a commits timeline, and rebase-safe agent review workflows.
+
+## Features
+
+- **Instant lazy diffs:** parallel `--name-status -z` / `--numstat -z` index, 4-worker visible-first patch loading, `O(log N)` prefix-sum stream layout, and scroll-anchor stability when patches above the viewport finish loading.
+- **Linux kernel-optimal file watching:** direct `inotify` + `epoll` + `eventfd` (`watch/watcher_linux.go`) with in-kernel noise filtering, `IN_Q_OVERFLOW` recovery, and zero-polling shutdown (`fsnotify` fallback on non-Linux).
+- **Commits timeline mode (`L`):** left sidebar with uniform 5-line title-only cards grouped by day (`○─ Commits on <Day>`), compact relative ages (`1h5m`, `2d`), LRU diff caching with per-commit scroll restoration, pinned unformatted commit message card with mouse-wheel scrolling when > 8 lines (`↕ X–Y / N`), subject-only menu bar marquee, and a permanent 3-row agent comment prompt bar.
+- **AST structural diffing (`T`):**
+  - Pure-Go `go/parser` + `go/ast` declaration diffing (`added`, `removed`, `modified`, `signature`, `renamed`) for `.go` files and path-level structural diffing for `.json`.
+  - Optional `difft` (difftastic) backend for `.c`, `.h`, `.cc`, `.cpp`, `.cu`, `.cuh`, `.cl`, `.metal`, `.rs`, `.py`, `.js`, `.jsx`, `.ts`, `.tsx`, `.nix`, `.sh`, `.toml`, and `.yaml`, with OpenCL qualifier masking (preserving comments/literals and original output text), aligned ±2 context lines, enclosing kernel/function names, and `difft`'s exact AST token change spans rendered as word-diff pills.
+  - Pure-Go rolling-window moved-block detection (`↪`) toggled with **`S`**.
+- **Best-in-class syntax & inline word diffing:** fast native lexers for Go, C/C++/OpenCL/CUDA/Metal/GLSL, Markdown (with rendered headings, tables, links, and `<details>` blocks), and common languages (Chroma fallback), plus inline word-diff emphasis and visible whitespace markers (`→` tabs, `·` spaces) in both unwrapped and soft-wrapped lines.
+- **Diff test coverage & blame overlays:** parses Go `coverprofile` and LCOV (auto-discovers `cover.out`, `coverage.out`, `coverage/lcov.info`, `lcov.info`), draws green/red gutter markers on added lines, toggles with **`C`**, jumps to next uncovered line with **`U`**, and loads git blame per visible file with **`B`**.
+- **66 built-in themes (65 contrast-calibrated + `mono`) + Omarchy live sync:** includes all 65 Hunk bundled themes (plus legacy aliases `graphite`, `midnight`, `paper`, `ember`, `zenburn`), `mono`, and virtual **`omarchy`** theme that reads `$XDG_STATE_HOME/omarchy/current/theme/colors.toml` and live-reloads when `theme.generation` changes. Features a scrollable **Theme** dropdown menu, live preview on arrow/wheel navigation (Esc reverts), `t`/`T` cycling, and a contrast-aware tint solver guaranteeing WCAG AA (`>= 4.5`) readability and crisp word-highlight separation (`>= 28`). Automatically keeps light themes opaque on dark terminals so dark ink is never painted over `ColorDefault`.
+- **Commit review rounds & agent handoff:** stores review history in `<git-common-dir>/gdiff/reviews.json` keyed by `Change-Id` (or normalized subject) so counts survive `git rebase`. **`Send to agent`** modal (`o` / `p`) supports `←`/`→`/`Tab` mode switching (`commit`, `pointer`, `message`), clickable tabs/rows, scrolling, match highlighting, and dispatches to Omarchy, Claude, Codex, AGY, or Pi sessions.
+- **Modern terminal integration:** Ghostty/Kitty/WezTerm/foot support for DEC-2026 synchronized output, OSC 8 clickable hyperlinks, undercurl, window titles, progress bars, inline PNG previews, smooth IntelliJ-style momentum scrolling, and mouse drag text selection.
+
+## Keybindings
+
+| Key | Action |
+|---|---|
+| `j` / `k`, `↑` / `↓` | Scroll line / step sidebar or commits cursor |
+| `d` / `u`, `Space`, `PgUp` / `PgDn` | Half / full page scroll |
+| `g` / `G`, `Home` / `End` | Top / bottom (respects focused sidebar/modal) |
+| `]` / `[` | Next / previous hunk |
+| `.` / `,` | Next / previous file |
+| `}` / `{` | Next / previous note |
+| `h` / `l`, `←` / `→` | Horizontal scroll (no-op in wrap mode) |
+| `1` / `2` / `3` / `m` | Unified / split / smart / toggle split |
+| `w` / `W` | Toggle line wrap / cycle ignore diff mode |
+| `s` / `L` | Toggle files sidebar / commits timeline sidebar |
+| `B` / `T` / `S` | Toggle blame gutter / structural AST diff / moved blocks |
+| `P` / `M` / `I` | Toggle rendered markdown / hide mermaid / hide Go imports |
+| `t` (`T` in Theme menu) | Cycle themes (live preview in menu & palette) |
+| `Tab` | Focus sidebar / switch modal tabs (`←`/`→`/`Shift-Tab`) |
+| `/` / `Ctrl-F`, `f` | Search modal / live filter file tree |
+| `n` / `N` | Next / previous search match |
+| `c` | Focus commit prompt bar (commits mode) / add inline note |
+| `C` / `U` / `z` | Coverage overlay / next uncovered line / expand context gap |
+| `y` / `Y` / `R` / `A` | Copy selection or path / copy review pack / copy rebase cmd / approve |
+| `o` / `p` | Send commit / code pointer to agent session |
+| `F10` / `:` / `Ctrl-P` | Menu bar / Command Palette |
+| `r` / `?` / `q` / `Ctrl-C` | Refresh / help / quit (`Ctrl-C` dismisses open modal/input first) |
+
+## Commands
+
+| Command | Description |
+|---|---|
+| `gdiff diff [target] [-- <pathspec...>]` | Review working tree, revision range, `--staged`, or `--files <left> <right>` |
+| `gdiff show [ref] [-- <pathspec...>]` | Review a commit with commit header card and review-round badges |
+| `gdiff patch [file]` | Review a patch file or stdin diff |
+| `gdiff pager` | Git pager wrapper with automatic diff detection and ANSI stripping |
+| `gdiff difftool <left> <right> [path]` | Review Git difftool file pairs |
+| `gdiff open [path]` | View a file or browse a directory |
+| `gdiff status [--static \| --json]` | Inspect workspace and sibling worktrees |
+| `gdiff log [target] [-- <pathspec...>]` | Browse commit history with review-round badges |
+| `gdiff gh <pr\|commit\|compare>` | Review changes hosted on GitHub |
+| `gdiff stash show [ref]` | Review a Git stash entry |
+| `gdiff review-pack [ref] [--record] [--coverage <path>] [--json]` | Print commit diff + structural + coverage + rebase bundle for an agent |
+| `gdiff reviews [--json]` / `approve <commit>` | List commit review rounds and branch totals / mark approved |
+| `gdiff structural [ref] [--json] [--difft <old> <new>]` | Analyze Go AST symbol changes and moved blocks |
+| `gdiff session <subcommand>` | Inspect or control a live session (`list`, `get`, `context`, `review`, `navigate`, `reload`, `comment`, `highlight`, `open`) |
+| `gdiff daemon <serve\|status\|restart>` | Manage the local loopback session daemon |
+| `gdiff markup <render\|guide>` | Preview experimental STML note markup |
+| `gdiff skill <show\|path>` | Print bundled review skill docs |
+| `gdiff extension <install\|list\|update\|remove>` | Manage extension packages |
+| `gdiff completion <bash\|zsh>` | Generate shell completion scripts |
+| `gdiff resume <session-id>` | Reopen a saved review session |
+| `gdiff update [version]` / `gdiff feedback` | Update or send feedback |
+
+Run `gdiff --help` or `gdiff <command> --help` for full flags.
+
+## Performance
+
+Measured on Linux (`Intel Core Ultra 7 355`, pure Go, zero CGO):
+
+| Metric | Result |
+|---|---|
+| `BenchmarkIndexPatch300Files` | **135.5 µs/op** (**1,300.8 MB/s**, 909 allocs/op) |
+| `BenchmarkParseSingleFile` (20 hunks) | **18.5 µs/op** (**188.6 MB/s**, 266 allocs/op) |
+| `BenchmarkComputeWordDiff` | **1.56 µs/op** (2,144 B/op, 14 allocs/op) |
+| `BenchmarkDetectMovedBlocks` | **17.3 µs/op** (32.6 KB/op, 86 allocs/op) |
+| Commits mode wheel scroll (`CommitsSidebarOnly`) | **350 µs/op** (**2.43× faster** than full repaint) |
+
+## Configuration & Compatibility
+
+`gdiff` uses the following config/state paths and environment variables:
+
+- Config: `$XDG_CONFIG_HOME/gdiff/config.toml` (defaults to `~/.config/gdiff/config.toml`)
+- Persisted UI preferences: `$XDG_STATE_HOME/gdiff/preferences.json`
+- Omarchy live theme: `$XDG_STATE_HOME/omarchy/current/theme/colors.toml` (`theme = "omarchy"` or `--theme omarchy`)
+- Review rounds store: `<git-common-dir>/gdiff/reviews.json`
+- Environment: `GDIFF_*` (e.g. `GDIFF_MCP_DISABLE=1`, `GDIFF_MCP_HOST`, `GDIFF_MCP_PORT`, `GDIFF_SESSION_ID`)
+
+## Development
+
+Flat root package layout:
+
+`agents/`, `changeset/`, `cmd/gdiff/`, `completion/`, `config/`, `coverage/`, `diff/`, `extension/`, `feedback/`, `gh/`, `git/`, `highlight/`, `pager/`, `reviewlog/`, `search/`, `session/`, `skills/`, `stml/`, `theme/`, `tui/`, `update/`, `vcs/`, `version/`, `watch/`, and `cli_test.go`.
+
+```bash
+go vet ./...
+go test -race -count=1 ./...
+```
+
+All 25 Go packages pass under `-race`.
+
+## Known Limitations
+
+- **No JS/TS extension runtime:** extension CLI flags and `gdiff extension install|list|update|remove` work, but Go does not execute dynamic JavaScript/TypeScript plugins.
+- **Optional external tools:** `difft` (for C/C++/OpenCL/CUDA/Rust/Python/JS/TS AST diffs), `jj`, and `sl` are invoked when installed on `PATH`.
+- **AST comment handling:** Go AST ignores comment-only changes, while the `difft` backend currently shows them (does not pass `--ignore-comments`).
+- **Daemon auth:** uses owner-private `0600` bearer tokens rather than Ed25519 signed grants.
+- **Web view:** `--web` serves a lightweight embedded review page rather than Hunk's React/`@pierre/diffs` web app.
+
+## License
+
+[MIT](LICENSE)
+

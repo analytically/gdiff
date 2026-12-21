@@ -1,0 +1,1845 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/analytically/gdiff/changeset"
+	"github.com/analytically/gdiff/config"
+	"github.com/analytically/gdiff/diff"
+	"github.com/analytically/gdiff/git"
+	"github.com/analytically/gdiff/session"
+	"github.com/analytically/gdiff/theme"
+	"github.com/analytically/gdiff/watch"
+	"github.com/gdamore/tcell/v2"
+)
+
+func TestCommitsSidebarRenderAndNavigation(t *testing.T) {
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		LineNumbers: true,
+		Theme:       "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(120, 26)
+	app.screen = sim
+	app.width, app.height = 120, 26
+
+	app.showCommitsSidebar = true
+	app.focusSidebar = true
+	app.opts.Breadcrumbs = "top"
+	app.applyEntries([]changeset.FileEntry{{Index: 0, Path: "pkg/demo.go", Status: changeset.StatusModified, Added: 2}})
+	app.commits = []git.CommitMeta{
+		{
+			Hash:    "1111111111111111111111111111111111111111",
+			Short:   "1111111",
+			Author:  "Alice",
+			Date:    "2h ago",
+			Day:     "Dec 20, 2026",
+			Subject: "feat: add structural AST mode",
+			Body:    "Adds pure-Go AST diffing for Go and JSON.\n\n- Detects renames.\n- Ignores gofmt.\n",
+		},
+		{
+			Hash:    "2222222222222222222222222222222222222222",
+			Short:   "2222222",
+			Author:  "Bob",
+			Date:    "1d ago",
+			Day:     "Dec 19, 2026",
+			Subject: "fix: word diff spacing",
+			Body:    "Coalesces spans across spaces and slashes.\n",
+		},
+	}
+	app.render()
+	frame := readSimScreen(sim, 120, 26)
+	sidebarX, borderX, diffX, _ := app.sidebarBounds(120)
+	if sidebarX != 0 || borderX <= 0 || diffX != borderX+1 {
+		t.Fatalf("expected commits sidebar on the left of diff pane, got sidebarX=%d borderX=%d diffX=%d", sidebarX, borderX, diffX)
+	}
+	if strings.Contains(readSimRow(sim, topBodyY, 120), "pkg › demo.go") {
+		t.Fatalf("expected file breadcrumb hidden in commits mode, got %q", readSimRow(sim, topBodyY, 120))
+	}
+	if app.effectiveBreadcrumbs() != "off" || app.diffTopY() != topBodyY {
+		t.Fatalf("expected effectiveBreadcrumbs=off and diffTopY=%d in commits mode", topBodyY)
+	}
+	for _, want := range []string{"○─ Commits on Dec 20, 2026", "○─ Commits on Dec 19, 2026", "feat: add structural AST", "1111111", "2222222", "Alice · 2h", "Bob · 1d"} {
+		if !strings.Contains(frame, want) {
+			t.Fatalf("expected %q in left-side commits timeline, got:\n%s", want, frame)
+		}
+	}
+	if strings.Contains(frame, "⋯") || strings.Contains(frame, "● ") || strings.Contains(frame, "committed ") {
+		t.Fatalf("expected '⋯', green dot, and 'committed' removed from commit cards, got:\n%s", frame)
+	}
+	if strings.Contains(frame, "✦ summary") {
+		t.Fatalf("expected redundant top-left summary card removed, got:\n%s", frame)
+	}
+	// Clicking a commit card on the right selects it.
+	if len(app.commitHits) >= 2 {
+		app.handleMouse(tcell.NewEventMouse(sidebarX+2, app.commitHits[1].startY, tcell.Button1, tcell.ModNone))
+		if app.commitsCursor != 1 {
+			t.Fatalf("expected clicking second commit card on right to select idx=1, got %d", app.commitsCursor)
+		}
+	}
+
+	// Move up with k updates cursor back to 0.
+	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyRune, 'k', tcell.ModNone))
+	if app.commitsCursor != 0 {
+		t.Fatalf("expected commitsCursor=0, got %d", app.commitsCursor)
+	}
+	// Down/Up arrows navigate commits even when focusSidebar is false.
+	app.focusSidebar = false
+	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
+	if app.commitsCursor != 1 {
+		t.Fatalf("expected KeyDown to move to commit 1 even without sidebar focus, got %d", app.commitsCursor)
+	}
+	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyUp, 0, tcell.ModNone))
+	if app.commitsCursor != 0 {
+		t.Fatalf("expected KeyUp to move to commit 0 even without sidebar focus, got %d", app.commitsCursor)
+	}
+	// Every commit card spans a uniform 5 rows (3 subject lines + meta + divider).
+	if len(app.commitHits) > 0 {
+		ch := app.commitHits[0].endY - app.commitHits[0].startY
+		if ch != 5 {
+			t.Fatalf("expected uniform 5-row commit card height, got %d", ch)
+		}
+	}
+}
+
+func TestCommitsModeRestoresOriginalReviewOnExit(t *testing.T) {
+	app := New(changeset.Options{
+		Source:      changeset.SourceRef,
+		Target:      "origin/main",
+		Label:       "origin/main",
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		LineNumbers: true,
+		Theme:       "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(120, 24)
+	app.screen = sim
+	app.width, app.height = 120, 24
+
+	origEntries := []changeset.FileEntry{
+		{Index: 0, Path: "orig/a.go", Status: changeset.StatusModified, Added: 15},
+		{Index: 1, Path: "orig/b.go", Status: changeset.StatusModified, Added: 25},
+		{Index: 2, Path: "orig/c.go", Status: changeset.StatusModified, Added: 10},
+	}
+	app.applyEntries(origEntries)
+	origScroll := app.commitHeaderHeight() + app.layout.offsets[1]
+	app.scrollY = origScroll
+
+	// Enter commits mode (snapshots original review).
+	app.toggleCommitsSidebar()
+	if !app.showCommitsSidebar || app.savedReview == nil {
+		t.Fatalf("expected commits mode active with savedReview snapshot")
+	}
+
+	// Simulate browsing an older commit with completely different files.
+	app.opts.Source = changeset.SourceShow
+	app.opts.Target = "deadbeef"
+	app.opts.Label = "deadbeef old commit"
+	app.commitShort = "deadbeef"
+	app.applyEntries([]changeset.FileEntry{{Index: 0, Path: "old/only.go", Status: changeset.StatusModified, Added: 3}})
+	app.scrollY = 0
+
+	// Leave commits mode ('L') -> restores exact original review, files, label, and scroll!
+	app.toggleCommitsSidebar()
+	if app.showCommitsSidebar || app.savedReview != nil {
+		t.Fatalf("expected commits mode closed and snapshot cleared")
+	}
+	if app.opts.Source != changeset.SourceRef || app.opts.Target != "origin/main" || app.opts.Label != "origin/main" {
+		t.Fatalf("expected original opts restored, got source=%v target=%q label=%q", app.opts.Source, app.opts.Target, app.opts.Label)
+	}
+	if len(app.slots) != 3 || app.slots[1].entry.Path != "orig/b.go" || app.scrollY != origScroll {
+		t.Fatalf("expected original 3 files and scrollY=%d restored, got len=%d scrollY=%d", origScroll, len(app.slots), app.scrollY)
+	}
+
+	// Verify hunk navigation (] and [) works cleanly after returning from commits mode.
+	patch := []byte("diff --git a/orig/a.go b/orig/a.go\n--- a/orig/a.go\n+++ b/orig/a.go\n" +
+		"@@ -1,2 +1,2 @@\n-old1\n+new1\n@@ -20,2 +20,2 @@\n-old2\n+new2\n")
+	app.onPatchLoaded(0, diff.ParseSingleFile(patch, origEntries[0]))
+	app.scrollY = 0
+	app.toggleCommitsSidebar()
+	app.applyEntries([]changeset.FileEntry{{Index: 0, Path: "old/only.go", Status: changeset.StatusModified, Added: 3}})
+	app.toggleCommitsSidebar()
+	h0 := app.commitHeaderHeight() + app.layout.offsets[0] + hunkLandingOffset(&app.slots[0], 0)
+	h1 := app.commitHeaderHeight() + app.layout.offsets[0] + hunkLandingOffset(&app.slots[0], 1)
+	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyRune, ']', tcell.ModNone))
+	if got := app.diffTargetY(); got != h1 {
+		t.Fatalf("expected first ] from top after returning from commits mode to land directly on hunk 1 (%d), got %d", h1, got)
+	}
+	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyRune, '[', tcell.ModNone))
+	if got := app.diffTargetY(); got != h0 {
+		t.Fatalf("expected [ to return to hunk 0 (%d), got %d", h0, got)
+	}
+}
+
+func TestWordWrapLinesAndEllipsizeRight(t *testing.T) {
+	lines := wordWrapLines("Split packages/core/cmd/server into three cohesive files with zero behavior change", 24, 2)
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 wrapped lines, got %+v", lines)
+	}
+	if strings.HasSuffix(lines[0], "th") {
+		t.Fatalf("expected word-boundary wrap without mid-word split, got %+v", lines)
+	}
+	if got := ellipsizeRight("superlongfilename.go", 10); got != "superlong…" {
+		t.Fatalf("expected right ellipsis, got %q", got)
+	}
+	for _, tc := range [][2]string{
+		{"31 minutes ago", "31m"},
+		{"60 minutes ago", "1h"},
+		{"65 minutes ago", "1h5m"},
+		{"67 minutes ago", "1h7m"},
+		{"125 minutes ago", "2h5m"},
+		{"2 hours ago", "2h"},
+		{"25 hours ago", "1d1h"},
+		{"3 days ago", "3d"},
+		{"2 weeks ago", "2w"},
+		{"5 months ago", "5mo"},
+		{"1 year ago", "1y"},
+		{"0 seconds ago", "Now"},
+		{"15 seconds ago", "Now"},
+		{"59 seconds ago", "Now"},
+	} {
+		if got := compactRelativeDate(tc[0]); got != tc[1] {
+			t.Fatalf("compactRelativeDate(%q) = %q, want %q", tc[0], got, tc[1])
+		}
+	}
+	if got := commitAuthorLabel(git.CommitMeta{Author: "Mathias", Body: "notes\n\nCo-authored-by: Claude Opus <noreply@anthropic.com>"}); got != "Mathias & Claude" {
+		t.Fatalf("unexpected co-author label: %q", got)
+	}
+	if got := commitAuthorLabel(git.CommitMeta{Author: "Mathias", Body: "no trailer"}); got != "Mathias" {
+		t.Fatalf("unexpected single-author label: %q", got)
+	}
+
+	// Marquee returns full string when it fits, pauses at start, scrolls right, and pauses at end.
+	if got := marqueeSlice("short title", 20, 5); got != "short title" {
+		t.Fatalf("expected short string unchanged, got %q", got)
+	}
+	long := "0123456789abcdef" // 16 runes, window=10 -> travel=6
+	if got := marqueeSlice(long, 10, 0); got != "0123456789" {
+		t.Fatalf("expected initial pause at start, got %q", got)
+	}
+	if got := marqueeSlice(long, 10, 10); got != "23456789ab" {
+		t.Fatalf("expected scroll offset 2 at tick 10, got %q", got)
+	}
+	if got := marqueeSlice(long, 10, 16); got != "6789abcdef" {
+		t.Fatalf("expected pause at end, got %q", got)
+	}
+}
+
+func TestCommitsSmoothScrollAtomicSwapAndLRU(t *testing.T) {
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		LineNumbers: true,
+		Theme:       "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(120, 20)
+	app.screen = sim
+	app.width, app.height = 120, 20
+	app.showCommitsSidebar = true
+
+	// Build 18 commits so LRU eviction is exercised past commitCacheMax (16).
+	for i := 0; i < 18; i++ {
+		h := strings.Repeat(string(rune('a'+(i%26))), 40)
+		app.commits = append(app.commits, git.CommitMeta{
+			Hash:    h,
+			Short:   h[:7],
+			Author:  "Alice",
+			Date:    "5m ago",
+			Subject: "commit subject long enough to exercise marquee scrolling cleanly",
+			Body:    "Body paragraph explaining why this commit exists.",
+		})
+	}
+
+	// Atomic commit swap populates preloaded diffs in the same pass (zero blank flash).
+	e0 := changeset.FileEntry{Index: 0, Path: "a.go", Status: changeset.StatusModified, Added: 1, Deleted: 1}
+	fd0 := diff.ParseSingleFile([]byte("diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+new\n"), e0)
+	app.applyLoadedCommit(app.commits[0], []changeset.FileEntry{e0}, []changeset.FileDiff{fd0})
+	if app.loadedCount != 1 || app.slots[0].diff == nil {
+		t.Fatalf("expected preloaded diff applied atomically, got loadedCount=%d diffNil=%v", app.loadedCount, app.slots[0].diff == nil)
+	}
+	app.render()
+
+	// Mouse wheel over the right-side commits panel scrolls commitsScroll independently without changing commitsCursor.
+	origCursor := app.commitsCursor
+	sidebarX, _, _, _ := app.sidebarBounds(120)
+	app.handleMouse(tcell.NewEventMouse(sidebarX+2, 8, tcell.WheelDown, tcell.ModNone))
+	if app.commitsCursor != origCursor {
+		t.Fatalf("expected wheel scroll to keep commitsCursor=%d, got %d", origCursor, app.commitsCursor)
+	}
+	if app.commitsScroll != 1 || !app.commitsManualScroll {
+		t.Fatalf("expected commitsScroll=1 and manual scroll enabled, got scroll=%d manual=%v", app.commitsScroll, app.commitsManualScroll)
+	}
+	app.render()
+	if app.commitsScroll != 1 {
+		t.Fatalf("expected render() to preserve manual commitsScroll=1, got %d", app.commitsScroll)
+	}
+	app.moveCommitsCursor(1)
+	if app.commitsManualScroll {
+		t.Fatalf("expected keyboard moveCommitsCursor to clear manual scroll")
+	}
+
+	// Marquee-only repaint updates row 0 without disturbing the diff body.
+	beforeRow := readSimRow(sim, topBodyY+2, 120)
+	app.marqueeTick = 12
+	app.renderMenuMarquee()
+	afterRow := readSimRow(sim, topBodyY+2, 120)
+	if beforeRow != afterRow {
+		t.Fatalf("expected renderMenuMarquee not to alter diff body row")
+	}
+
+	// LRU cache evicts only the oldest entry instead of clearing all 16.
+	for i := 0; i < 17; i++ {
+		app.cacheCurrentCommit(app.commits[i].Hash)
+	}
+	if len(app.commitCache) != commitCacheMax {
+		t.Fatalf("expected commitCache capped at %d, got %d", commitCacheMax, len(app.commitCache))
+	}
+	if _, ok := app.commitCache[app.commits[0].Hash]; ok {
+		t.Fatalf("expected oldest commit evicted from LRU cache")
+	}
+	if _, ok := app.commitCache[app.commits[1].Hash]; !ok {
+		t.Fatalf("expected second-oldest commit retained in LRU cache")
+	}
+}
+
+func TestMarqueeScrollClickDragAndCompactHelpMenu(t *testing.T) {
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		LineNumbers: true,
+		Theme:       "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(90, 20)
+	app.screen = sim
+	app.width, app.height = 90, 20
+	app.showCommitsSidebar = true
+
+	// Narrow width (< 100) collapses "Help" label to "?" and keeps click hitbox aligned.
+	specs := app.menuSpecs()
+	helpSpec := specs[len(specs)-1]
+	if helpSpec.label != "?" {
+		t.Fatalf("expected Help label '?' at width=90, got %q", helpSpec.label)
+	}
+	app.handleMouse(tcell.NewEventMouse(helpSpec.left+1, 0, tcell.Button1, tcell.ModNone))
+	if app.activeMenu != menuHelp {
+		t.Fatalf("expected clicking '?' menu to open menuHelp, got %v", app.activeMenu)
+	}
+	app.activeMenu = menuNone
+	// Theme menu lists all sorted themes with the active theme checked.
+	themeItems := app.menuItems(menuTheme)
+	if len(themeItems) != len(theme.IDs()) {
+		t.Fatalf("expected %d theme menu items, got %d", len(theme.IDs()), len(themeItems))
+	}
+	checkedCount := 0
+	for _, it := range themeItems {
+		if it.checked != nil && *it.checked {
+			checkedCount++
+		}
+	}
+	if checkedCount != 1 {
+		t.Fatalf("expected exactly 1 active theme checked, got %d", checkedCount)
+	}
+
+	// Set up a commit summary wider than the row-0 marquee gap (at width=104).
+	sim.SetSize(104, 20)
+	app.width, app.height = 104, 20
+	longMeta := git.CommitMeta{
+		Hash:    strings.Repeat("f", 40),
+		Short:   "fffffff",
+		Subject: "feat: very long commit summary text that definitely overflows the top menu gap so marquee scrolls smoothly",
+		Body:    "Detailed explanation paragraph that makes the marquee much longer than the visible gap width on screen.",
+	}
+	app.commitMeta = &longMeta
+	app.commitShort = longMeta.Short
+	app.applyEntries([]changeset.FileEntry{{Index: 0, Path: "a.go", Status: changeset.StatusModified, Added: 1}})
+	app.render()
+	gapW := app.marqueeGap[1] - app.marqueeGap[0]
+	if gapW < 12 {
+		t.Fatalf("expected marquee gap >= 12, got %v", app.marqueeGap)
+	}
+	midX := app.marqueeGap[0] + 2
+
+	// WheelRight scrolls right and pauses auto-movement; WheelLeft scrolls back.
+	app.handleMouse(tcell.NewEventMouse(midX, 0, tcell.WheelRight, tcell.ModNone))
+	if !app.marqueePaused || app.marqueeOffset != 4 {
+		t.Fatalf("expected WheelRight to pause and offset=4, got paused=%v offset=%d", app.marqueePaused, app.marqueeOffset)
+	}
+	app.handleMouse(tcell.NewEventMouse(midX, 0, tcell.WheelLeft, tcell.ModNone))
+	if app.marqueeOffset != 0 {
+		t.Fatalf("expected WheelLeft to return offset=0, got %d", app.marqueeOffset)
+	}
+
+	// Click toggles pause/resume cleanly.
+	app.handleMouse(tcell.NewEventMouse(midX, 0, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(midX, 0, tcell.ButtonNone, tcell.ModNone))
+	if app.marqueePaused {
+		t.Fatalf("expected click release to resume marquee")
+	}
+	app.handleMouse(tcell.NewEventMouse(midX, 0, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(midX, 0, tcell.ButtonNone, tcell.ModNone))
+	if !app.marqueePaused {
+		t.Fatalf("expected second click release to pause marquee")
+	}
+
+	// Drag left pans further into the summary and stays paused on release.
+	app.handleMouse(tcell.NewEventMouse(midX+5, 0, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(midX, 0, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(midX, 0, tcell.ButtonNone, tcell.ModNone))
+	if !app.marqueePaused || app.marqueeOffset != 5 {
+		t.Fatalf("expected drag left 5 cols to pause at offset=5, got paused=%v offset=%d", app.marqueePaused, app.marqueeOffset)
+	}
+}
+
+func TestFilterModeUpDownAndCompactCommitCard(t *testing.T) {
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		LineNumbers: true,
+		Theme:       "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(140, 24)
+	app.screen = sim
+	app.width, app.height = 140, 24
+
+	meta := git.CommitMeta{
+		Hash:    "ef0d92acc2000000000000000000000000000000",
+		Short:   "ef0d92acc2",
+		Author:  "Alice Dev",
+		Email:   "alice@example.com",
+		Date:    "10 minutes ago",
+		Refs:    "HEAD -> main",
+		Parents: "1111111111111111111111111111111111111111",
+		Subject: "perf(kernel): 64-thread register-cached layer_norm_quant_u8",
+		Body: "layer_norm_quant_u8 ran with 32 threads/row (single SIMD32 subgroup)\n" +
+			"doing four global passes over x and two over gamma/beta (mean, centered\n" +
+			"variance, min/max, quantize).\n\n",
+	}
+	app.commitMeta = &meta
+	app.commitShort = meta.Short
+	app.applyEntries([]changeset.FileEntry{
+		{Index: 0, Path: "pkg/alpha.go", Status: changeset.StatusModified, Added: 20},
+		{Index: 1, Path: "pkg/alpha_test.go", Status: changeset.StatusModified, Added: 20},
+		{Index: 2, Path: "pkg/beta.go", Status: changeset.StatusModified, Added: 20},
+	})
+	app.render()
+
+	// Merged top border holds subject left-aligned + author/age right-aligned; 3 raw body lines + 2 borders = 5 rows.
+	hdrH := app.commitHeaderHeight()
+	if hdrH != 5 {
+		t.Fatalf("expected merged commit header with 3 raw body lines = 5 rows at width=140, got %d", hdrH)
+	}
+	topRow := readSimRow(sim, topBodyY, 140)
+	if strings.Contains(topRow, "ef0d92acc2") {
+		t.Fatalf("expected short hash omitted from card top border when menu bar already shows it, got %q", topRow)
+	}
+	if !strings.Contains(topRow, "perf(kernel):") || !strings.Contains(topRow, "Alice Dev") || !strings.Contains(topRow, "10m") {
+		t.Fatalf("expected subject, author, and compact age merged on top border, got %q", topRow)
+	}
+	if strings.Index(topRow, "perf(kernel):") > strings.Index(topRow, "Alice Dev") {
+		t.Fatalf("expected subject left of right-aligned author on top border, got %q", topRow)
+	}
+	botRow := readSimRow(sim, topBodyY+hdrH-1, 140)
+	if !strings.Contains(botRow, "Y copy") || !strings.Contains(botRow, "R rebase") {
+		t.Fatalf("expected compact action hints on bottom border, got %q", botRow)
+	}
+
+	// Filter input mode: Up/Down step between filtered file rows and preview them immediately.
+	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyRune, 'f', tcell.ModNone))
+	for _, r := range "alpha" {
+		app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyRune, r, tcell.ModNone))
+	}
+	if app.inputMode != inputFilter || len(app.filteredIndices()) != 2 {
+		t.Fatalf("expected inputFilter with 2 alpha matches, got mode=%v len=%d", app.inputMode, len(app.filteredIndices()))
+	}
+	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
+	if app.activeFileIdx() != 1 {
+		t.Fatalf("expected KeyDown in filter mode to preview pkg/alpha_test.go (idx=1), got idx=%d", app.activeFileIdx())
+	}
+	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyUp, 0, tcell.ModNone))
+	if app.activeFileIdx() != 0 {
+		t.Fatalf("expected KeyUp in filter mode to return to pkg/alpha.go (idx=0), got idx=%d", app.activeFileIdx())
+	}
+	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
+	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
+	if app.inputMode != inputNone || app.activeFileIdx() != 1 {
+		t.Fatalf("expected Enter to keep selected filtered file (idx=1), got mode=%v idx=%d", app.inputMode, app.activeFileIdx())
+	}
+}
+
+func TestCommitSwitchResetsScrollMomentumRawDiffAndCacheSig(t *testing.T) {
+	app := New(changeset.Options{
+		Mode:        changeset.ModeSmart,
+		ShowSidebar: true,
+		LineNumbers: true,
+		Theme:       "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(120, 24)
+	app.screen = sim
+	app.width, app.height = 120, 24
+	app.showCommitsSidebar = true
+
+	m1 := git.CommitMeta{Hash: strings.Repeat("1", 40), Short: "1111111", Subject: "commit one"}
+	m2 := git.CommitMeta{Hash: "6b295ca49ff68083d9b6de1b0f1e491a5a53d169", Short: "6b295ca", Subject: "perf(kernel): d512"}
+	e := changeset.FileEntry{Index: 0, Path: "attention_fp16_flash.cl", Status: changeset.StatusModified, Added: 1, Deleted: 1}
+	fd := diff.ParseSingleFile([]byte("diff --git a/attention_fp16_flash.cl b/attention_fp16_flash.cl\n--- a/attention_fp16_flash.cl\n+++ b/attention_fp16_flash.cl\n@@ -1 +1 @@\n-old\n+new\n"), e)
+
+	// Load commit 1, verify rawDiff is populated for filter toggles, and cache it.
+	app.applyLoadedCommit(m1, []changeset.FileEntry{e}, []changeset.FileDiff{fd})
+	if app.slots[0].rawDiff == nil || app.slots[0].diff == nil {
+		t.Fatalf("expected applyLoadedCommit to populate both rawDiff and diff")
+	}
+	app.cacheCurrentCommit(m1.Hash)
+	sigBefore := app.commitOptionsSig()
+
+	// Simulate scrolling vertically & horizontally before switching to commit 2.
+	app.scrollY = 42
+	app.scrollX = 18
+	app.applyLoadedCommit(m2, []changeset.FileEntry{e}, []changeset.FileDiff{fd})
+	if app.scrollY != 0 || app.scrollX != 0 || app.scrollTarget != 0 || app.scrollCur != 0 {
+		t.Fatalf("expected fresh commit to reset scrollY/scrollX/momentum, got y=%d x=%d target=%v cur=%v", app.scrollY, app.scrollX, app.scrollTarget, app.scrollCur)
+	}
+	if app.slots[0].rawDiff == nil {
+		t.Fatalf("expected commit 2 rawDiff populated")
+	}
+
+	// Return to cached commit 1 (cached at scrollY=0, scrollX=0); does NOT inherit commit 2's scroll.
+	app.scrollY = 33
+	app.scrollX = 12
+	app.cacheCurrentCommit(m2.Hash)
+	app.applyCachedCommit(m1, app.commitCache[m1.Hash])
+	if app.scrollY != 0 || app.scrollX != 0 || app.scrollTarget != 0 || app.scrollCur != 0 {
+		t.Fatalf("expected cached commit 1 to restore its own scroll (0,0) and stop momentum, got y=%d x=%d target=%v cur=%v", app.scrollY, app.scrollX, app.scrollTarget, app.scrollCur)
+	}
+	// Returning to commit 2 restores commit 2's saved scroll position.
+	app.applyCachedCommit(m2, app.commitCache[m2.Hash])
+	if app.scrollX != 12 {
+		t.Fatalf("expected cached commit 2 to restore scrollX=12, got %d", app.scrollX)
+	}
+
+	// Changing a diff-affecting option invalidates the cached option signature.
+	app.opts.HideGoImports = true
+	if app.commitOptionsSig() == sigBefore {
+		t.Fatalf("expected commitOptionsSig to change when HideGoImports toggles")
+	}
+}
+
+func TestBinarySummaryFormatting(t *testing.T) {
+	noSizes := &changeset.FileDiff{Binary: true}
+	if got := formatBinarySummary(noSizes); got != "Binary file skipped" {
+		t.Fatalf("unexpected fallback: %q", got)
+	}
+	grown := &changeset.FileDiff{
+		Entry:    changeset.FileEntry{Status: changeset.StatusModified, Binary: true},
+		Binary:   true,
+		OldSize:  13243288,
+		NewSize:  13299528,
+		HasSizes: true,
+	}
+	got := formatBinarySummary(grown)
+	for _, want := range []string{"12.63 MiB", "12.68 MiB", "+54.9 KiB", "+0.42%"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("expected %q in %q", want, got)
+		}
+	}
+	badge, _ := formatBinaryDeltaBadge(grown, appThemeForTest())
+	if badge != "bin +54.9 KiB" {
+		t.Fatalf("expected badge 'bin +54.9 KiB', got %q", badge)
+	}
+	added := &changeset.FileDiff{
+		Entry:    changeset.FileEntry{Status: changeset.StatusAdded, Binary: true},
+		Binary:   true,
+		NewSize:  2048,
+		HasSizes: true,
+	}
+	if got := formatBinarySummary(added); got != "Binary · added 2.0 KiB" {
+		t.Fatalf("unexpected added summary: %q", got)
+	}
+	same := &changeset.FileDiff{
+		Entry:    changeset.FileEntry{Status: changeset.StatusModified, Binary: true},
+		Binary:   true,
+		OldSize:  4096,
+		NewSize:  4096,
+		HasSizes: true,
+	}
+	if got := formatBinarySummary(same); got != "Binary · 4.0 KiB (same size; contents changed)" {
+		t.Fatalf("unexpected same-size summary: %q", got)
+	}
+}
+
+func appThemeForTest() Theme {
+	return New(changeset.Options{Theme: "github-dark-default"}).theme
+}
+
+func TestCommitCacheDoesNotCorruptLayoutOffsets(t *testing.T) {
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		LineNumbers: true,
+		HunkHeaders: true,
+		FileGap:     1,
+		Theme:       "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(120, 28)
+	app.screen = sim
+	app.width, app.height = 120, 28
+	app.showCommitsSidebar = true
+
+	// Commit A: large first file, binary second file, small third file.
+	mA := git.CommitMeta{Hash: "6b295ca49ff68083d9b6de1b0f1e491a5a53d169", Short: "6b295ca49f", Subject: "commit A"}
+	var bigPatch strings.Builder
+	bigPatch.WriteString("diff --git a/flash.cl b/flash.cl\n--- a/flash.cl\n+++ b/flash.cl\n@@ -1,40 +1,40 @@\n")
+	for i := 0; i < 40; i++ {
+		bigPatch.WriteString(" line\n")
+	}
+	eA0 := changeset.FileEntry{Index: 0, Path: "flash.cl", Status: changeset.StatusModified}
+	eA1 := changeset.FileEntry{Index: 1, Path: "kernels.bin", Status: changeset.StatusModified, Binary: true}
+	eA2 := changeset.FileEntry{Index: 2, Path: "kernels.sha256", Status: changeset.StatusModified, Added: 2, Deleted: 2}
+	fdA0 := diff.ParseSingleFile([]byte(bigPatch.String()), eA0)
+	fdA1 := changeset.FileDiff{Entry: eA1, Binary: true, OldSize: 1000, NewSize: 2048, HasSizes: true, Loaded: true}
+	fdA2 := diff.ParseSingleFile([]byte("diff --git a/kernels.sha256 b/kernels.sha256\n--- a/kernels.sha256\n+++ b/kernels.sha256\n@@ -1,2 +1,2 @@\n-a\n+b\n"), eA2)
+	app.applyLoadedCommit(mA, []changeset.FileEntry{eA0, eA1, eA2}, []changeset.FileDiff{fdA0, fdA1, fdA2})
+	wantOffsets := append([]int(nil), app.layout.offsets...)
+	wantTotal := app.layout.totalRows
+	app.cacheCurrentCommit(mA.Hash)
+
+	// Commit B: same number of files (triggers slice backing-array reuse if uncloned) with a tiny first file.
+	mB := git.CommitMeta{Hash: "08dc0fe840000000000000000000000000000000", Short: "08dc0fe840", Subject: "commit B"}
+	eB0 := changeset.FileEntry{Index: 0, Path: "tiny.go", Status: changeset.StatusModified, Added: 2, Deleted: 1}
+	fdB0 := diff.ParseSingleFile([]byte("diff --git a/tiny.go b/tiny.go\n--- a/tiny.go\n+++ b/tiny.go\n@@ -1,2 +1,3 @@\n-old\n+new1\n+new2\n"), eB0)
+	app.applyLoadedCommit(mB, []changeset.FileEntry{eB0, eA1, eA2}, []changeset.FileDiff{fdB0, fdA1, fdA2})
+
+	// Return to cached Commit A: offsets and totalRows must be completely intact.
+	app.applyCachedCommit(mA, app.commitCache[mA.Hash])
+	if app.layout.totalRows != wantTotal {
+		t.Fatalf("expected totalRows=%d after returning to cached commit A, got %d", wantTotal, app.layout.totalRows)
+	}
+	for i := range wantOffsets {
+		if app.layout.offsets[i] != wantOffsets[i] {
+			t.Fatalf("offset[%d] corrupted after commit switch: got %d, want %d (full=%v vs %v)",
+				i, app.layout.offsets[i], wantOffsets[i], app.layout.offsets, wantOffsets)
+		}
+	}
+	app.render()
+	frame := readSimScreen(sim, 120, 28)
+	if strings.Contains(frame, "kernels.bin") {
+		t.Fatalf("expected kernels.bin to stay below flash.cl (offset=%d), not teleport into top viewport:\n%s", wantOffsets[1], frame)
+	}
+}
+
+func TestCommitPromptBarSelectionAndGapSpacing(t *testing.T) {
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		LineNumbers: true,
+		HunkHeaders: true,
+		Theme:       "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(120, 24)
+	app.screen = sim
+	app.width, app.height = 120, 24
+	app.showCommitsSidebar = true
+	app.commitShort = "ef0d92acc2"
+
+	e := changeset.FileEntry{Index: 0, Path: "a.go", Status: changeset.StatusModified, Added: 1, Deleted: 1}
+	fd := diff.ParseSingleFile([]byte("diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -20,2 +20,2 @@ func demo()\n-old\n+if err != nil {\n"), e)
+	app.applyLoadedCommit(git.CommitMeta{Hash: "ef0d92acc2000000000000000000000000000000", Short: "ef0d92acc2", Subject: "demo"}, []changeset.FileEntry{e}, []changeset.FileDiff{fd})
+	app.render()
+
+	// Permanent 3-row prompt bar sits right above footer row (y = 20..22).
+	if app.commitPromptBarHeight() != 3 {
+		t.Fatalf("expected commitPromptBarHeight=3, got %d", app.commitPromptBarHeight())
+	}
+	promptRow := readSimRow(sim, 21, 120)
+	if !strings.Contains(promptRow, "> Comment on this commit for an agent") {
+		t.Fatalf("expected concise commit prompt bar placeholder, got %q", promptRow)
+	}
+	// GitHub-clean collapsed gap bar shows @@ header without "unchanged lines" clutter.
+	frame := readSimScreen(sim, 120, 24)
+	if !strings.Contains(frame, "@@ -20") || strings.Contains(frame, "unchanged lines") {
+		t.Fatalf("expected clean '@@ -20' in gap bar without 'unchanged lines', got:\n%s", frame)
+	}
+
+	// Simulate clicking the prompt bar, typing a comment, and attaching active selection.
+	app.handleMouse(tcell.NewEventMouse(10, 21, tcell.Button1, tcell.ModNone))
+	if !app.commitPromptFocused {
+		t.Fatalf("expected click on prompt bar to focus input")
+	}
+	for _, r := range "check edge case" {
+		app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyRune, r, tcell.ModNone))
+	}
+	// Select the real rendered "+if err != nil {" code row so selectedText() extracts it cleanly.
+	var selRow renderedCodeRow
+	for _, r := range app.codeRows {
+		if strings.Contains(r.text, "if err != nil {") {
+			selRow = r
+			break
+		}
+	}
+	if selRow.endX <= selRow.startX {
+		t.Fatalf("expected rendered code row containing 'if err != nil {'")
+	}
+	app.sel = textSelection{active: true, side: selRow.side, anchorY: selRow.y, anchorX: selRow.startX, headY: selRow.y, headX: selRow.startX + 14}
+	app.render()
+	if !strings.Contains(readSimRow(sim, 21, 120), "+ sel") {
+		t.Fatalf("expected '+ sel' pill in prompt bar when text is selected, got %q", readSimRow(sim, 21, 120))
+	}
+
+	// Enter opens the agent picker with comment + selected snippet pre-attached.
+	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
+	if !app.showAgentPicker {
+		t.Fatalf("expected Enter in prompt bar to open agent picker")
+	}
+	if !strings.Contains(app.agentMessage, "check edge case") || !strings.Contains(app.agentMessage, "if err != nil {") {
+		t.Fatalf("expected comment and selected snippet in agentMessage, got %q", app.agentMessage)
+	}
+}
+
+func TestCommitDescriptionStaysPinnedWhileScrolling(t *testing.T) {
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		LineNumbers: true,
+		HunkHeaders: true,
+		Theme:       "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(120, 28)
+	app.screen = sim
+	app.width, app.height = 120, 28
+	app.showCommitsSidebar = true
+
+	var pb strings.Builder
+	pb.WriteString("diff --git a/big.go b/big.go\n--- a/big.go\n+++ b/big.go\n@@ -1,35 +1,35 @@\n")
+	for i := 1; i <= 35; i++ {
+		pb.WriteString(" line_" + itoa(i) + "\n")
+	}
+	e := changeset.FileEntry{Index: 0, Path: "big.go", Status: changeset.StatusModified}
+	fd := diff.ParseSingleFile([]byte(pb.String()), e)
+	meta := git.CommitMeta{
+		Hash:    strings.Repeat("d", 40),
+		Short:   "ddddddd",
+		Author:  "Alice",
+		Date:    "5m ago",
+		Subject: "feat: keep commit card pinned",
+		Body:    "Description stays visible while code scrolls underneath.",
+	}
+	app.applyLoadedCommit(meta, []changeset.FileEntry{e}, []changeset.FileDiff{fd})
+
+	pinH := app.pinnedCommitHeaderHeight()
+	if pinH <= 0 || app.streamCommitHeaderHeight() != 0 {
+		t.Fatalf("expected pinned header in commits mode, got pinH=%d streamH=%d", pinH, app.streamCommitHeaderHeight())
+	}
+	if app.diffTopY() != topBodyY+pinH {
+		t.Fatalf("expected diffTopY=%d, got %d", topBodyY+pinH, app.diffTopY())
+	}
+
+	// Scroll deep into the diff; the commit description must remain pinned at the top.
+	app.scrollY = 18
+	app.render()
+	if top := readSimRow(sim, topBodyY, 120); !strings.Contains(top, "feat: keep commit card pinned") {
+		t.Fatalf("expected pinned subject at topBodyY after scrolling, got %q", top)
+	}
+	if body := readSimRow(sim, topBodyY+1, 120); !strings.Contains(body, "Description stays visible") {
+		t.Fatalf("expected pinned body after scrolling, got %q", body)
+	}
+	below := readSimScreen(sim, 120, 28)
+	if !strings.Contains(below, "line_20") {
+		t.Fatalf("expected code underneath to scroll to line_20, got:\n%s", below)
+	}
+}
+
+func TestPaletteThemesDeterministicAndMouseWheelScoped(t *testing.T) {
+	app := New(changeset.Options{Theme: "github-dark-default"})
+	app.width, app.height = 120, 28
+	first := app.paletteCommands()
+	for i := 0; i < 10; i++ {
+		next := app.paletteCommands()
+		if len(next) != len(first) {
+			t.Fatalf("palette command count drifted: %d vs %d", len(next), len(first))
+		}
+		for j := range first {
+			if next[j].label != first[j].label {
+				t.Fatalf("palette order shuffled on call %d at index %d: %q vs %q", i, j, next[j].label, first[j].label)
+			}
+		}
+	}
+	// Mouse wheel scrolls paletteIdx instead of scrolling the diff behind the modal.
+	app.showPalette = true
+	app.paletteIdx = 0
+	app.scrollY = 5
+	app.handleMouse(tcell.NewEventMouse(60, 10, tcell.WheelDown, tcell.ModNone))
+	if app.paletteIdx != 1 || app.scrollY != 5 {
+		t.Fatalf("expected wheel down to move paletteIdx=1 without changing scrollY=5, got idx=%d scrollY=%d", app.paletteIdx, app.scrollY)
+	}
+}
+
+func TestMenuDropdownHitBoundsAndMouseQuit(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatalf("sim init: %v", err)
+	}
+	defer sim.Fini()
+	sim.SetSize(120, 28)
+
+	app := New(changeset.Options{Theme: "github-dark-default", Mode: changeset.ModeUnified})
+	app.screen = sim
+	app.width, app.height = 120, 28
+	app.activeMenu = menuTheme
+	app.render()
+
+	// Clicking far right outside the Theme dropdown box must dismiss without changing theme.
+	origTheme := app.theme.Name
+	app.handleMouse(tcell.NewEventMouse(115, 3, tcell.Button1, tcell.ModNone))
+	if app.activeMenu != menuNone {
+		t.Fatalf("expected outside click to close menu, got %v", app.activeMenu)
+	}
+	if app.theme.Name != origTheme {
+		t.Fatalf("expected outside click not to change theme, got %q want %q", app.theme.Name, origTheme)
+	}
+
+	// Clicking Quit inside Help menu sets quitRequested.
+	app.activeMenu = menuHelp
+	app.render()
+	bx, by, _, bh := app.menuBox[0], app.menuBox[1], app.menuBox[2], app.menuBox[3]
+	app.handleMouse(tcell.NewEventMouse(bx+2, by+bh-2, tcell.Button1, tcell.ModNone))
+	if !app.quitRequested {
+		t.Fatalf("expected clicking Help->Quit to set quitRequested=true")
+	}
+}
+
+func TestLiveThemePreviewAndCycleHotkey(t *testing.T) {
+	app := New(changeset.Options{Theme: "github-dark-default"})
+	app.width, app.height = 120, 28
+
+	// Cycle theme with 't' advances to the next sorted theme ID.
+	ids := theme.IDs()
+	startIdx := 0
+	for i, id := range ids {
+		if id == "github-dark-default" {
+			startIdx = i
+			break
+		}
+	}
+	wantNext := ids[(startIdx+1)%len(ids)]
+	app.handleKeyEvent(t.Context(), tcell.NewEventKey(tcell.KeyRune, 't', tcell.ModNone))
+	if app.opts.Theme != wantNext {
+		t.Fatalf("expected 't' to cycle to %q, got %q", wantNext, app.opts.Theme)
+	}
+
+	// Live preview in Command Palette updates app.theme without changing app.opts.Theme,
+	// and Esc restores the original theme cleanly.
+	orig := app.opts.Theme
+	origName := app.theme.Name
+	app.showPalette = true
+	app.paletteBuf = "theme: dracula"
+	app.paletteIdx = 0
+	app.syncPaletteThemePreview()
+	if app.theme.Name != "dracula" || app.opts.Theme != orig {
+		t.Fatalf("expected live preview dracula while keeping opts.Theme=%q, got theme=%q opts=%q", orig, app.theme.Name, app.opts.Theme)
+	}
+	app.handleKeyEvent(t.Context(), tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone))
+	if app.theme.Name != origName || app.themePreviewActive {
+		t.Fatalf("expected Esc to restore theme %q and clear preview, got %q active=%v", origName, app.theme.Name, app.themePreviewActive)
+	}
+
+	// Live preview in Theme menu commits on Enter.
+	app.activeMenu = menuTheme
+	app.menuCursor = 0
+	app.handleKeyEvent(t.Context(), tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
+	if !app.themePreviewActive {
+		t.Fatalf("expected moving in Theme menu to activate live preview")
+	}
+	wantCommitted := app.menuItems(menuTheme)[app.menuCursor].label
+	app.handleKeyEvent(t.Context(), tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
+	if app.opts.Theme != wantCommitted || app.themePreviewActive {
+		t.Fatalf("expected Enter in Theme menu to commit %q, got opts=%q active=%v", wantCommitted, app.opts.Theme, app.themePreviewActive)
+	}
+
+	// Pressing 't' while the Theme menu is open cycles theme, moves cursor, and checks the active row.
+	app.activeMenu = menuTheme
+	app.menuCursor = app.activeThemeMenuIndex()
+	before := app.opts.Theme
+	app.handleKeyEvent(t.Context(), tcell.NewEventKey(tcell.KeyRune, 't', tcell.ModNone))
+	if app.opts.Theme == before {
+		t.Fatalf("expected 't' inside Theme menu to cycle away from %q", before)
+	}
+	menuItems := app.menuItems(menuTheme)
+	if menuItems[app.menuCursor].label != app.opts.Theme {
+		t.Fatalf("expected menuCursor %d (%q) to match active theme %q", app.menuCursor, menuItems[app.menuCursor].label, app.opts.Theme)
+	}
+	if menuItems[app.menuCursor].checked == nil || !*menuItems[app.menuCursor].checked {
+		t.Fatalf("expected cycled theme row %q to be checked", app.opts.Theme)
+	}
+}
+
+func TestMenuBarRightAlignedNoCommitsLabelAndQuestionHelp(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatalf("sim init: %v", err)
+	}
+	defer sim.Fini()
+	const w, h = 140, 24
+	sim.SetSize(w, h)
+
+	app := New(changeset.Options{Theme: "github-dark-default", Mode: changeset.ModeUnified})
+	app.screen = sim
+	app.width, app.height = w, h
+	app.showCommitsSidebar = true
+	app.commitShort = "570f5bf707"
+	app.commitMeta = &git.CommitMeta{
+		Hash:    strings.Repeat("5", 40),
+		Short:   "570f5bf707",
+		Subject: "refactor: update files",
+	}
+	app.applyEntries([]changeset.FileEntry{
+		{Index: 0, Path: "a.go", Status: changeset.StatusModified, Added: 1},
+		{Index: 1, Path: "b.go", Status: changeset.StatusModified, Added: 1},
+		{Index: 2, Path: "c.bin", Status: changeset.StatusModified, Binary: true},
+		{Index: 3, Path: "d.cl", Status: changeset.StatusModified, Added: 1},
+		{Index: 4, Path: "e.sha256", Status: changeset.StatusModified, Added: 1},
+	})
+	app.render()
+	row0 := readSimRow(sim, 0, w)
+	if !strings.Contains(row0, " ? ") {
+		t.Fatalf("expected Help menu to render as '?' at width=%d, got %q", w, row0)
+	}
+	if strings.Contains(row0, "commits ") {
+		t.Fatalf("expected redundant 'commits' label removed from menu bar, got %q", row0)
+	}
+	trimmed := strings.TrimRight(row0, " ")
+	if !strings.HasSuffix(trimmed, ")") {
+		t.Fatalf("expected right-aligned summary ending with ')', got %q", row0)
+	}
+	if !strings.Contains(row0, "(.go 2 · .bin · .cl · .sha256)") {
+		t.Fatalf("expected count 1 omitted from file type summary, got %q", row0)
+	}
+	if idx := len([]rune(trimmed)); idx != w-1 {
+		t.Fatalf("expected right-aligned summary to end at col %d (1-col right margin), got col %d in %q", w-1, idx, row0)
+	}
+}
+
+func TestThemeMenuTCyclesAfterPromptFocusAndPreview(t *testing.T) {
+	app := New(changeset.Options{Theme: "github-dark-default", Mode: changeset.ModeUnified})
+	app.width, app.height = 120, 28
+	app.showCommitsSidebar = true
+	app.commitPromptFocused = true
+	app.commitPromptBuf = "keep"
+
+	// Clicking Theme menu label must blur commitPromptFocused so 't' cycles Theme instead of typing.
+	specs := app.menuSpecs()
+	themeSpec := specs[menuTheme-1]
+	app.handleMouse(tcell.NewEventMouse(themeSpec.left+1, 0, tcell.Button1, tcell.ModNone))
+	if app.activeMenu != menuTheme || app.commitPromptFocused {
+		t.Fatalf("expected clicking Theme to open menuTheme and blur prompt, menu=%v promptFocused=%v", app.activeMenu, app.commitPromptFocused)
+	}
+	// Move down to preview, then press 't' — must advance from menuCursor (not jump back to old opts.Theme).
+	app.handleKeyEvent(t.Context(), tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
+	afterDown := app.menuCursor
+	app.handleKeyEvent(t.Context(), tcell.NewEventKey(tcell.KeyRune, 't', tcell.ModNone))
+	wantCursor := (afterDown + 1) % len(app.menuItems(menuTheme))
+	if app.menuCursor != wantCursor {
+		t.Fatalf("expected 't' after preview to advance menuCursor %d -> %d, got %d", afterDown, wantCursor, app.menuCursor)
+	}
+	if app.commitPromptBuf != "keep" {
+		t.Fatalf("expected commitPromptBuf untouched, got %q", app.commitPromptBuf)
+	}
+	app.handleKeyEvent(t.Context(), tcell.NewEventKey(tcell.KeyRune, 'T', tcell.ModNone))
+	if app.menuCursor != afterDown {
+		t.Fatalf("expected 'T' to cycle back to %d, got %d", afterDown, app.menuCursor)
+	}
+}
+
+func TestCommitHeaderPreservesRawFormattingAndScrolls(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatalf("sim init: %v", err)
+	}
+	defer sim.Fini()
+	const w, h = 120, 30
+	sim.SetSize(w, h)
+
+	bodyLines := []string{
+		"Paragraph one line A",
+		"Paragraph one line B",
+		"",
+		"- Bullet 1",
+		"- Bullet 2",
+		"  - Nested bullet",
+		"",
+		"Verification:",
+		"  line 9",
+		"  line 10",
+		"  line 11",
+		"  line 12",
+	}
+	app := New(changeset.Options{Theme: "github-dark-default", Mode: changeset.ModeUnified})
+	app.screen = sim
+	app.width, app.height = w, h
+	app.showCommitsSidebar = true
+	app.commitMeta = &git.CommitMeta{
+		Hash:    strings.Repeat("a", 40),
+		Short:   "aaaaaaaaaa",
+		Subject: "feat: long formatted commit",
+		Body:    strings.Join(bodyLines, "\n"),
+	}
+	app.commitShort = app.commitMeta.Short
+	app.applyEntries([]changeset.FileEntry{{Index: 0, Path: "a.go", Status: changeset.StatusModified, Added: 1}})
+	app.render()
+
+	gotAll := app.commitHeaderLines(*app.commitMeta)
+	if len(gotAll) != len(bodyLines) {
+		t.Fatalf("expected %d raw body lines preserved, got %d: %q", len(bodyLines), len(gotAll), gotAll)
+	}
+	if gotAll[2] != "" || gotAll[5] != "  - Nested bullet" {
+		t.Fatalf("expected blank line and indent preserved, got %q", gotAll)
+	}
+
+	// Bottom rule shows scroll range when body exceeds max pinned rows (8).
+	pinH := app.pinnedCommitHeaderHeight()
+	botRow := readSimRow(sim, topBodyY+pinH-1, w)
+	if !strings.Contains(botRow, "↕ 1–8 / 12") {
+		t.Fatalf("expected scroll range indicator in pinned header bottom rule, got %q", botRow)
+	}
+
+	// Mouse wheel over pinned card scrolls commitHdrScroll without scrolling diff below.
+	bx, by := app.commitHdrBox[0], app.commitHdrBox[1]
+	app.scrollY = 0
+	app.handleMouse(tcell.NewEventMouse(bx+4, by+2, tcell.WheelDown, tcell.ModNone))
+	if app.commitHdrScroll != 2 || app.scrollY != 0 {
+		t.Fatalf("expected wheel over header to scroll commitHdrScroll=2 with scrollY=0, got hdr=%d diff=%d", app.commitHdrScroll, app.scrollY)
+	}
+	app.render()
+	if got := readSimRow(sim, topBodyY+pinH-1, w); !strings.Contains(got, "↕ 3–10 / 12") {
+		t.Fatalf("expected updated scroll range ↕ 3–10 / 12, got %q", got)
+	}
+}
+
+func TestDrawHunkBarASTHeaderRightAlignedRange(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatalf("sim init: %v", err)
+	}
+	defer sim.Fini()
+	sim.SetSize(100, 10)
+	app := New(changeset.Options{Theme: "github-dark-default", Mode: changeset.ModeUnified})
+	app.screen = sim
+	app.width, app.height = 100, 10
+
+	app.drawHunkBar(0, 0, 100, "◈ OpenCL AST · kernel mha_f32_gqa_q8_0_paged_d128 · -3566,5 +3566,5")
+	row0 := readSimRow(sim, 0, 100)
+	if !strings.Contains(row0, "OpenCL AST") || !strings.Contains(row0, "kernel mha_f32_gqa_q8_0_paged_d128") {
+		t.Fatalf("expected rich OpenCL AST header, got %q", row0)
+	}
+	if !strings.HasSuffix(strings.TrimRight(row0, " "), "-3566,5 +3566,5") {
+		t.Fatalf("expected right-aligned line range, got %q", row0)
+	}
+
+	app.drawHunkBar(0, 1, 100, "@@ -501 +501 @@ ~ modified func saveMetricsLedger")
+	row1 := readSimRow(sim, 1, 100)
+	if !strings.Contains(row1, "~ modified") || !strings.Contains(row1, "func saveMetricsLedger") {
+		t.Fatalf("expected rich Go AST header, got %q", row1)
+	}
+	if !strings.HasSuffix(strings.TrimRight(row1, " "), "-501 +501") {
+		t.Fatalf("expected right-aligned Go AST line range, got %q", row1)
+	}
+}
+
+func TestCommitsModeReloadRefreshesAllCommitsAgesCachesAndSelection(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	repo, gitRun := initTestRepo(t)
+
+	makeBigGo := func(v int) []byte {
+		var sb strings.Builder
+		sb.WriteString("package p\n\n")
+		for line := 1; line <= 32; line++ {
+			fmt.Fprintf(&sb, "var V%02d = %d\n", line, v*100+line)
+		}
+		return []byte(sb.String())
+	}
+
+	for i := 1; i <= 5; i++ {
+		_ = os.WriteFile(filepath.Join(repo, "f.go"), makeBigGo(i), 0o644)
+		gitRun("Alice", fmt.Sprintf("2026-01-0%dT00:00:00Z", i), "add", "f.go")
+		gitRun("Alice", fmt.Sprintf("2026-01-0%dT00:00:00Z", i), "commit", "-qm", fmt.Sprintf("commit_%d_subject", i))
+	}
+
+	app := New(changeset.Options{
+		Source:      changeset.SourceWorkingTree,
+		RepoDir:     repo,
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		LineNumbers: true,
+		HunkHeaders: true,
+		Theme:       "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(130, 28)
+	app.screen = sim
+	app.width, app.height = 130, 28
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app.runCtx = ctx
+
+	drainCommitsEvents := func() {
+		app.wg.Wait()
+		for sim.HasPendingEvent() {
+			switch e := sim.PollEvent().(type) {
+			case *commitsLoadedEvent:
+				app.handleCommitsLoaded(e)
+			case *commitDiffLoadedEvent:
+				if !app.showCommitsSidebar {
+					continue
+				}
+				if e.err == nil {
+					app.applyLoadedCommit(e.meta, e.entries, e.diffs)
+				}
+			}
+			app.wg.Wait()
+		}
+	}
+
+	// Enter commits mode ('L') -> loads 5 commits (more than 4 visible cards so list is scrollable).
+	app.toggleCommitsSidebar()
+	drainCommitsEvents()
+	if len(app.commits) != 5 {
+		t.Fatalf("expected 5 initial commits, got %d", len(app.commits))
+	}
+
+	// Select older commit (idx 2), wheel-scroll commit list down by +1, scroll deep into diff, and inject stale card cache.
+	c3Hash := app.commits[2].Hash
+	app.selectCommit(2)
+	drainCommitsEvents()
+	app.scrollCommitsBy(1)
+	app.scrollY = 4
+	app.scrollX = 6
+	app.render()
+	if app.commitsScroll != 1 || !app.commitsManualScroll || app.scrollY != 4 {
+		t.Fatalf("precondition failed: commitsScroll=%d manual=%v scrollY=%d",
+			app.commitsScroll, app.commitsManualScroll, app.scrollY)
+	}
+	app.commitCardCache[c3Hash] = cachedCommitCard{
+		wrapped:     []string{"STALE_CARD_SUBJECT"},
+		authorLabel: "StaleAuthor",
+		age:         "99y",
+		shortHash:   "stale",
+	}
+
+	// Land 2 new commits in git while commits mode is open.
+	for i := 6; i <= 7; i++ {
+		_ = os.WriteFile(filepath.Join(repo, "f.go"), makeBigGo(i), 0o644)
+		gitRun("Alice", fmt.Sprintf("2026-01-0%dT00:00:00Z", i), "commit", "-qam", fmt.Sprintf("commit_%d_fresh", i))
+	}
+
+	// Press 'r' in commits mode -> must refresh ALL commits & purge caches WITHOUT resetting the commit being viewed or scroll!
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyRune, 'r', tcell.ModNone))
+	drainCommitsEvents()
+	app.render()
+
+	if len(app.commits) != 7 {
+		t.Fatalf("expected 7 commits after reload, got %d", len(app.commits))
+	}
+	// c3Hash shifted from index 2 -> index 4 when 2 new commits landed; cursor & scroll must follow it!
+	if app.commitsCursor != 4 || app.commits[app.commitsCursor].Hash != c3Hash {
+		t.Fatalf("expected reload to preserve active commit %s at shifted cursor 4, got cursor=%d hash=%s",
+			c3Hash, app.commitsCursor, app.commits[app.commitsCursor].Hash)
+	}
+	if app.commitsScroll != 3 || !app.commitsManualScroll {
+		t.Fatalf("expected reload to preserve relative commitsScroll=3 and manual=true, got (%d,%v)",
+			app.commitsScroll, app.commitsManualScroll)
+	}
+	if app.scrollY != 4 || app.scrollX != 6 {
+		t.Fatalf("expected reload to preserve diff scrollY=4 scrollX=6, got (%d,%d)", app.scrollY, app.scrollX)
+	}
+	if cc, ok := app.commitCardCache[c3Hash]; ok && cc.age == "99y" {
+		t.Fatalf("expected commitCardCache purged on reload, still had stale entry: %+v", cc)
+	}
+	if _, poisoned := app.commitCache[c3Hash]; poisoned {
+		t.Fatalf("expected selectCommit after reload NOT to re-cache stale pre-reload commit %s", c3Hash)
+	}
+	// Scroll commits list to top to verify new commits are in the refreshed list.
+	app.commitsScroll = 0
+	app.render()
+	screenText := readSimScreen(sim, 130, 28)
+	if !strings.Contains(screenText, "commit_7_fresh") || !strings.Contains(screenText, "commit_6_fresh") {
+		t.Fatalf("expected new commits rendered at top of sidebar, got:\n%s", screenText)
+	}
+
+	// Also verify exiting commits mode ('L'), landing commit_8_reenter, and re-entering ('L') refreshes the commit list.
+	app.toggleCommitsSidebar()
+	_ = os.WriteFile(filepath.Join(repo, "f.go"), makeBigGo(8), 0o644)
+	gitRun("Alice", "2026-01-08T00:00:00Z", "commit", "-qam", "commit_8_reenter")
+	app.toggleCommitsSidebar()
+	drainCommitsEvents()
+	if len(app.commits) != 8 || app.commits[0].Subject != "commit_8_reenter" {
+		t.Fatalf("expected re-entering commits mode ('L') to refresh commits list, got len=%d top=%+v", len(app.commits), app.commits[0])
+	}
+}
+
+func TestCommitsModeReloadPathspecsWatchSessionAndShortcuts(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	repo, gitRun := initTestRepo(t)
+
+	makeBigGo := func(v int) []byte {
+		var sb strings.Builder
+		sb.WriteString("package p\n\n")
+		for line := 1; line <= 32; line++ {
+			fmt.Fprintf(&sb, "var V%02d = %d\n", line, v*100+line)
+		}
+		return []byte(sb.String())
+	}
+
+	_ = os.WriteFile(filepath.Join(repo, "f.go"), makeBigGo(1), 0o644)
+	gitRun("Alice", "2026-01-01T00:00:00Z", "add", "f.go")
+	gitRun("Alice", "2026-01-01T00:00:00Z", "commit", "-qm", "c1_code")
+
+	_ = os.WriteFile(filepath.Join(repo, "f_test.go"), []byte("package p\nvar T = 1\n"), 0o644)
+	gitRun("Alice", "2026-01-02T00:00:00Z", "add", "f_test.go")
+	gitRun("Alice", "2026-01-02T00:00:00Z", "commit", "-qm", "c2_test_only")
+
+	_ = os.WriteFile(filepath.Join(repo, "f.go"), makeBigGo(2), 0o644)
+	gitRun("Alice", "2026-01-03T00:00:00Z", "commit", "-qam", "c3_code")
+
+	newHarness := func(pathspecs []string) (*App, tcell.SimulationScreen, func(), context.Context) {
+		app := New(changeset.Options{
+			Source:      changeset.SourceWorkingTree,
+			RepoDir:     repo,
+			Pathspecs:   pathspecs,
+			Mode:        changeset.ModeUnified,
+			ShowSidebar: true,
+			LineNumbers: true,
+			HunkHeaders: true,
+			Theme:       "github-dark-default",
+		})
+		sim := tcell.NewSimulationScreen("UTF-8")
+		if err := sim.Init(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { sim.Fini() })
+		sim.SetSize(130, 28)
+		app.screen = sim
+		app.width, app.height = 130, 28
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		app.runCtx = ctx
+		drain := func() {
+			app.wg.Wait()
+			for sim.HasPendingEvent() {
+				switch e := sim.PollEvent().(type) {
+				case *commitsLoadedEvent:
+					app.handleCommitsLoaded(e)
+				case *commitDiffLoadedEvent:
+					if !app.showCommitsSidebar {
+						continue
+					}
+					if e.err == nil {
+						app.applyLoadedCommit(e.meta, e.entries, e.diffs, e.totalLines...)
+					}
+				}
+				app.wg.Wait()
+			}
+		}
+		return app, sim, drain, ctx
+	}
+
+	t.Run("diff_pathspecs_do_not_hide_commit_files_and_restore_on_exit", func(t *testing.T) {
+		app, _, drain, ctx := newHarness([]string{".", ":!*_test.go"})
+		app.toggleCommitsSidebar()
+		drain()
+		// Select c2_test_only (idx 1) and reload: must show f_test.go despite diff-mode :!*_test.go pathspec!
+		app.selectCommit(1)
+		drain()
+		if len(app.slots) != 1 || app.slots[0].entry.Path != "f_test.go" {
+			t.Fatalf("commits mode filtered out f_test.go via diff-mode pathspecs: slots=%+v", app.slots)
+		}
+		// Land a new test-only commit at HEAD, press 'r' (preserves current commit), then move to top commit 0: must display f_test.go!
+		_ = os.WriteFile(filepath.Join(repo, "f_test.go"), []byte("package p\nvar T = 2\n"), 0o644)
+		gitRun("Alice", "2026-01-04T00:00:00Z", "commit", "-qam", "c4_test_head")
+		app.handleKey(ctx, tcell.NewEventKey(tcell.KeyRune, 'r', tcell.ModNone))
+		drain()
+		if app.commits[0].Subject != "c4_test_head" {
+			t.Fatalf("expected c4_test_head at top of reloaded commits list, got %q", app.commits[0].Subject)
+		}
+		app.selectCommit(0)
+		drain()
+		if len(app.slots) != 1 || app.slots[0].entry.Path != "f_test.go" {
+			t.Fatalf("reload in commits mode hid f_test.go via diff-mode pathspecs: slots=%+v", app.slots)
+		}
+		// Exit commits mode ('L'): original diff-mode Pathspecs must be restored.
+		app.toggleCommitsSidebar()
+		if len(app.opts.Pathspecs) != 2 || app.opts.Pathspecs[1] != ":!*_test.go" {
+			t.Fatalf("exiting commits mode lost diff-mode Pathspecs: got %+v", app.opts.Pathspecs)
+		}
+	})
+
+	t.Run("watch_full_refresh_preserves_commit_and_scroll_position", func(t *testing.T) {
+		app, _, drain, ctx := newHarness(nil)
+		app.toggleCommitsSidebar()
+		drain()
+
+		// Viewing a scrollable commit while scrolled: watch FullRefresh must refresh all commits
+		// while preserving the exact commit hash AND relative scroll position (never resetting to 0!).
+		app.selectCommit(1)
+		drain()
+		anchoredHash := app.commits[1].Hash
+		app.scrollY = 4
+		app.scrollX = 4
+		_ = os.WriteFile(filepath.Join(repo, "f.go"), makeBigGo(5), 0o644)
+		gitRun("Alice", "2026-01-05T00:00:00Z", "commit", "-qam", "c5_watch_top")
+		app.onWatchEvent(ctx, watch.Event{FullRefresh: true})
+		drain()
+		if app.commits[0].Subject != "c5_watch_top" {
+			t.Fatalf("watch FullRefresh did not refresh new top commit: got %q", app.commits[0].Subject)
+		}
+		if app.commits[app.commitsCursor].Hash != anchoredHash || app.commitsCursor != 2 {
+			t.Fatalf("watch FullRefresh reset active commit instead of keeping %s at cursor 2 (cursor=%d)", anchoredHash, app.commitsCursor)
+		}
+		if app.scrollY != 4 || app.scrollX != 4 {
+			t.Fatalf("watch FullRefresh reset diff scroll (got Y=%d X=%d, want Y=4 X=4)", app.scrollY, app.scrollX)
+		}
+	})
+
+	t.Run("session_reload_ctrl_r_f5_view_menu_and_diff_mode_preserve_browsing_state", func(t *testing.T) {
+		app, _, drain, ctx := newHarness(nil)
+		app.toggleCommitsSidebar()
+		drain()
+
+		// 1) session reload refreshes all commits while preserving the viewed commit and scroll!
+		viewedHash := app.commits[2].Hash
+		app.selectCommit(2)
+		drain()
+		app.scrollCommitsBy(1)
+		app.scrollY = 4
+		app.scrollX = 5
+		_ = os.WriteFile(filepath.Join(repo, "f.go"), makeBigGo(7), 0o644)
+		gitRun("Alice", "2026-01-07T00:00:00Z", "commit", "-qam", "c7_session_reload")
+		app.applySessionReload(ctx, session.Request{Action: "reload"})
+		drain()
+		if app.commits[0].Subject != "c7_session_reload" {
+			t.Fatalf("session reload did not refresh top commit: got %q", app.commits[0].Subject)
+		}
+		if app.commits[app.commitsCursor].Hash != viewedHash || app.commitsScroll != 2 || app.scrollY != 4 || app.scrollX != 5 {
+			t.Fatalf("session reload changed browsing state: cursor=%d (hash=%s want=%s) listScroll=%d scrollY=%d scrollX=%d",
+				app.commitsCursor, app.commits[app.commitsCursor].Hash, viewedHash, app.commitsScroll, app.scrollY, app.scrollX)
+		}
+
+		// 2) Ctrl+R refreshes all commits while keeping viewed commit & scroll.
+		_ = os.WriteFile(filepath.Join(repo, "f.go"), makeBigGo(8), 0o644)
+		gitRun("Alice", "2026-01-08T00:00:00Z", "commit", "-qam", "c8_ctrl_r")
+		app.handleKey(ctx, tcell.NewEventKey(tcell.KeyCtrlR, 0, tcell.ModCtrl))
+		drain()
+		if app.commits[0].Subject != "c8_ctrl_r" || app.commits[app.commitsCursor].Hash != viewedHash || app.scrollY != 4 {
+			t.Fatalf("Ctrl+R failed to refresh or preserve state: top=%q hash=%s scrollY=%d",
+				app.commits[0].Subject, app.commits[app.commitsCursor].Hash, app.scrollY)
+		}
+
+		// 3) F5 refreshes all commits while keeping viewed commit & scroll.
+		_ = os.WriteFile(filepath.Join(repo, "f.go"), makeBigGo(9), 0o644)
+		gitRun("Alice", "2026-01-09T00:00:00Z", "commit", "-qam", "c9_f5")
+		app.handleKey(ctx, tcell.NewEventKey(tcell.KeyF5, 0, tcell.ModNone))
+		drain()
+		if app.commits[0].Subject != "c9_f5" || app.commits[app.commitsCursor].Hash != viewedHash || app.scrollY != 4 {
+			t.Fatalf("F5 failed to refresh or preserve state: top=%q hash=%s scrollY=%d",
+				app.commits[0].Subject, app.commits[app.commitsCursor].Hash, app.scrollY)
+		}
+
+		// 4) View menu exposes "Reload commits" in commits mode.
+		hasViewReload := false
+		for _, it := range app.menuItems(menuView) {
+			if strings.Contains(it.label, "Reload commits") {
+				hasViewReload = true
+				break
+			}
+		}
+		if !hasViewReload {
+			t.Fatalf("expected View menu to include 'Reload commits' in commits mode")
+		}
+
+		// 5) Diff mode reload (onIndexRefreshed + onPatchLoaded) preserves deep in-file scrollY & scrollX!
+		app.toggleCommitsSidebar()
+		many := make([]changeset.DiffLine, 40)
+		for i := range many {
+			many[i] = changeset.DiffLine{Kind: changeset.LineAdd, NewNum: i + 1, Text: "line"}
+		}
+		e0 := changeset.FileEntry{Path: "a.go", Status: changeset.StatusModified, Added: 10}
+		e1 := changeset.FileEntry{Path: "b.go", Status: changeset.StatusModified, Added: 40}
+		app.applyEntries([]changeset.FileEntry{e0, e1})
+		app.onPatchLoaded(0, changeset.FileDiff{Entry: e0, Loaded: true, Hunks: []changeset.Hunk{{Header: "@@ -1,0 +1,10 @@", NewStart: 1, NewCount: 10, Lines: many[:10]}}})
+		app.onPatchLoaded(1, changeset.FileDiff{Entry: e1, Loaded: true, Hunks: []changeset.Hunk{{Header: "@@ -1,0 +1,40 @@", NewStart: 1, NewCount: 40, Lines: many}}})
+		wantLocal := 14
+		app.scrollY = app.layout.offsets[1] + wantLocal
+		app.scrollX = 8
+		app.onIndexRefreshed([]changeset.FileEntry{e0, e1})
+		app.onPatchLoaded(0, changeset.FileDiff{Entry: e0, Loaded: true, Hunks: []changeset.Hunk{{Header: "@@ -1,0 +1,10 @@", NewStart: 1, NewCount: 10, Lines: many[:10]}}})
+		app.onPatchLoaded(1, changeset.FileDiff{Entry: e1, Loaded: true, Hunks: []changeset.Hunk{{Header: "@@ -1,0 +1,40 @@", NewStart: 1, NewCount: 40, Lines: many}}})
+		if app.scrollY != app.layout.offsets[1]+wantLocal || app.scrollX != 8 {
+			t.Fatalf("diff mode reload lost in-file scroll offset: got Y=%d (want %d) X=%d (want 8)",
+				app.scrollY, app.layout.offsets[1]+wantLocal, app.scrollX)
+		}
+	})
+}
+
+func TestCommitsModeSurvivesRestart(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	repo, gitRun := initTestRepo(t)
+	_ = os.WriteFile(filepath.Join(repo, "f.go"), []byte("package p\nvar V = 1\n"), 0o644)
+	gitRun("Alice", "2026-01-01T00:00:00Z", "add", "f.go")
+	gitRun("Alice", "2026-01-01T00:00:00Z", "commit", "-qm", "initial_persisted_commit")
+
+	// Session 1: toggle Commit Mode ON -> must persist CommitsMode=true in preferences.json.
+	app1 := New(changeset.Options{
+		Source:       changeset.SourceWorkingTree,
+		RepoDir:      repo,
+		ShowSidebar:  true,
+		PersistPrefs: true,
+		Theme:        "github-dark-default",
+	})
+	sim1 := tcell.NewSimulationScreen("UTF-8")
+	if err := sim1.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim1.Fini()
+	sim1.SetSize(120, 26)
+	app1.screen = sim1
+	app1.width, app1.height = 120, 26
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	defer cancel1()
+	app1.runCtx = ctx1
+	app1.toggleCommitsSidebar()
+	app1.wg.Wait()
+
+	prefs := config.LoadPreferences()
+	if prefs.CommitsMode == nil || !*prefs.CommitsMode {
+		t.Fatalf("expected CommitsMode=true persisted in preferences, got %+v", prefs.CommitsMode)
+	}
+
+	// Session 2 (restart): construct a fresh App with CommitsMode loaded from preferences and run RunWithScreen.
+	t.Setenv("GDIFF_NO_SESSION", "1")
+	app2 := New(changeset.Options{
+		Source:       changeset.SourceWorkingTree,
+		RepoDir:      repo,
+		ShowSidebar:  true,
+		CommitsMode:  *prefs.CommitsMode,
+		PersistPrefs: true,
+		NoCoverage:   true,
+		Theme:        "github-dark-default",
+	})
+	sim2 := tcell.NewSimulationScreen("UTF-8")
+	if err := sim2.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim2.Fini()
+	sim2.SetSize(120, 26)
+
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	done := make(chan error, 1)
+	go func() {
+		done <- app2.RunWithScreen(ctx2, sim2, nil)
+	}()
+	// Wait briefly for initial commits load, then quit cleanly via 'q'.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		time.Sleep(15 * time.Millisecond)
+		// Post a no-op or check once settled; send 'q' once commits loaded.
+		app2.mu.Lock()
+		hasCommit := app2.commitHash != ""
+		app2.mu.Unlock()
+		if hasCommit {
+			break
+		}
+	}
+	_ = sim2.PostEvent(tcell.NewEventKey(tcell.KeyRune, 'q', tcell.ModNone))
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !app2.showCommitsSidebar || len(app2.commits) == 0 || app2.commits[0].Subject != "initial_persisted_commit" {
+		t.Fatalf("expected restarted App to open directly in Commit Mode with commits loaded: show=%v len=%d",
+			app2.showCommitsSidebar, len(app2.commits))
+	}
+
+	// Exiting Commit Mode ('L') persists CommitsMode=false.
+	app2.toggleCommitsSidebar()
+	prefsAfter := config.LoadPreferences()
+	if prefsAfter.CommitsMode == nil || *prefsAfter.CommitsMode {
+		t.Fatalf("expected exiting Commit Mode to persist CommitsMode=false, got %+v", prefsAfter.CommitsMode)
+	}
+}
+
+func TestLiveCommitAgesShowNowUnderOneMinuteAndAutoUpdate(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	repo, gitRun := initTestRepo(t)
+
+	baseISO := "2026-12-21T10:00:00Z"
+	baseTime, err := time.Parse(time.RFC3339, baseISO)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(repo, "f.go"), []byte("package p\nvar Live = 1\n"), 0o644)
+	gitRun("Alice", baseISO, "add", "f.go")
+	gitRun("Alice", baseISO, "commit", "-qm", "fresh_commit_under_1m")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Both LoadRecentCommits and LoadCommitMeta must populate Unix Timestamp!
+	recent, err := git.LoadRecentCommits(ctx, repo, 10)
+	if err != nil || len(recent) != 1 {
+		t.Fatalf("LoadRecentCommits failed: len=%d err=%v", len(recent), err)
+	}
+	if recent[0].Timestamp != baseTime.Unix() {
+		t.Fatalf("expected LoadRecentCommits Timestamp=%d, got %d", baseTime.Unix(), recent[0].Timestamp)
+	}
+	singleMeta, err := git.LoadCommitMeta(ctx, repo, "HEAD")
+	if err != nil || singleMeta.Timestamp != baseTime.Unix() {
+		t.Fatalf("expected LoadCommitMeta Timestamp=%d, got %d (err=%v)", baseTime.Unix(), singleMeta.Timestamp, err)
+	}
+
+	curNow := baseTime.Add(18 * time.Second) // 18s old (< 1m) -> must display "Now"!
+	app := New(changeset.Options{
+		Source:      changeset.SourceWorkingTree,
+		RepoDir:     repo,
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		Blame:       true,
+		LineNumbers: true,
+		HunkHeaders: true,
+		Theme:       "github-dark-default",
+	})
+	app.nowFn = func() time.Time { return curNow }
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(130, 28)
+	app.screen = sim
+	app.width, app.height = 130, 28
+	app.runCtx = ctx
+
+	app.toggleCommitsSidebar()
+	app.wg.Wait()
+	for sim.HasPendingEvent() {
+		switch e := sim.PollEvent().(type) {
+		case *commitsLoadedEvent:
+			app.handleCommitsLoaded(e)
+		case *commitDiffLoadedEvent:
+			if e.err == nil {
+				app.applyLoadedCommit(e.meta, e.entries, e.diffs, e.totalLines...)
+			}
+		}
+		app.wg.Wait()
+	}
+	// Attach blame line at baseTime so we verify blame gutter age live-updates too.
+	app.slots[0].blame = map[int]changeset.BlameLine{
+		1: {Hash: recent[0].Short, Author: "Alice", Age: "0s", Time: baseTime.Unix()},
+		2: {Hash: recent[0].Short, Author: "Alice", Age: "0s", Time: baseTime.Unix()},
+	}
+	app.render()
+
+	frame0 := readSimScreen(sim, 130, 28)
+	// Must show "Alice · Now" in both left sidebar card and right commit header, plus "Now" in blame gutter!
+	if strings.Count(frame0, "Alice · Now") < 2 {
+		t.Fatalf("expected 'Alice · Now' in both sidebar card and commit header when <1m old:\n%s", frame0)
+	}
+	if strings.Contains(frame0, "0s") || strings.Contains(frame0, "18s") {
+		t.Fatalf("unexpected seconds age shown for <1m commit:\n%s", frame0)
+	}
+
+	// Advance clock by +10s (still 28s < 1m) -> visibleAgesChanged must return false (no redundant repaint).
+	curNow = baseTime.Add(28 * time.Second)
+	if app.visibleAgesChanged(curNow) {
+		t.Fatalf("expected visibleAgesChanged=false when age remains 'Now'")
+	}
+
+	// Advance clock to 65s (1m5s) WITHOUT reloading from git -> live time values must update to "1m"!
+	curNow = baseTime.Add(65 * time.Second)
+	if !app.visibleAgesChanged(curNow) {
+		t.Fatalf("expected visibleAgesChanged=true when crossing 1m boundary")
+	}
+	app.render()
+	frame1m := readSimScreen(sim, 130, 28)
+	if strings.Count(frame1m, "Alice · 1m") < 2 {
+		t.Fatalf("expected sidebar card and commit header to live-update to 'Alice · 1m':\n%s", frame1m)
+	}
+	if !strings.Contains(frame1m, "Alice        1m│") {
+		t.Fatalf("expected blame gutter to live-update to '1m':\n%s", frame1m)
+	}
+
+	// Advance clock to 65m (1h5m) WITHOUT reloading -> live time values must update to "1h5m"!
+	curNow = baseTime.Add(65 * time.Minute)
+	if !app.visibleAgesChanged(curNow) {
+		t.Fatalf("expected visibleAgesChanged=true when crossing 1h5m")
+	}
+	app.render()
+	frame1h := readSimScreen(sim, 130, 28)
+	if strings.Count(frame1h, "Alice · 1h5m") < 2 {
+		t.Fatalf("expected sidebar card and commit header to live-update to 'Alice · 1h5m':\n%s", frame1h)
+	}
+}
+
+func TestCommitHeaderCardElevatedBackgroundAndBlueBottomLine(t *testing.T) {
+	app := New(changeset.Options{
+		Mode:          changeset.ModeUnified,
+		ShowSidebar:   true,
+		TransparentBG: true,
+		LineNumbers:   true,
+		HunkHeaders:   true,
+		Theme:         "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(120, 26)
+	app.screen = sim
+	app.width, app.height = 120, 26
+	app.showCommitsSidebar = true
+	app.focusSidebar = false // even when diff pane is focused, bottom rule stays Accent blue
+
+	e := changeset.FileEntry{Index: 0, Path: "ir/simplify.go", Status: changeset.StatusModified, Added: 1}
+	fd := diff.ParseSingleFile([]byte("diff --git a/ir/simplify.go b/ir/simplify.go\n--- a/ir/simplify.go\n+++ b/ir/simplify.go\n@@ -1,1 +1,2 @@\n package ir\n+// comment\n"), e)
+	meta := git.CommitMeta{
+		Hash:    strings.Repeat("a", 40),
+		Short:   "090afe9",
+		Author:  "Mathias Bogaert",
+		Subject: "refactor(cep/ir): remove unused Simplify",
+		Body:    "No production path called ir.Simplify.",
+	}
+	app.applyLoadedCommit(meta, []changeset.FileEntry{e}, []changeset.FileDiff{fd})
+	app.render()
+
+	bx, by, bw, bh := app.commitHdrBox[0], app.commitHdrBox[1], app.commitHdrBox[2], app.commitHdrBox[3]
+	if bw <= 0 || bh < 3 {
+		t.Fatalf("expected pinned commitHdrBox rendered, got %+v", app.commitHdrBox)
+	}
+
+	// 1) Body cell inside commit header card must use an elevated tinted background
+	//    distinct from ColorDefault, BG, and flat HeaderBG.
+	_, _, bodySt, _ := sim.GetContent(bx+2, by+1)
+	_, bodyBG, _ := bodySt.Decompose()
+	if bodyBG == tcell.ColorDefault || bodyBG == app.theme.BG || bodyBG == app.theme.HeaderBG {
+		t.Fatalf("expected commit message card to use elevated tinted BG (not %v; BG=%v HeaderBG=%v)",
+			bodyBG, app.theme.BG, app.theme.HeaderBG)
+	}
+
+	// 2) Bottom border rule of the commit message card (and tee junction at bx-1) must be Accent blue.
+	botY := by + bh - 1
+	teeCh, _, teeSt, _ := sim.GetContent(bx-1, botY)
+	teeFG, _, _ := teeSt.Decompose()
+	if teeCh != '├' || teeFG != app.theme.Accent {
+		t.Fatalf("expected blue Accent '├' junction at (%d,%d), got %q fg=%v (want %v)",
+			bx-1, botY, string(teeCh), teeFG, app.theme.Accent)
+	}
+	foundBlueRule := false
+	for x := bx; x < bx+bw; x++ {
+		ch, _, st, _ := sim.GetContent(x, botY)
+		if ch == '─' {
+			fg, _, _ := st.Decompose()
+			if fg != app.theme.Accent {
+				t.Fatalf("expected bottom commit card rule '─' at x=%d to use Accent (%v), got %v",
+					x, app.theme.Accent, fg)
+			}
+			foundBlueRule = true
+		}
+	}
+	if !foundBlueRule {
+		t.Fatalf("expected visible '─' rule segments on bottom row of commit message card")
+	}
+}
+
+func TestCommitsModeFilterByFullSHAOutOfWindowAndFromDiffMode(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	repo, gitRun := initTestRepo(t)
+
+	// Create 3 commits on main + 1 commit on a side branch (not in HEAD's recent list).
+	var mainHashes [3]string
+	for i, name := range []string{"alpha_first", "beta_target", "gamma_head"} {
+		ts := fmt.Sprintf("2026-12-21T0%d:00:00Z", i+1)
+		_ = os.WriteFile(filepath.Join(repo, "f.go"), []byte(fmt.Sprintf("package p\nvar V = %q\n", name)), 0o644)
+		gitRun("Alice", ts, "add", "f.go")
+		gitRun("Alice", ts, "commit", "-qm", "feat: "+name)
+		m, err := git.LoadCommitMeta(context.Background(), repo, "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		mainHashes[i] = m.Hash
+	}
+
+	// Create an unmerged side branch commit (simulating an older/out-of-window commit SHA).
+	gitRun("Alice", "2026-12-21T04:00:00Z", "checkout", "-qb", "side", "HEAD~1")
+	_ = os.WriteFile(filepath.Join(repo, "side.go"), []byte("package p\nvar SideOnly = 42\n"), 0o644)
+	gitRun("Alice", "2026-12-21T04:00:00Z", "add", "side.go")
+	gitRun("Alice", "2026-12-21T04:00:00Z", "commit", "-qm", "feat: detached_side_commit")
+	sideMeta, err := git.LoadCommitMeta(context.Background(), repo, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitRun("Alice", "2026-12-21T05:00:00Z", "checkout", "-q", "-")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	app := New(changeset.Options{
+		Source:      changeset.SourceWorkingTree,
+		RepoDir:     repo,
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		LineNumbers: true,
+		HunkHeaders: true,
+		Theme:       "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(130, 28)
+	app.screen = sim
+	app.width, app.height = 130, 28
+	app.runCtx = ctx
+
+	drainEvents := func() {
+		for round := 0; round < 4; round++ {
+			app.wg.Wait()
+			if !sim.HasPendingEvent() {
+				break
+			}
+			for sim.HasPendingEvent() {
+				ev := sim.PollEvent()
+				switch e := ev.(type) {
+				case *commitsLoadedEvent:
+					app.handleCommitsLoaded(e)
+				case *commitDiffLoadedEvent:
+					if e.err == nil {
+						app.applyLoadedCommit(e.meta, e.entries, e.diffs, e.totalLines...)
+					}
+				}
+			}
+		}
+	}
+
+	// 1) Enter Commit Mode ('L') and filter by full 40-char SHA (with pasted whitespace).
+	app.toggleCommitsSidebar()
+	drainEvents()
+	if app.commitHash != mainHashes[2] {
+		t.Fatalf("expected initial HEAD commit %s, got %s", mainHashes[2], app.commitHash)
+	}
+
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyRune, 'f', tcell.ModNone))
+	for _, r := range "  " + mainHashes[1] + " " {
+		app.handleKey(ctx, tcell.NewEventKey(tcell.KeyRune, r, tcell.ModNone))
+	}
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
+	drainEvents()
+	app.render()
+
+	frameFiltered := readSimScreen(sim, 130, 28)
+	if app.commitHash != mainHashes[1] {
+		t.Fatalf("expected filtering on full SHA %s to select and load it, got commitHash=%s", mainHashes[1], app.commitHash)
+	}
+	if strings.Contains(frameFiltered, "feat: gamma_head") || strings.Contains(frameFiltered, "feat: alpha_first") {
+		t.Fatalf("expected commits sidebar filtered strictly to beta_target, got:\n%s", frameFiltered)
+	}
+	if !strings.Contains(frameFiltered, "Commits (1/3)") || !strings.Contains(frameFiltered, "feat: beta_target") {
+		t.Fatalf("expected Commits (1/3) and feat: beta_target visible after filtering by full SHA, got:\n%s", frameFiltered)
+	}
+
+	// Esc clears the commit filter and restores all 3 main commits.
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone))
+	app.render()
+	frameRestored := readSimScreen(sim, 130, 28)
+	if !strings.Contains(frameRestored, "gamma_head") || !strings.Contains(frameRestored, "alpha_first") {
+		t.Fatalf("expected Esc to clear commit filter and restore full commit list, got:\n%s", frameRestored)
+	}
+
+	// 2) Filter by a 40-char commit SHA not in HEAD's loaded list (out-of-window / side branch).
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyRune, 'f', tcell.ModNone))
+	for _, r := range sideMeta.Hash {
+		app.handleKey(ctx, tcell.NewEventKey(tcell.KeyRune, r, tcell.ModNone))
+	}
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
+	drainEvents()
+	app.render()
+
+	if app.commitHash != sideMeta.Hash {
+		t.Fatalf("expected out-of-window SHA %s resolved via git and loaded, got %s", sideMeta.Hash, app.commitHash)
+	}
+	if !strings.Contains(readSimScreen(sim, 130, 28), "detached_side_commit") {
+		t.Fatalf("expected resolved commit 'detached_side_commit' rendered, got:\n%s", readSimScreen(sim, 130, 28))
+	}
+
+	// 3) Starting from Diff Mode, pasting a 40-char commit SHA into 'f' + Enter switches to Commit Mode on that commit!
+	app.clearSidebarFilter(false)
+	app.toggleCommitsSidebar() // back to Diff Mode
+	if app.showCommitsSidebar {
+		t.Fatalf("expected back in Diff Mode")
+	}
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyRune, 'f', tcell.ModNone))
+	for _, r := range mainHashes[0] {
+		app.handleKey(ctx, tcell.NewEventKey(tcell.KeyRune, r, tcell.ModNone))
+	}
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
+	drainEvents()
+	app.render()
+
+	if !app.showCommitsSidebar || app.commitHash != mainHashes[0] {
+		t.Fatalf("expected pasting commit SHA in Diff Mode filter + Enter to jump to commit %s in Commit Mode, got show=%v hash=%s",
+			mainHashes[0], app.showCommitsSidebar, app.commitHash)
+	}
+}

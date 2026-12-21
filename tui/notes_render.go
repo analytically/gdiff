@@ -1,0 +1,550 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
+
+	"github.com/analytically/gdiff/changeset"
+	"github.com/analytically/gdiff/git"
+	"github.com/analytically/gdiff/stml"
+	"github.com/gdamore/tcell/v2"
+)
+
+// utf16RangeToBytes converts a [start, end) range in UTF-16 code units into byte offsets in s.
+func utf16RangeToBytes(s string, startU16, endU16 int) (int, int, bool) {
+	if endU16 <= startU16 || startU16 < 0 || len(s) == 0 {
+		return 0, 0, false
+	}
+	u16Pos := 0
+	byteStart := -1
+	byteEnd := len(s)
+	for i := 0; i < len(s); {
+		if u16Pos == startU16 && byteStart < 0 {
+			byteStart = i
+		}
+		if u16Pos == endU16 {
+			byteEnd = i
+			break
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		units := utf16.RuneLen(r)
+		if units < 1 {
+			units = 1
+		}
+		u16Pos += units
+		i += size
+	}
+	if byteStart < 0 || byteEnd <= byteStart {
+		return 0, 0, false
+	}
+	return byteStart, byteEnd, true
+}
+
+func (a *App) highlightOverlaysForLine(filePath, side string, lineNum int, text string) []wordOverlay {
+	if len(a.highlights) == 0 || lineNum <= 0 {
+		return nil
+	}
+	var out []wordOverlay
+	for _, hl := range a.highlights {
+		if hl.FilePath != filePath || hl.Line != lineNum {
+			continue
+		}
+		if hl.Side != "" && hl.Side != side {
+			continue
+		}
+		bs, be, ok := utf16RangeToBytes(text, hl.Start, hl.End)
+		if !ok {
+			continue
+		}
+		out = append(out, wordOverlay{
+			spans: []changeset.Span{{Start: bs, End: be}},
+			bg:    a.highlightToneBG(hl.Tone),
+		})
+	}
+	return out
+}
+
+func (a *App) highlightToneBG(tone string) tcell.Color {
+	switch tone {
+	case "current":
+		return a.theme.Accent
+	case "info":
+		return a.theme.InfoBG
+	case "warning":
+		return a.theme.WarnBG
+	case "error":
+		return a.theme.ErrBG
+	case "dim":
+		return a.theme.Border
+	default:
+		return a.theme.SearchBG
+	}
+}
+
+func (a *App) noteVisible(n changeset.Note) bool {
+	return a.opts.AgentNotes || n.Kind == "user"
+}
+
+func (a *App) notesForFile(filePath string) []changeset.Note {
+	if len(a.notes) == 0 {
+		return nil
+	}
+	var out []changeset.Note
+	for _, n := range a.notes {
+		if a.noteVisible(n) && n.FilePath == filePath && n.Hunk <= 0 && n.Line <= 0 {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func (a *App) notesForHunk(filePath string, hunkNumber int) []changeset.Note {
+	if len(a.notes) == 0 || hunkNumber <= 0 {
+		return nil
+	}
+	var out []changeset.Note
+	for _, n := range a.notes {
+		if a.noteVisible(n) && n.FilePath == filePath && n.Hunk == hunkNumber && n.Line <= 0 {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func (a *App) notesForLine(filePath, side string, lineNum int) []changeset.Note {
+	if len(a.notes) == 0 || lineNum <= 0 {
+		return nil
+	}
+	var out []changeset.Note
+	for _, n := range a.notes {
+		if !a.noteVisible(n) || n.FilePath != filePath || n.Line != lineNum {
+			continue
+		}
+		if n.Side != "" && side != "" && n.Side != side {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// drawNoteCard renders a rounded, framed inline note card.
+func (a *App) drawNoteCard(x, y, w, maxH int, n changeset.Note) int {
+	if maxH <= 0 || w < 12 {
+		return 0
+	}
+	noteBG := a.theme.InfoBG
+	barFG := a.theme.InfoFG
+	title := "note"
+	if n.Kind == "user" {
+		noteBG = a.theme.WarnBG
+		barFG = a.theme.WarnFG
+		title = "user note"
+	}
+	if n.Author != "" {
+		title = n.Author
+	}
+	cardW := w - 4
+	if cardW > 76 {
+		cardW = 76
+	}
+	if cardW < 14 {
+		cardW = w - 2
+	}
+
+	var body []string
+	if a.opts.Experimental && strings.TrimSpace(n.Markup) != "" {
+		res := stml.Render(n.Markup, cardW-4, false, a.theme.Name)
+		if len(res.Lines) > 0 {
+			body = res.Lines
+		}
+	}
+	if len(body) == 0 {
+		body = append(body, n.Summary)
+		if n.Rationale != "" {
+			body = append(body, n.Rationale)
+		}
+	}
+
+	totalH := len(body) + 2
+	if totalH > maxH {
+		totalH = maxH
+	}
+	st := tcell.StyleDefault.Background(noteBG).Foreground(a.theme.FG)
+	borderSt := st.Foreground(barFG)
+	cx := x + 2
+
+	// Top rounded border with author title
+	fillRow(a.screen, cx, y, cardW, st)
+	for c := 1; c < cardW-1; c++ {
+		a.screen.SetContent(cx+c, y, '─', nil, borderSt)
+	}
+	a.screen.SetContent(cx, y, '╭', nil, borderSt)
+	a.screen.SetContent(cx+cardW-1, y, '╮', nil, borderSt)
+	drawText(a.screen, cx+2, y, cx+cardW-2, " "+title+" ", borderSt.Bold(true))
+
+	// Body lines
+	for i := 0; i < len(body) && i+1 < totalH-1; i++ {
+		ry := y + 1 + i
+		fillRow(a.screen, cx, ry, cardW, st)
+		a.screen.SetContent(cx, ry, '│', nil, borderSt)
+		a.screen.SetContent(cx+cardW-1, ry, '│', nil, borderSt)
+		lineSt := st
+		if i == 0 {
+			lineSt = st.Bold(true)
+		}
+		drawText(a.screen, cx+2, ry, cx+cardW-2, body[i], lineSt)
+	}
+
+	// Bottom rounded border
+	if totalH >= 2 {
+		by := y + totalH - 1
+		fillRow(a.screen, cx, by, cardW, st)
+		for c := 1; c < cardW-1; c++ {
+			a.screen.SetContent(cx+c, by, '─', nil, borderSt)
+		}
+		a.screen.SetContent(cx, by, '╰', nil, borderSt)
+		a.screen.SetContent(cx+cardW-1, by, '╯', nil, borderSt)
+	}
+	return totalH
+}
+
+// commitHeaderInnerW returns the text wrap width inside the commit header card,
+// matching drawDiffPane so commitHeaderHeight and drawCommitHeaderCardSlice agree.
+func (a *App) commitHeaderInnerW() int {
+	diffW := a.width
+	if sw := a.sidebarWidth(); sw > 0 {
+		diffW = a.width - sw - 1
+	}
+	pad := 5 // rounded borders "│ " + " │" plus 1 col scrollbar allowance
+	if a.showCommitsSidebar {
+		pad = 3 // flush commits-mode band has no inner border walls
+	}
+	inner := diffW - pad
+	if inner < 20 {
+		inner = 20
+	}
+	return inner
+}
+
+// commitHeaderMaxBodyRows scales how many commit body rows fit comfortably
+// above the diff pane without crowding the code underneath.
+func (a *App) commitHeaderMaxBodyRows() int {
+	if !a.showCommitsSidebar {
+		return 3
+	}
+	avail := a.height - topBodyY - 1 - a.commitPromptBarHeight()
+	// Reserve at least 2 card rows (top+bottom) + 10 rows for diff code.
+	maxRows := avail - 12
+	if maxRows < 3 {
+		return 3
+	}
+	if maxRows > 8 {
+		return 8
+	}
+	return maxRows
+}
+
+// commitHeaderRawBodyLines preserves the commit message's original line breaks,
+// blank lines, bullets, and indentation. Individual lines wider than maxW are
+// soft-wrapped preserving leading indentation. Trailing blank lines are trimmed.
+func commitHeaderRawBodyLines(body string, maxW int) []string {
+	body = strings.ReplaceAll(body, "\r\n", "\n")
+	body = strings.TrimRight(body, " \t\n")
+	body = strings.TrimLeft(body, "\n")
+	if body == "" || maxW < 12 {
+		return nil
+	}
+	rawLines := strings.Split(body, "\n")
+	out := make([]string, 0, len(rawLines))
+	for _, raw := range rawLines {
+		raw = expandTabs(raw, 4)
+		raw = strings.TrimRight(raw, " ")
+		if raw == "" {
+			out = append(out, "")
+			continue
+		}
+		if textDisplayWidth(raw) <= maxW {
+			out = append(out, raw)
+			continue
+		}
+		// Preserve leading indentation when soft-wrapping a single long line.
+		trimmed := strings.TrimLeft(raw, " ")
+		indent := raw[:len(raw)-len(trimmed)]
+		if len(indent) >= maxW-8 {
+			indent = ""
+		}
+		wrapped := wordWrapLines(trimmed, maxW-len(indent), 64)
+		for _, wl := range wrapped {
+			out = append(out, indent+wl)
+		}
+	}
+	return out
+}
+
+// commitHeaderLines returns ALL unformatted body lines for the commit header card
+// (soft-wrapped per line to card width). Use commitHeaderVisibleRows for pinned cap.
+func (a *App) commitHeaderLines(m git.CommitMeta) []string {
+	innerW := a.commitHeaderInnerW()
+	if a.commitHdrCacheHash == m.Hash && a.commitHdrCacheW == innerW {
+		return a.commitHdrCacheLines
+	}
+	lines := commitHeaderRawBodyLines(m.Body, innerW)
+	a.commitHdrCacheHash = m.Hash
+	a.commitHdrCacheW = innerW
+	a.commitHdrCacheLines = lines
+	return lines
+}
+
+func (a *App) commitHeaderVisibleRows(allCount int) int {
+	maxRows := a.commitHeaderMaxBodyRows()
+	if allCount > maxRows {
+		return maxRows
+	}
+	return allCount
+}
+
+func (a *App) commitHeaderHeight() int {
+	if a.commitMeta == nil || a.width < 20 {
+		return 0
+	}
+	all := a.commitHeaderLines(*a.commitMeta)
+	return a.commitHeaderVisibleRows(len(all)) + 2
+}
+
+func (a *App) scrollCommitHeaderAt(mx, my, delta int) bool {
+	if !a.showCommitsSidebar || a.commitMeta == nil {
+		return false
+	}
+	bx, by, bw, bh := a.commitHdrBox[0], a.commitHdrBox[1], a.commitHdrBox[2], a.commitHdrBox[3]
+	if bw <= 0 || bh <= 0 || mx < bx || mx >= bx+bw || my < by || my >= by+bh {
+		return false
+	}
+	all := a.commitHeaderLines(*a.commitMeta)
+	maxRows := a.commitHeaderMaxBodyRows()
+	if len(all) <= maxRows {
+		return false
+	}
+	maxScroll := len(all) - maxRows
+	next := a.commitHdrScroll + delta
+	if next < 0 {
+		next = 0
+	}
+	if next > maxScroll {
+		next = maxScroll
+	}
+	a.commitHdrScroll = next
+	return true
+}
+
+// pinnedCommitHeaderHeight returns the height of the permanently pinned commit
+// header card in commits mode (leaving at least 6 rows for the diff pane below).
+func (a *App) pinnedCommitHeaderHeight() int {
+	if !a.showCommitsSidebar || a.commitMeta == nil || a.height < 16 {
+		return 0
+	}
+	h := a.commitHeaderHeight()
+	if h <= 0 || a.height-topBodyY-1-a.commitPromptBarHeight()-h < 6 {
+		return 0
+	}
+	return h
+}
+
+// streamCommitHeaderHeight returns the commit header height inside the scrollable
+// stream (0 when pinned permanently above the diff pane in commits mode).
+func (a *App) streamCommitHeaderHeight() int {
+	if a.pinnedCommitHeaderHeight() > 0 {
+		return 0
+	}
+	return a.commitHeaderHeight()
+}
+
+func blendThemeColors(base, tint tcell.Color, tintPct int) tcell.Color {
+	if !tint.Valid() || !tint.IsRGB() {
+		return base
+	}
+	if !base.Valid() || !base.IsRGB() {
+		return tint
+	}
+	r1, g1, b1 := base.RGB()
+	r2, g2, b2 := tint.RGB()
+	p := int32(tintPct)
+	q := 100 - p
+	r := (r1*q + r2*p) / 100
+	g := (g1*q + g2*p) / 100
+	b := (b1*q + b2*p) / 100
+	out := tcell.NewRGBColor(r, g, b)
+	if out == base {
+		out = tint
+	}
+	return out
+}
+
+func (a *App) commitHeaderCardBG() tcell.Color {
+	bg := blendThemeColors(a.theme.HeaderBG, a.theme.SidebarSel, 46)
+	if bg == a.theme.BG || bg == a.theme.HeaderBG {
+		bg = blendThemeColors(a.theme.HeaderBG, a.theme.Accent, 24)
+	}
+	return bg
+}
+
+// drawCommitHeaderCardSlice draws visible rows of the compact commit header card starting at scrollOffset.
+func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.CommitMeta) int {
+	if maxH <= 0 || w < 20 {
+		return 0
+	}
+	allLines := a.commitHeaderLines(m)
+	pinned := a.pinnedCommitHeaderHeight() > 0
+	visibleBody := a.commitHeaderVisibleRows(len(allLines))
+	scrollable := pinned && len(allLines) > visibleBody
+	bodyScroll := 0
+	if scrollable {
+		maxScroll := len(allLines) - visibleBody
+		if a.commitHdrScroll < 0 {
+			a.commitHdrScroll = 0
+		}
+		if a.commitHdrScroll > maxScroll {
+			a.commitHdrScroll = maxScroll
+		}
+		bodyScroll = a.commitHdrScroll
+	}
+	lines := allLines[bodyScroll : bodyScroll+visibleBody]
+	cardH := len(lines) + 2
+	if scrollOffset >= cardH {
+		return 0
+	}
+	if pinned {
+		a.commitHdrBox = [4]int{x, y, w, cardH}
+	}
+	cardBG := a.commitHeaderCardBG()
+	st := tcell.StyleDefault.Background(cardBG).Foreground(a.theme.FG)
+	borderSt := st.Foreground(a.theme.Border)
+	accentRuleSt := st.Foreground(a.theme.Accent)
+	flush := pinned && x > 0
+	contentL := x + 2
+	contentR := x + w - 2
+	if flush {
+		contentL = x + 1
+		contentR = x + w - 1
+	}
+
+	drawn := 0
+	for cardRow := scrollOffset; cardRow < cardH && drawn < maxH; cardRow++ {
+		ry := y + drawn
+		fillRow(a.screen, x, ry, w, st)
+		switch cardRow {
+		case 0:
+			if !flush {
+				for c := 1; c < w-1; c++ {
+					a.screen.SetContent(x+c, ry, '─', nil, borderSt)
+				}
+				a.screen.SetContent(x, ry, '╭', nil, borderSt)
+				a.screen.SetContent(x+w-1, ry, '╮', nil, borderSt)
+			}
+
+			// Right-aligned metadata: optional hash (only when menu bar lacks it), author, compact age, badge.
+			metaParts := make([]string, 0, 4)
+			if a.commitShort == "" && m.Short != "" {
+				metaParts = append(metaParts, m.Short)
+			}
+			if author := strings.TrimSpace(m.Author); author != "" {
+				metaParts = append(metaParts, author)
+			}
+			if age := formatCommitAgeAt(m, a.currentNow()); age != "" {
+				metaParts = append(metaParts, age)
+			}
+			if a.reviews != nil {
+				if badge := a.reviews.FormatBadge(m.Subject, m.Body, m.Hash); badge != "" {
+					metaParts = append(metaParts, badge)
+				}
+			}
+			metaRight := strings.Join(metaParts, " · ")
+			metaW := 0
+			metaX := contentR
+			if metaRight != "" && w > 36 {
+				maxMeta := w / 2
+				if maxMeta > 40 {
+					maxMeta = 40
+				}
+				metaRight = ellipsizeRight(metaRight, maxMeta)
+				metaW = textDisplayWidth(metaRight)
+				if flush {
+					metaX = contentR - metaW
+					drawText(a.screen, metaX, ry, contentR, metaRight, st.Foreground(a.theme.FooterFG))
+				} else {
+					metaX = x + w - 3 - metaW - 1
+					drawText(a.screen, metaX, ry, x+w-2, " ", st)
+					mx := drawText(a.screen, metaX+1, ry, x+w-2, metaRight, st.Foreground(a.theme.FooterFG))
+					drawText(a.screen, mx, ry, x+w-2, " ", st)
+					metaW += 2
+				}
+			}
+
+			// Left-aligned commit subject (+ refs) integrated right onto the top row.
+			head := m.Subject
+			if m.Refs != "" {
+				head += " (" + m.Refs + ")"
+			}
+			subjEnd := contentR
+			if metaW > 0 {
+				subjEnd = metaX - 1
+			}
+			if flush {
+				if subjEnd > contentL+4 {
+					drawTextEllipRight(a.screen, contentL, ry, subjEnd, head, st.Foreground(a.theme.ModFG).Bold(true))
+				}
+			} else if subjEnd > x+6 {
+				sx := drawText(a.screen, x+2, ry, subjEnd, " ", st)
+				sx = drawTextEllipRight(a.screen, sx, ry, subjEnd-1, head, st.Foreground(a.theme.ModFG).Bold(true))
+				drawText(a.screen, sx, ry, subjEnd, " ", st)
+			}
+		case cardH - 1:
+			if flush {
+				for c := 0; c < w; c++ {
+					a.screen.SetContent(x+c, ry, '─', nil, accentRuleSt)
+				}
+				// Connect blue bottom divider seamlessly into the vertical sidebar bar.
+				a.screen.SetContent(x-1, ry, '├', nil, tcell.StyleDefault.Background(a.surface(a.theme.BG)).Foreground(a.theme.Accent))
+				hint := " Y copy · R rebase "
+				if textDisplayWidth(hint) < w-2 {
+					drawText(a.screen, contentL, ry, contentR, hint, st.Foreground(a.theme.FooterFG))
+				}
+				if scrollable {
+					scrollInd := fmt.Sprintf(" ↕ %d–%d / %d ", bodyScroll+1, bodyScroll+visibleBody, len(allLines))
+					sw := textDisplayWidth(scrollInd)
+					if sx := contentR - sw; sx > contentL+textDisplayWidth(hint)+1 {
+						drawText(a.screen, sx, ry, contentR, scrollInd, st.Foreground(a.theme.Accent).Bold(true))
+					}
+				}
+			} else {
+				for c := 1; c < w-1; c++ {
+					a.screen.SetContent(x+c, ry, '─', nil, accentRuleSt)
+				}
+				a.screen.SetContent(x, ry, '╰', nil, accentRuleSt)
+				a.screen.SetContent(x+w-1, ry, '╯', nil, accentRuleSt)
+				hint := " Y copy · R rebase "
+				if textDisplayWidth(hint) < w-4 {
+					drawText(a.screen, x+2, ry, x+w-2, hint, st.Foreground(a.theme.FooterFG))
+				}
+				if scrollable {
+					scrollInd := fmt.Sprintf(" ↕ %d–%d / %d ", bodyScroll+1, bodyScroll+visibleBody, len(allLines))
+					sw := textDisplayWidth(scrollInd)
+					if sx := x + w - 2 - sw; sx > x+2+textDisplayWidth(hint)+1 {
+						drawText(a.screen, sx, ry, x+w-1, scrollInd, st.Foreground(a.theme.Accent).Bold(true))
+					}
+				}
+			}
+		default:
+			i := cardRow - 1
+			if !flush {
+				a.screen.SetContent(x, ry, '│', nil, borderSt)
+				a.screen.SetContent(x+w-1, ry, '│', nil, borderSt)
+			}
+			drawTextEllipRight(a.screen, contentL, ry, contentR, lines[i], st)
+		}
+		drawn++
+	}
+	return drawn
+}
