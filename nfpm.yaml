@@ -35,6 +35,12 @@ contents:
       mode: 0755
       owner: root
       group: root
+  - src: dist/pkg/gdiff-difft
+    dst: /usr/lib/gdiff/difft
+    file_info:
+      mode: 0755
+      owner: root
+      group: root
   - src: dist/pkg/gdiff.bash
     dst: /usr/share/bash-completion/completions/gdiff
     file_info:
@@ -55,6 +61,12 @@ contents:
       group: root
   - src: LICENSE
     dst: /usr/share/licenses/gdiff/LICENSE
+    file_info:
+      mode: 0644
+      owner: root
+      group: root
+  - src: dist/pkg/LICENSE.difftastic
+    dst: /usr/share/licenses/gdiff/LICENSE.difftastic
     file_info:
       mode: 0644
       owner: root

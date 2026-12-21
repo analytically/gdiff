@@ -115,11 +115,10 @@ func cloneFileDiff(fd changeset.FileDiff) changeset.FileDiff {
 	return out
 }
 
-// HasDifft reports whether the `difft` (difftastic) CLI binary is available on PATH.
+// HasDifft reports whether `difft` (difftastic) is available on PATH or bundled alongside gdiff.
 func HasDifft() bool {
 	difftOnce.Do(func() {
-		p, err := exec.LookPath("difft")
-		if err == nil {
+		if p, ok := FindDifft(); ok {
 			difftPath = p
 		}
 	})

@@ -79,9 +79,12 @@ if [ "$actual" != "$expected" ]; then
 	exit 1
 fi
 
-tar -xzf "${tmpdir}/${archive}" -C "$tmpdir" gdiff
+tar -xzf "${tmpdir}/${archive}" -C "$tmpdir"
 mkdir -p "$INSTALL_DIR"
 install -m 0755 "${tmpdir}/gdiff" "${INSTALL_DIR}/gdiff"
+if [ -f "${tmpdir}/gdiff-difft" ]; then
+	install -m 0755 "${tmpdir}/gdiff-difft" "${INSTALL_DIR}/gdiff-difft"
+fi
 
 echo "Installed $("${INSTALL_DIR}/gdiff" --version) to ${INSTALL_DIR}/gdiff"
 case ":${PATH}:" in

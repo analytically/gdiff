@@ -41,12 +41,14 @@ jobs:
             cgo: "0"
             ext: ""
             archive: tar.gz
+            difft_asset: difft-x86_64-unknown-linux-musl.tar.gz
           - os: ubuntu-latest
             goos: linux
             goarch: arm64
             cgo: "0"
             ext: ""
             archive: tar.gz
+            difft_asset: difft-aarch64-unknown-linux-gnu.tar.gz
           # Native macOS builds enable the CoreServices FSEvents watcher (darwin && cgo).
           - os: macos-latest
             goos: darwin
@@ -54,18 +56,21 @@ jobs:
             cgo: "1"
             ext: ""
             archive: tar.gz
+            difft_asset: difft-aarch64-apple-darwin.tar.gz
           - os: macos-latest
             goos: darwin
             goarch: amd64
             cgo: "1"
             ext: ""
             archive: tar.gz
+            difft_asset: difft-x86_64-apple-darwin.tar.gz
           - os: ubuntu-latest
             goos: windows
             goarch: amd64
             cgo: "0"
             ext: ".exe"
             archive: zip
+            difft_asset: difft-x86_64-pc-windows-msvc.zip
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -87,20 +92,39 @@ jobs:
           CGO_ENABLED: ${{ matrix.cgo }}
           BIN_EXT: ${{ matrix.ext }}
           ARCHIVE_FMT: ${{ matrix.archive }}
+          DIFFT_ASSET: ${{ matrix.difft_asset }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          mkdir -p dist/pkg
+          mkdir -p dist/pkg dist/difft
           bin="gdiff${BIN_EXT}"
+          difft_bin="gdiff-difft${BIN_EXT}"
           go build -trimpath -ldflags="-s -w" -o "dist/pkg/${bin}" ./cmd/gdiff
+
+          # Bundle difftastic as a private helper (gdiff-difft) so it never shadows system difft.
+          difft_url="https://github.com/Wilfred/difftastic/releases/latest/download/${DIFFT_ASSET}"
+          curl -fsSL "${difft_url}" -o "dist/${DIFFT_ASSET}"
+          if [ "${ARCHIVE_FMT}" = "zip" ]; then
+            unzip -q "dist/${DIFFT_ASSET}" -d dist/difft
+          else
+            tar -xzf "dist/${DIFFT_ASSET}" -C dist/difft
+          fi
+          rm -f "dist/${DIFFT_ASSET}"
+          mv "dist/difft/difft${BIN_EXT}" "dist/pkg/${difft_bin}"
+          chmod 0755 "dist/pkg/${difft_bin}"
+          rm -rf dist/difft
+          curl -fsSL "https://raw.githubusercontent.com/Wilfred/difftastic/master/LICENSE" -o dist/pkg/LICENSE.difftastic
+
           cp LICENSE README.md dist/pkg/
           name="gdiff_${TAG}_${GOOS}_${GOARCH}"
           if [ "${ARCHIVE_FMT}" = "zip" ]; then
-            (cd dist/pkg && zip -q "../${name}.zip" "${bin}" LICENSE README.md)
+            (cd dist/pkg && zip -q "../${name}.zip" "${bin}" "${difft_bin}" LICENSE LICENSE.difftastic README.md)
           else
-            tar -czf "dist/${name}.tar.gz" -C dist/pkg "${bin}" LICENSE README.md
+            tar -czf "dist/${name}.tar.gz" -C dist/pkg "${bin}" "${difft_bin}" LICENSE LICENSE.difftastic README.md
           fi
-          rm -rf dist/pkg
+          if [ "${GOOS}" != "linux" ]; then
+            rm -rf dist/pkg
+          fi
 
       - name: Build Linux packages (deb, rpm, archlinux)
         if: matrix.goos == 'linux'
@@ -114,9 +138,7 @@ jobs:
             [0-9]*.[0-9]*.[0-9]*) ;;
             *) ver="0.0.0" ;;
           esac
-          mkdir -p dist/pkg
-          # Build target binary and a host-arch helper to emit shell completions.
-          CGO_ENABLED=0 GOOS=linux GOARCH="${GOARCH}" go build -trimpath -ldflags="-s -w" -o dist/pkg/gdiff ./cmd/gdiff
+          # Build a host-arch helper to emit shell completions (works when cross-compiling arm64).
           go build -trimpath -ldflags="-s -w" -o dist/gdiff-host ./cmd/gdiff
           ./dist/gdiff-host completion bash > dist/pkg/gdiff.bash
           ./dist/gdiff-host completion zsh > dist/pkg/_gdiff

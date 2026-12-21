@@ -51,7 +51,7 @@ gdiff completion bash > ~/.local/share/bash-completion/completions/gdiff
 gdiff completion zsh  > ~/.zsh/completions/_gdiff
 ```
 
-Optional: install [difftastic](https://github.com/Wilfred/difftastic) (`difft`) to enable AST structural diffs for C, C++, OpenCL, CUDA, Rust, Python, JS/TS, Nix, shell, TOML, and YAML (Go and JSON work out of the box):
+Optional: release archives and Linux packages already bundle [difftastic](https://github.com/Wilfred/difftastic) as a private helper (`gdiff-difft` / `/usr/lib/gdiff/difft`) so AST structural diffs for C, C++, OpenCL, CUDA, Rust, Python, JS/TS, Nix, shell, TOML, and YAML work out of the box without shadowing a system `difft`. If building from source (`go install`), install `difftastic` separately:
 
 ```bash
 # Arch Linux

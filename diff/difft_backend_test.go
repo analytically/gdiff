@@ -2,6 +2,8 @@ package diff
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -389,5 +391,35 @@ func TestDifftSplitsDisjointChunksAndDropsFullLineSpans(t *testing.T) {
 	fdTouch, ok := parseDifftJSON(entry, touchOld, touchNew, touchRaw)
 	if !ok || len(fdTouch.Hunks) != 1 {
 		t.Fatalf("expected touching same-symbol hunks merged into 1, ok=%v hunks=%d: %+v", ok, len(fdTouch.Hunks), fdTouch.Hunks)
+	}
+}
+
+func TestResolveDifftPathPrefersPATHAndFallsBackToBundled(t *testing.T) {
+	dir := t.TempDir()
+	fakeExe := filepath.Join(dir, "gdiff")
+	bundled := filepath.Join(dir, "gdiff-difft")
+	if err := os.WriteFile(bundled, []byte("#!/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	notFound := func(string) (string, error) { return "", os.ErrNotExist }
+	exeFn := func() (string, error) { return fakeExe, nil }
+
+	// Non-executable bundled helper is ignored.
+	if p, ok := resolveDifftPath(notFound, exeFn); ok && p == bundled {
+		t.Fatalf("expected non-executable bundled difft to be ignored, got %q", p)
+	}
+
+	// Executable bundled helper is found when PATH lookup fails.
+	if err := os.Chmod(bundled, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := resolveDifftPath(notFound, exeFn); !ok || p != bundled {
+		t.Fatalf("expected bundled fallback %q, got (%q, %v)", bundled, p, ok)
+	}
+
+	// System difft on PATH always wins over the bundled helper.
+	systemFound := func(string) (string, error) { return "/usr/bin/difft", nil }
+	if p, ok := resolveDifftPath(systemFound, exeFn); !ok || p != "/usr/bin/difft" {
+		t.Fatalf("expected PATH difft to win, got (%q, %v)", p, ok)
 	}
 }
