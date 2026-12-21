@@ -116,6 +116,9 @@ func EnsureDaemonRunning(ctx context.Context) (*Client, error) {
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if _, err := c.Capabilities(ctx); err == nil {
 			return c, nil
 		}

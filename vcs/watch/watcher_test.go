@@ -29,7 +29,12 @@ func TestWatcherDetectsWriteGitHeadAndCancelsImmediately(t *testing.T) {
 		done <- w.Run(ctx, []string{"hello.go"}, out)
 	}()
 
-	time.Sleep(50 * time.Millisecond)
+	// Allow async backend setup (e.g. macOS FSEvents) to deliver any
+	// pre-start events from test directory creation, then drain them.
+	time.Sleep(150 * time.Millisecond)
+	for len(out) > 0 {
+		<-out
+	}
 
 	// File modification emits incremental path event.
 	if err := os.WriteFile(file, []byte("package b\n"), 0o644); err != nil {
@@ -105,7 +110,10 @@ func TestWatcherTracksExistingCleanSubdirsRapidMkdirAndPackedRefs(t *testing.T) 
 		// Start with zero dirty initialPaths: clean subdirectories must still be watched!
 		done <- w.Run(ctx, nil, out)
 	}()
-	time.Sleep(60 * time.Millisecond)
+	time.Sleep(150 * time.Millisecond)
+	for len(out) > 0 {
+		<-out
+	}
 
 	// 1. Edit file inside an existing clean subdirectory not in initialPaths.
 	if err := os.WriteFile(cleanSubFile, []byte("package sub\nvar X = 1\n"), 0o644); err != nil {
@@ -134,19 +142,28 @@ func TestWatcherTracksExistingCleanSubdirsRapidMkdirAndPackedRefs(t *testing.T) 
 	if err := os.WriteFile(filepath.Join(nestedDir, "fast.go"), []byte("package deep\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case ev := <-out:
-		found := ev.FullRefresh
-		for _, p := range ev.Paths {
-			if p == "newpkg/deep/fast.go" {
+	deadline := time.Now().Add(1500 * time.Millisecond)
+	found := false
+	for !found {
+		rem := time.Until(deadline)
+		if rem <= 0 {
+			t.Fatal("timed out waiting for rapid mkdir -p + write event")
+		}
+		select {
+		case ev := <-out:
+			if ev.FullRefresh {
 				found = true
+				break
 			}
+			for _, p := range ev.Paths {
+				if p == "newpkg/deep/fast.go" {
+					found = true
+					break
+				}
+			}
+		case <-time.After(rem):
+			t.Fatal("timed out waiting for rapid mkdir -p + write event")
 		}
-		if !found {
-			t.Fatalf("expected newpkg/deep/fast.go after rapid mkdir+write, got %+v", ev)
-		}
-	case <-time.After(1500 * time.Millisecond):
-		t.Fatal("timed out waiting for rapid mkdir -p + write event")
 	}
 
 	// 3. Slashed branch ref (.git/refs/heads/feat/x) and .git/packed-refs trigger FullRefresh.

@@ -8,7 +8,7 @@ package watch
 #include <stdlib.h>
 #include <string.h>
 
-extern void gdiffFSEventsCallback(uintptr_t handle, const char **paths, const FSEventStreamEventFlags *flags, size_t count);
+extern void gdiffFSEventsCallback(uintptr_t handle, char **paths, FSEventStreamEventFlags *flags, size_t count);
 
 static void fseventsBridge(
 	ConstFSEventStreamRef streamRef,
@@ -21,8 +21,8 @@ static void fseventsBridge(
 	(void)streamRef;
 	(void)eventIds;
 	uintptr_t handle = (uintptr_t)clientCallBackInfo;
-	const char **paths = (const char **)eventPaths;
-	gdiffFSEventsCallback(handle, paths, eventFlags, numEvents);
+	char **paths = (char **)eventPaths;
+	gdiffFSEventsCallback(handle, paths, (FSEventStreamEventFlags *)eventFlags, numEvents);
 }
 
 static FSEventStreamRef gdiffCreateFSEventStream(

@@ -236,14 +236,14 @@ func TestDifftContextEnclosingSymbolAndASTSpans(t *testing.T) {
 }
 
 func TestDifftCacheAndEqualFastPath(t *testing.T) {
+	if !HasDifft() {
+		t.Skip("difft not installed")
+	}
 	ctx := context.Background()
 	entry := changeset.FileEntry{Path: "same.cpp", Status: changeset.StatusModified}
 	same := []byte("int x = 1;\n")
 	if fd, ok := BuildDifftStructuralDiff(ctx, entry, same, same); !ok || len(fd.Hunks) != 0 {
 		t.Fatalf("expected exact-equal fast path ok=true 0 hunks, got ok=%v hunks=%d", ok, len(fd.Hunks))
-	}
-	if !HasDifft() {
-		t.Skip("difft not installed")
 	}
 	oldB := []byte("int cacheTest(int a) { return a + 1; }\n")
 	newB := []byte("int cacheTest(int a) { return a + 2; }\n")

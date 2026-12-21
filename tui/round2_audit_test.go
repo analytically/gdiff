@@ -44,6 +44,7 @@ func screenRowText(sim tcell.SimulationScreen, y, w int) string {
 
 func TestRound2TUIAuditFindings(t *testing.T) {
 	t.Run("zero_byte_blame_marks_non_nil_maps", func(t *testing.T) {
+		t.Setenv("GDIFF_MCP_DISABLE", "1")
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 

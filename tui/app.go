@@ -382,9 +382,11 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 	}
 	if a.opts.Source == changeset.SourceShow {
 		if meta, err := git.LoadCommitMeta(runCtx, a.opts.RepoDir, a.opts.Target); err == nil {
+			a.mu.Lock()
 			a.commitMeta = &meta
 			a.commitHash = meta.Hash
 			a.commitShort = meta.Short
+			a.mu.Unlock()
 		}
 	} else if a.opts.RepoDir != "" && a.opts.Source != changeset.SourcePatch && a.opts.Source != changeset.SourceFiles {
 		ref := "HEAD"
@@ -399,8 +401,10 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 			}
 		}
 		if meta, err := git.LoadCommitMeta(runCtx, a.opts.RepoDir, ref); err == nil {
+			a.mu.Lock()
 			a.commitHash = meta.Hash
 			a.commitShort = meta.Short
+			a.mu.Unlock()
 		}
 	}
 	a.startWorkers(runCtx)

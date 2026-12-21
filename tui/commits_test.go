@@ -1468,7 +1468,7 @@ func TestCommitsModeSurvivesRestart(t *testing.T) {
 	}
 
 	// Session 2 (restart): construct a fresh App with CommitsMode loaded from preferences and run RunWithScreen.
-	t.Setenv("GDIFF_NO_SESSION", "1")
+	t.Setenv("GDIFF_MCP_DISABLE", "1")
 	app2 := New(changeset.Options{
 		Source:       changeset.SourceWorkingTree,
 		RepoDir:      repo,
@@ -1495,9 +1495,9 @@ func TestCommitsModeSurvivesRestart(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		time.Sleep(15 * time.Millisecond)
-		// Post a no-op or check once settled; send 'q' once commits loaded.
+		// Check once the async commits load has populated app2.commits.
 		app2.mu.Lock()
-		hasCommit := app2.commitHash != ""
+		hasCommit := len(app2.commits) > 0
 		app2.mu.Unlock()
 		if hasCommit {
 			break

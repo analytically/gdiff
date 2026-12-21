@@ -77,7 +77,9 @@ func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 	}
 	// Purge card cache so relative ages (%cr), refs (%D), and subjects (%s) refresh for all commits.
 	a.commitCardCache = nil
+	a.mu.Lock()
 	a.commits = e.commits
+	a.mu.Unlock()
 	a.commitFilterDirty = true
 	if len(a.commits) == 0 {
 		a.commitsCursor = 0
