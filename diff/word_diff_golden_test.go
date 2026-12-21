@@ -6,7 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/analytically/gdiff/changeset"
+	"github.com/analytically/gdiff/core/changeset"
 )
 
 // assertWordDiffInvariants enforces the structural contracts that prevent

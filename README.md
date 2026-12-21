@@ -188,9 +188,15 @@ Measured on Linux (`Intel Core Ultra 7 355`, pure Go, zero CGO):
 
 ## Development
 
-Flat root package layout:
+Seven top-level packages grouped by domain:
 
-`agents/`, `changeset/`, `cmd/gdiff/`, `completion/`, `config/`, `coverage/`, `diff/`, `extension/`, `feedback/`, `gh/`, `git/`, `highlight/`, `pager/`, `reviewlog/`, `search/`, `session/`, `skills/`, `stml/`, `theme/`, `tui/`, `update/`, `vcs/`, `version/`, `watch/`, and `cli_test.go`.
+- `cmd/gdiff/` — CLI entrypoint, help, and subprocess contract tests (`cli_test.go`)
+- `core/` — `changeset`, `config`, `theme`, `version`
+- `diff/` — unified parser, word diff, AST/difft backend, plus `coverage`, `highlight`, `search`
+- `vcs/` — status/log across Git/JJ/Sapling, plus `git`, `gh`, `watch`, `reviewlog`
+- `agent/` — `agents`, `session`, `skills`, `stml`
+- `tui/` — interactive terminal UI, plus `pager`
+- `cli/` — `completion`, `extension`, `feedback`, `update`
 
 ```bash
 go vet ./...

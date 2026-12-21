@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/analytically/gdiff/changeset"
-	"github.com/analytically/gdiff/git"
-	"github.com/analytically/gdiff/session"
+	"github.com/analytically/gdiff/agent/session"
+	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/vcs/git"
 )
 
 func (a *App) startLiveSession(ctx context.Context) {

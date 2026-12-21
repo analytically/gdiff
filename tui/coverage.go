@@ -3,8 +3,8 @@ package tui
 import (
 	"fmt"
 
-	"github.com/analytically/gdiff/changeset"
-	"github.com/analytically/gdiff/coverage"
+	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/diff/coverage"
 	"github.com/gdamore/tcell/v2"
 )
 

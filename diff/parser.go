@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/analytically/gdiff/changeset"
+	"github.com/analytically/gdiff/core/changeset"
 )
 
 // ParsedFile is a parsed unified diff section with its header paths and hunks.

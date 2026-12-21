@@ -12,9 +12,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/analytically/gdiff/changeset"
-	"github.com/analytically/gdiff/git"
-	"github.com/analytically/gdiff/session"
+	"github.com/analytically/gdiff/agent/session"
+	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/vcs/git"
 	"github.com/rivo/uniseg"
 )
 

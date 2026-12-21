@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/analytically/gdiff/theme"
+	"github.com/analytically/gdiff/core/theme"
 )
 
 // LogOptions configures `gdiff log`.

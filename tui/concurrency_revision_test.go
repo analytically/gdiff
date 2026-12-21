@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/analytically/gdiff/changeset"
-	"github.com/analytically/gdiff/git"
-	"github.com/analytically/gdiff/search"
+	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/diff/search"
 	"github.com/analytically/gdiff/vcs"
+	"github.com/analytically/gdiff/vcs/git"
 	"github.com/gdamore/tcell/v2"
 )
 

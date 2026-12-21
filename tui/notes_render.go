@@ -6,9 +6,9 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"github.com/analytically/gdiff/changeset"
-	"github.com/analytically/gdiff/git"
-	"github.com/analytically/gdiff/stml"
+	"github.com/analytically/gdiff/agent/stml"
+	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/vcs/git"
 	"github.com/gdamore/tcell/v2"
 )
 

@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/analytically/gdiff/changeset"
+	"github.com/analytically/gdiff/core/changeset"
 	"github.com/gdamore/tcell/v2"
 )
 

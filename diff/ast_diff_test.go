@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/analytically/gdiff/changeset"
+	"github.com/analytically/gdiff/core/changeset"
 )
 
 func TestBuildGoStructuralDiffFormattingOnlyAndSemantic(t *testing.T) {

@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/analytically/gdiff/agents"
-	"github.com/analytically/gdiff/changeset"
+	"github.com/analytically/gdiff/agent/agents"
+	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/diff"
 	"github.com/gdamore/tcell/v2"
 )

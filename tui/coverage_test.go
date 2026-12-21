@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/analytically/gdiff/changeset"
-	"github.com/analytically/gdiff/coverage"
+	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/diff"
+	"github.com/analytically/gdiff/diff/coverage"
 	"github.com/gdamore/tcell/v2"
 )
 

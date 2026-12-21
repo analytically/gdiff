@@ -12,7 +12,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/analytically/gdiff/changeset"
+	"github.com/analytically/gdiff/core/changeset"
 )
 
 // MovedBlock describes a contiguous block of non-trivial lines deleted in one

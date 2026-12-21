@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/analytically/gdiff/changeset"
-	"github.com/analytically/gdiff/git"
-	"github.com/analytically/gdiff/reviewlog"
+	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/vcs/git"
+	"github.com/analytically/gdiff/vcs/reviewlog"
 )
 
 var clipboardCopyFn = defaultCopyToClipboard

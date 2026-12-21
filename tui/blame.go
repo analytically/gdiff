@@ -4,9 +4,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/analytically/gdiff/changeset"
-	"github.com/analytically/gdiff/config"
-	"github.com/analytically/gdiff/git"
+	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/core/config"
+	"github.com/analytically/gdiff/vcs/git"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/uniseg"
 )

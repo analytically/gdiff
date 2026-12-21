@@ -3,10 +3,10 @@ package tui
 import (
 	"testing"
 
-	"github.com/analytically/gdiff/agents"
-	"github.com/analytically/gdiff/changeset"
-	"github.com/analytically/gdiff/git"
-	"github.com/analytically/gdiff/search"
+	"github.com/analytically/gdiff/agent/agents"
+	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/diff/search"
+	"github.com/analytically/gdiff/vcs/git"
 	"github.com/gdamore/tcell/v2"
 )
 

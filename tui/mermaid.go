@@ -5,10 +5,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/analytically/gdiff/changeset"
-	"github.com/analytically/gdiff/config"
+	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/core/config"
 	"github.com/analytically/gdiff/diff"
-	"github.com/analytically/gdiff/highlight"
+	"github.com/analytically/gdiff/diff/highlight"
 )
 
 func paletteFromTheme(th Theme) highlight.Palette {

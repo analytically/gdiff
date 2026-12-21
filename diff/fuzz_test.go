@@ -3,7 +3,7 @@ package diff
 import (
 	"testing"
 
-	"github.com/analytically/gdiff/changeset"
+	"github.com/analytically/gdiff/core/changeset"
 )
 
 func FuzzIndexAndParsePatch(f *testing.F) {

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/analytically/gdiff/changeset"
+	"github.com/analytically/gdiff/core/changeset"
 )
 
 func makeBenchPatch(files, hunksPerFile int) []byte {

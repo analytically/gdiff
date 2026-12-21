@@ -8,10 +8,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/analytically/gdiff/changeset"
-	"github.com/analytically/gdiff/config"
-	"github.com/analytically/gdiff/git"
-	"github.com/analytically/gdiff/watch"
+	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/core/config"
+	"github.com/analytically/gdiff/vcs/git"
+	"github.com/analytically/gdiff/vcs/watch"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/uniseg"
 )

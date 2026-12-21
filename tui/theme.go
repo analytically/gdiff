@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/analytically/gdiff/theme"
+	"github.com/analytically/gdiff/core/theme"
 )
 
 // Theme aliases internal/theme.Theme for package-local convenience.

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/analytically/gdiff/changeset"
+	"github.com/analytically/gdiff/core/changeset"
 )
 
 func makeScrollTestApp(t *testing.T, nLines int) *App {

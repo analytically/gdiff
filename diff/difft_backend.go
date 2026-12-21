@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/analytically/gdiff/changeset"
+	"github.com/analytically/gdiff/core/changeset"
 )
 
 const difftCacheMax = 128

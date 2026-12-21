@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/analytically/gdiff/changeset"
+	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/diff"
-	"github.com/analytically/gdiff/git"
+	"github.com/analytically/gdiff/vcs/git"
 	"github.com/gdamore/tcell/v2"
 )
 

@@ -1,6 +1,6 @@
 package tui
 
-import "github.com/analytically/gdiff/config"
+import "github.com/analytically/gdiff/core/config"
 
 // savePref updates and persists a single user-toggled option when PersistPrefs is enabled.
 // It merges onto existing preferences.json so keys the user didn't toggle remain untouched.

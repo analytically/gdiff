@@ -9,11 +9,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/analytically/gdiff/changeset"
-	"github.com/analytically/gdiff/coverage"
+	"github.com/analytically/gdiff/agent/session"
+	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/diff"
-	"github.com/analytically/gdiff/git"
-	"github.com/analytically/gdiff/session"
+	"github.com/analytically/gdiff/diff/coverage"
+	"github.com/analytically/gdiff/vcs/git"
 	"github.com/gdamore/tcell/v2"
 )
 

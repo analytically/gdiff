@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/analytically/gdiff/changeset"
+	"github.com/analytically/gdiff/core/changeset"
 )
 
 // SupportsStructuralDiff reports whether path supports structural AST diffing

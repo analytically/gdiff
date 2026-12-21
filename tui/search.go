@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/analytically/gdiff/changeset"
-	"github.com/analytically/gdiff/search"
+	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/diff/search"
 	"github.com/gdamore/tcell/v2"
 )
 

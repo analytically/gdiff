@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/analytically/gdiff/changeset"
-	"github.com/analytically/gdiff/git"
-	"github.com/analytically/gdiff/session"
-	"github.com/analytically/gdiff/version"
+	"github.com/analytically/gdiff/agent/session"
+	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/core/version"
+	"github.com/analytically/gdiff/vcs/git"
 )
 
 // RunWeb serves a review in the browser (`--web`) using the embedded review page server.

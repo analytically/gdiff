@@ -3,10 +3,10 @@ package tui
 import (
 	"time"
 
-	"github.com/analytically/gdiff/changeset"
-	"github.com/analytically/gdiff/config"
+	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/core/config"
 	"github.com/analytically/gdiff/diff"
-	"github.com/analytically/gdiff/git"
+	"github.com/analytically/gdiff/vcs/git"
 )
 
 type structuralLoadedEvent struct {

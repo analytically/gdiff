@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/analytically/gdiff/changeset"
+	"github.com/analytically/gdiff/core/changeset"
 )
 
 // assertDifftHunkInvariants enforces structural invariants across every AST hunk
