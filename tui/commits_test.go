@@ -95,12 +95,14 @@ func TestCommitsSidebarRenderAndNavigation(t *testing.T) {
 	if app.commitsCursor != 0 {
 		t.Fatalf("expected commitsCursor=0, got %d", app.commitsCursor)
 	}
-	// Down/Up arrows respect focusSidebar: when diff pane is focused, commits cursor stays put.
+	// With focus in the code pane (focusSidebar == false), Down/Up scroll the diff instead of switching commits.
 	app.focusSidebar = false
+	app.scrollY = 0
 	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
 	if app.commitsCursor != 0 {
-		t.Fatalf("expected KeyDown without sidebar focus to leave commitsCursor=0, got %d", app.commitsCursor)
+		t.Fatalf("expected KeyDown without sidebar focus to keep commitsCursor=0, got %d", app.commitsCursor)
 	}
+	// With focus back in the commits sidebar, Down/Up navigate commits.
 	app.focusSidebar = true
 	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
 	if app.commitsCursor != 1 {

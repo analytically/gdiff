@@ -2061,19 +2061,9 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 			}
 		}
 	case tcell.KeyUp:
-		if a.focusSidebar {
-			a.stepFocusedSidebar(-1, ev.Modifiers()&tcell.ModShift != 0)
-		} else {
-			a.pendingDiffAnchor = diffScrollAnchor{}
-			a.scrollY--
-		}
+		a.stepVertical(-1, ev.Modifiers()&tcell.ModShift != 0)
 	case tcell.KeyDown:
-		if a.focusSidebar {
-			a.stepFocusedSidebar(1, ev.Modifiers()&tcell.ModShift != 0)
-		} else {
-			a.pendingDiffAnchor = diffScrollAnchor{}
-			a.scrollY++
-		}
+		a.stepVertical(1, ev.Modifiers()&tcell.ModShift != 0)
 	case tcell.KeyLeft:
 		if !a.opts.Wrap {
 			a.scrollX -= 4
@@ -2149,39 +2139,25 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 				}
 			}
 		case 'j':
-			if a.focusSidebar {
-				if a.showCommitsSidebar {
-					a.moveCommitsCursor(1)
-					if a.commitsRangeAnchor < 0 {
-						a.selectCommitWithDelay(a.commitsCursor, commitSelectDebounce)
-					}
-				} else {
-					a.moveSidebar(1)
-				}
-			} else {
-				a.pendingDiffAnchor = diffScrollAnchor{}
-				a.scrollY++
-			}
+			a.stepVertical(1, a.commitsRangeAnchor >= 0)
 		case 'k':
-			if a.focusSidebar {
-				if a.showCommitsSidebar {
-					a.moveCommitsCursor(-1)
-					if a.commitsRangeAnchor < 0 {
-						a.selectCommitWithDelay(a.commitsCursor, commitSelectDebounce)
-					}
-				} else {
-					a.moveSidebar(-1)
-				}
-			} else {
-				a.pendingDiffAnchor = diffScrollAnchor{}
-				a.scrollY--
+			a.stepVertical(-1, a.commitsRangeAnchor >= 0)
+			if !a.focusSidebar {
 				a.clampScroll(bodyH)
 			}
 		case 'd':
-			a.scrollToDiff(a.diffTargetY() + bodyH/2)
+			if a.focusSidebar {
+				a.pageSidebar(1, true)
+			} else {
+				a.scrollToDiff(a.diffTargetY() + bodyH/2)
+			}
 			return false
 		case 'u':
-			a.scrollToDiff(a.diffTargetY() - bodyH/2)
+			if a.focusSidebar {
+				a.pageSidebar(-1, true)
+			} else {
+				a.scrollToDiff(a.diffTargetY() - bodyH/2)
+			}
 			return false
 		case ' ':
 			if a.focusSidebar {
@@ -3221,6 +3197,24 @@ func (a *App) stepFocusedSidebar(delta int, shift bool) {
 		return
 	}
 	a.moveSidebar(delta)
+}
+
+func (a *App) stepVertical(delta int, shift bool) {
+	if a.focusSidebar {
+		a.stepFocusedSidebar(delta, shift)
+		return
+	}
+	a.stopMomentum()
+	a.pendingDiffAnchor = diffScrollAnchor{}
+	a.scrollY += delta
+}
+
+func (a *App) pageSidebar(dir int, half bool) {
+	step := a.sidebarPageStep()
+	if half {
+		step = max(1, step/2)
+	}
+	a.stepFocusedSidebar(dir*step, false)
 }
 
 func (a *App) moveSidebar(delta int) {

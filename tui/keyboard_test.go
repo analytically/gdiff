@@ -507,3 +507,90 @@ func TestPgUpPgDnFollowsTabFocus(t *testing.T) {
 		t.Fatalf("diff PgDn in commits mode expected diffTargetY > 0, got %d", app.diffTargetY())
 	}
 }
+
+func TestFocusRespectingVerticalAndPageKeys(t *testing.T) {
+	ctx := t.Context()
+	app := New(changeset.Options{
+		Theme:       "github-dark-default",
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		LineNumbers: true,
+	})
+	app.width, app.height = 120, 28
+
+	// Build enough lines so code view can scroll freely.
+	lines := make([]changeset.DiffLine, 80)
+	for i := range lines {
+		lines[i] = changeset.DiffLine{Kind: changeset.LineContext, OldNum: i + 1, NewNum: i + 1, Text: "line"}
+	}
+	entries := make([]changeset.FileEntry, 40)
+	for i := range entries {
+		entries[i] = changeset.FileEntry{Index: i, Path: "dir/file" + string(rune('a'+(i%26))) + ".go", Status: changeset.StatusModified, Added: 1}
+	}
+	app.applyEntries(entries)
+	app.onPatchLoaded(0, changeset.FileDiff{
+		Entry:  entries[0],
+		Loaded: true,
+		Hunks:  []changeset.Hunk{{Header: "@@ -1,80 +1,80 @@", OldStart: 1, OldCount: 80, NewStart: 1, NewCount: 80, Lines: lines}},
+	})
+	app.layout.rebuild(app.slots, false, true)
+
+	// 1. File sidebar focused: PgDn/PgUp/d/u page sidebarCursor without scrolling code view.
+	app.focusSidebar = true
+	app.sidebarCursor = 0
+	app.scrollY = 0
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyPgDn, 0, tcell.ModNone))
+	if app.sidebarCursor == 0 || app.scrollY != 0 {
+		t.Fatalf("file sidebar PgDn should move sidebarCursor (not scrollY): cursor=%d scrollY=%d", app.sidebarCursor, app.scrollY)
+	}
+	afterPgDn := app.sidebarCursor
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyRune, 'u', tcell.ModNone))
+	if app.sidebarCursor >= afterPgDn || app.scrollY != 0 {
+		t.Fatalf("file sidebar 'u' should move sidebarCursor up (not scrollY): before=%d after=%d scrollY=%d", afterPgDn, app.sidebarCursor, app.scrollY)
+	}
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyRune, 'd', tcell.ModNone))
+	if app.sidebarCursor <= 0 || app.scrollY != 0 {
+		t.Fatalf("file sidebar 'd' should move sidebarCursor down (not scrollY): cursor=%d scrollY=%d", app.sidebarCursor, app.scrollY)
+	}
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyPgUp, 0, tcell.ModNone))
+	if app.sidebarCursor != 0 || app.scrollY != 0 {
+		t.Fatalf("file sidebar PgUp should return cursor toward 0 (not scrollY): cursor=%d scrollY=%d", app.sidebarCursor, app.scrollY)
+	}
+
+	// 2. Commit mode with code view focused: Up/Down scroll code view and cancel momentum without changing commitsCursor.
+	app.showCommitsSidebar = true
+	app.commits = make([]git.CommitMeta, 12)
+	for i := range app.commits {
+		app.commits[i] = git.CommitMeta{Hash: "h" + string(rune('a'+i)), Short: "h" + string(rune('a'+i)), Subject: "commit"}
+	}
+	app.commitsCursor = 0
+	app.focusSidebar = false
+	app.scrollY = 5
+	app.scrollCur = 5
+	app.scrollTarget = 25
+	app.scrollVel = 40
+	app.scrollDuration = 0.5
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
+	if app.commitsCursor != 0 || app.scrollY != 6 || app.hasPendingScroll() || app.scrollVel != 0 {
+		t.Fatalf("commit mode code-view Down: cursor=%d scrollY=%d pending=%v vel=%v (want 0, 6, false, 0)", app.commitsCursor, app.scrollY, app.hasPendingScroll(), app.scrollVel)
+	}
+	app.scrollTarget = 0
+	app.scrollVel = -40
+	app.scrollDuration = 0.5
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyUp, 0, tcell.ModNone))
+	if app.commitsCursor != 0 || app.scrollY != 5 || app.hasPendingScroll() || app.scrollVel != 0 {
+		t.Fatalf("commit mode code-view Up: cursor=%d scrollY=%d pending=%v vel=%v (want 0, 5, false, 0)", app.commitsCursor, app.scrollY, app.hasPendingScroll(), app.scrollVel)
+	}
+
+	// 3. Commit sidebar focused: PgDn/PgUp/d/u page commitsCursor without scrolling code view.
+	app.focusSidebar = true
+	app.scrollY = 5
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyPgDn, 0, tcell.ModNone))
+	if app.commitsCursor == 0 || app.scrollY != 5 {
+		t.Fatalf("commit sidebar PgDn should move commitsCursor (not scrollY): cursor=%d scrollY=%d", app.commitsCursor, app.scrollY)
+	}
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyPgUp, 0, tcell.ModNone))
+	if app.commitsCursor != 0 || app.scrollY != 5 {
+		t.Fatalf("commit sidebar PgUp should return commitsCursor to 0 (not scrollY): cursor=%d scrollY=%d", app.commitsCursor, app.scrollY)
+	}
+}

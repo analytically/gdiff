@@ -361,7 +361,7 @@ func TestRound2TUIAuditFindings(t *testing.T) {
 		app := New(changeset.Options{Mode: changeset.ModeUnified, ShowSidebar: true})
 		app.width, app.height = 140, 40
 		app.showCommitsSidebar = true
-		app.focusSidebar = false // Tab focused diff pane: j/k scroll diff while Up/Down navigate commits
+		app.focusSidebar = false // Tab focused diff pane: Up/Down and j/k scroll diff instead of switching commits
 		app.commits = []git.CommitMeta{
 			{Hash: "1111111", Short: "1111111", Subject: "first"},
 			{Hash: "2222222", Short: "2222222", Subject: "second"},
