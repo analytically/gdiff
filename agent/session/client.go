@@ -105,7 +105,7 @@ func EnsureDaemonRunning(ctx context.Context) (*Client, error) {
 		return nil, err
 	}
 	cmd := exec.Command(exe, "daemon", "serve")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	detachDaemon(cmd)
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil
