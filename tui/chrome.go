@@ -452,7 +452,7 @@ func (a *App) menuItems(id menuID) []menuItem {
 			{label: "Next uncovered line", hint: "U", action: func(a *App) bool { a.jumpNextUncovered(); return false }},
 			{separator: true},
 			// Search & Filter
-			{label: "Filter file tree", hint: "f", action: func(a *App) bool {
+			{label: "Filter file tree…", hint: "f", action: func(a *App) bool {
 				if !a.showSidebar && a.width >= 60 {
 					a.showSidebar = true
 					a.layout.rebuild(a.slots, a.currentSplit(), a.opts.HunkHeaders)
@@ -462,8 +462,8 @@ func (a *App) menuItems(id menuID) []menuItem {
 				a.inputBuf = a.sidebarFilter
 				return false
 			}},
-			{label: "Search modified files", hint: "/", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeModified); return false }},
-			{label: "Search entire repo", hint: "→", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeRepo); return false }},
+			{label: "Search modified files…", hint: "/", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeModified); return false }},
+			{label: "Search entire repo…", hint: "→", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeRepo); return false }},
 			{separator: true},
 			// Scroll
 			{label: "Top", hint: "g", action: func(a *App) bool { a.scrollY = 0; return false }},
@@ -485,7 +485,7 @@ func (a *App) menuItems(id menuID) []menuItem {
 				}
 				return false
 			}},
-			{label: "Add inline note", hint: "i", action: func(a *App) bool { a.inputMode = inputNote; a.inputBuf = ""; return false }},
+			{label: "Add inline note…", hint: "i", action: func(a *App) bool { a.inputMode = inputNote; a.inputBuf = ""; return false }},
 			{label: "Copy commit for agent", hint: "Y", action: func(a *App) bool { a.copyCommitForAgent(a.runCtx); return false }},
 			{label: "Send commit to session…", hint: "o", action: func(a *App) bool { a.openAgentPicker(a.runCtx, sendKindCommit); return false }},
 			{label: "Send pointer to session…", hint: "p", action: func(a *App) bool { a.openAgentPicker(a.runCtx, sendKindPointer); return false }},

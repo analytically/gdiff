@@ -100,7 +100,7 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 				items := a.appendPresetMenuItems(nil, "commit", true)
 				items = append(items,
 					menuItem{separator: true},
-					menuItem{label: "Send commit to agent", hint: "o", action: func(a *App) bool {
+					menuItem{label: "Send commit to agent…", hint: "o", action: func(a *App) bool {
 						a.openAgentPicker(a.runCtx, sendKindCommit)
 						return false
 					}},
@@ -212,7 +212,7 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 			items = a.appendPresetMenuItems(items, "commit", true)
 			items = append(items,
 				menuItem{separator: true},
-				menuItem{label: "Send commit to agent", hint: "o", action: func(a *App) bool {
+				menuItem{label: "Send commit to agent…", hint: "o", action: func(a *App) bool {
 					a.openAgentPicker(a.runCtx, sendKindCommit)
 					return false
 				}},
@@ -269,11 +269,11 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 	}
 	items = append(items,
 		menuItem{separator: true},
-		menuItem{label: "Send pointer to agent", hint: "p", action: func(a *App) bool {
+		menuItem{label: "Send pointer to agent…", hint: "p", action: func(a *App) bool {
 			a.openAgentPicker(a.runCtx, sendKindPointer)
 			return false
 		}},
-		menuItem{label: "Add inline note", hint: "c", action: func(a *App) bool {
+		menuItem{label: "Add inline note…", hint: "c", action: func(a *App) bool {
 			a.inputMode = inputNote
 			a.inputBuf = ""
 			return false
