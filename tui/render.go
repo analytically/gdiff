@@ -480,11 +480,11 @@ func (a *App) drawFileBar(x, y, w int, slot *fileSlot) {
 	switch e.Status {
 	case changeset.StatusAdded:
 		badgeSt := st.Background(a.theme.AddBG).Foreground(a.theme.AddFG).Bold(false)
-		cx = drawText(a.screen, cx, y, x+w-1, "ADDED", badgeSt)
+		cx = drawText(a.screen, cx, y, x+w-1, "A", badgeSt)
 		cx = drawText(a.screen, cx, y, x+w-1, " ", st)
 	case changeset.StatusDeleted:
 		badgeSt := st.Background(a.theme.DelBG).Foreground(a.theme.DelFG).Bold(false)
-		cx = drawText(a.screen, cx, y, x+w-1, "DELETED", badgeSt)
+		cx = drawText(a.screen, cx, y, x+w-1, "D", badgeSt)
 		cx = drawText(a.screen, cx, y, x+w-1, " ", st)
 	default:
 		cx = drawText(a.screen, cx, y, x+w-1, statusCodeSpace(e.Status), st.Foreground(a.statusColor(e.Status)))
