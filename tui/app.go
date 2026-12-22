@@ -666,11 +666,14 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 				}
 				wasDragging := a.marqueeDragActive || a.draggingScrollbar || a.draggingCommitHdr || a.draggingSidebar || a.sel.dragging
 				prevCtxCursor := a.ctxMenuCursor
+				prevMenuCursor := a.menuCursor
 				a.handleMouse(e)
 				if a.quitRequested {
 					return nil
 				}
-				if e.Buttons() != tcell.ButtonNone || wasDragging || (a.ctxMenuOpen && a.ctxMenuCursor != prevCtxCursor) {
+				if e.Buttons() != tcell.ButtonNone || wasDragging ||
+					(a.ctxMenuOpen && a.ctxMenuCursor != prevCtxCursor) ||
+					(a.activeMenu != menuNone && a.menuCursor != prevMenuCursor) {
 					dirty = true
 				}
 
@@ -2216,6 +2219,21 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		}
 		a.cancelThemePreview()
 		a.activeMenu = menuNone
+		return
+	}
+	// Hover inside an open top dropdown menu updates the highlighted item immediately.
+	if btns == tcell.ButtonNone && a.activeMenu != menuNone {
+		items := a.menuItems(a.activeMenu)
+		bx, by, bw, bh := a.menuBox[0], a.menuBox[1], a.menuBox[2], a.menuBox[3]
+		if bw > 0 && bh > 0 && mx >= bx && mx < bx+bw && my >= by+1 && my < by+bh-1 {
+			idx := a.menuScroll + (my - (by + 1))
+			if idx >= 0 && idx < len(items) && !items[idx].separator && idx != a.menuCursor {
+				a.menuCursor = idx
+				if a.activeMenu == menuTheme {
+					a.syncMenuThemePreview()
+				}
+			}
+		}
 		return
 	}
 	// Click dropdown item when open (must hit inside dropdown box; outside dismisses).
