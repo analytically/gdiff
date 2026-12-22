@@ -1,0 +1,72 @@
+package tui
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/analytically/gdiff/core/config"
+)
+
+func (a *App) reviewPresetsForScope(scope string) []config.ReviewPreset {
+	cfg := config.Load(a.opts.RepoDir)
+	all := cfg.EffectiveReviewPresets()
+	out := make([]config.ReviewPreset, 0, len(all))
+	for _, p := range all {
+		ps := strings.ToLower(strings.TrimSpace(p.Scope))
+		if ps == "" || ps == "both" || ps == scope {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (a *App) buildPresetPrompt(p config.ReviewPreset, isCommit bool) string {
+	var b strings.Builder
+	b.WriteString(strings.TrimSpace(p.Prompt))
+
+	var meta []string
+	if p.Model != "" {
+		meta = append(meta, "model: "+p.Model)
+	}
+	if p.Effort != "" {
+		meta = append(meta, "effort: "+p.Effort)
+	}
+	if p.Fresh {
+		meta = append(meta, "fresh session")
+	}
+	if len(meta) > 0 {
+		b.WriteString("\n\n[review routing: ")
+		b.WriteString(strings.Join(meta, " | "))
+		b.WriteByte(']')
+	}
+
+	if a.opts.RepoDir != "" {
+		for _, rule := range []string{"AGENTS.md", "CLAUDE.md"} {
+			if st, err := os.Stat(filepath.Join(a.opts.RepoDir, rule)); err == nil && !st.IsDir() {
+				b.WriteString("\nFollow repository guidelines in `")
+				b.WriteString(rule)
+				b.WriteString("`.")
+				break
+			}
+		}
+	}
+
+	if !isCommit {
+		if selCtx := a.selectedCodeContext(); selCtx != "" {
+			b.WriteString("\n\n")
+			b.WriteString(selCtx)
+		}
+	}
+	return b.String()
+}
+
+func (a *App) sendPresetToAgent(ctx context.Context, p config.ReviewPreset, isCommit bool) {
+	msg := a.buildPresetPrompt(p, isCommit)
+	kind := sendKindMessage
+	if isCommit {
+		kind = sendKindCommit
+	}
+	a.sendDirectOrPick(ctx, kind, msg)
+}

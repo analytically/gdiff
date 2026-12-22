@@ -45,7 +45,7 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 					a.selectCommit(ch.idx)
 				}
 				c := a.commits[ch.idx]
-				return []menuItem{
+				items := []menuItem{
 					{label: "Copy SHA (" + c.Short + ")", action: func(a *App) bool {
 						_ = copyToClipboard(c.Hash)
 						a.statusMsg = "copied " + c.Short
@@ -82,6 +82,7 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 						return false
 					}},
 				}
+				return a.appendPresetMenuItems(items, "commit", true)
 			}
 		}
 	}
@@ -148,7 +149,7 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 					return false
 				}},
 			)
-			return items
+			return a.appendPresetMenuItems(items, "commit", true)
 		}
 	}
 
@@ -180,12 +181,35 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 			a.inputBuf = ""
 			return false
 		}},
+	)
+	items = a.appendPresetMenuItems(items, "selection", false)
+	items = append(items,
 		menuItem{separator: true},
 		menuItem{label: "Toggle blame", hint: "B", checked: &a.opts.Blame, action: func(a *App) bool {
 			a.toggleBlame()
 			return false
 		}},
 	)
+	return items
+}
+
+func (a *App) appendPresetMenuItems(items []menuItem, scope string, isCommit bool) []menuItem {
+	presets := a.reviewPresetsForScope(scope)
+	if len(presets) == 0 {
+		return items
+	}
+	items = append(items, menuItem{separator: true})
+	for _, p := range presets {
+		preset := p
+		items = append(items, menuItem{
+			label: preset.Label,
+			hint:  preset.Effort,
+			action: func(a *App) bool {
+				a.sendPresetToAgent(a.runCtx, preset, isCommit)
+				return false
+			},
+		})
+	}
 	return items
 }
 
