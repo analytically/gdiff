@@ -446,7 +446,7 @@ func buildFileTypeSummary(entries []changeset.FileEntry) (string, []fileTypeCoun
 	used := 0
 	for i := 0; i < shown; i++ {
 		if i > 0 {
-			b.WriteString(" · ")
+			b.WriteString(", ")
 		}
 		b.WriteString(top[i].ext)
 		if top[i].count > 1 {
@@ -457,7 +457,7 @@ func buildFileTypeSummary(entries []changeset.FileEntry) (string, []fileTypeCoun
 	}
 	rem := len(entries) - used
 	if rem > 0 {
-		b.WriteString(" · +")
+		b.WriteString(", +")
 		fmt.Fprintf(&b, "%d", rem)
 	}
 	b.WriteByte(')')

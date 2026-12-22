@@ -223,3 +223,73 @@ func TestClickingBottomFilesInDiffModeSidebarSelectsAndScrollsToThem(t *testing.
 		t.Fatalf("expected active '▎' indicator on wrapper.h row in file bar after mouse release, got %q", string(ch))
 	}
 }
+
+func TestSidebarBorderDragResizeAndCursor(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	app := New(changeset.Options{
+		Source:      changeset.SourceWorkingTree,
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		Theme:       "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(130, 28)
+	app.screen = sim
+	app.width, app.height = 130, 28
+	app.showCommitsSidebar = true
+	app.render()
+
+	_, borderX, _, _ := app.sidebarBounds(130)
+	if borderX <= 0 {
+		t.Fatalf("expected visible sidebar border, got %d", borderX)
+	}
+
+	// Hovering border reports ew-resize cursor shape.
+	if got := app.cursorShapeAt(borderX, topBodyY+2, tcell.ButtonNone); got != mouseCursorEWResize {
+		t.Fatalf("expected cursor %q on sidebar border, got %q", mouseCursorEWResize, got)
+	}
+
+	// Border displays a centered ↔ grip glyph.
+	hasGrip := false
+	for y := topBodyY; y < 28-1-app.commitPromptBarHeight(); y++ {
+		if ch, _, _, _ := sim.GetContent(borderX, y); ch == '↔' {
+			hasGrip = true
+			break
+		}
+	}
+	if !hasGrip {
+		t.Fatalf("expected '↔' resize grip on vertical sidebar border at x=%d", borderX)
+	}
+
+	// Drag right to widen to 46 columns.
+	app.handleMouse(tcell.NewEventMouse(borderX, topBodyY+4, tcell.Button1, tcell.ModNone))
+	if !app.draggingSidebar {
+		t.Fatalf("expected mouse down on border to start draggingSidebar")
+	}
+	app.handleMouse(tcell.NewEventMouse(46, topBodyY+4, tcell.Button1, tcell.ModNone))
+	if got := app.cursorShapeAt(0, 0, tcell.Button1); got != mouseCursorEWResize {
+		t.Fatalf("expected ew-resize cursor locked during drag, got %q", got)
+	}
+	app.handleMouse(tcell.NewEventMouse(46, topBodyY+4, tcell.ButtonNone, tcell.ModNone))
+	if app.draggingSidebar {
+		t.Fatalf("expected mouse release to stop draggingSidebar")
+	}
+	if app.sidebarWidth() != 46 {
+		t.Fatalf("expected sidebarWidth=46 after drag, got %d", app.sidebarWidth())
+	}
+
+	// Drag far left (past minW/2) collapses cleanly to the 1-column ↔ rail at x=0.
+	app.handleMouse(tcell.NewEventMouse(46, topBodyY+4, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(5, topBodyY+4, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(5, topBodyY+4, tcell.ButtonNone, tcell.ModNone))
+	if !app.sidebarCollapsed || app.sidebarWidth() != 0 {
+		t.Fatalf("expected sidebar collapsed when dragged to x=5, got collapsed=%v width=%d", app.sidebarCollapsed, app.sidebarWidth())
+	}
+	if _, bx, diffX, _ := app.sidebarBounds(130); bx != 0 || diffX != 1 {
+		t.Fatalf("expected collapsed sidebar rail at x=0 and diffX=1, got bx=%d diffX=%d", bx, diffX)
+	}
+}

@@ -2,9 +2,13 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -77,6 +81,13 @@ func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 	}
 	// Purge card cache so relative ages (%cr), refs (%D), and subjects (%s) refresh for all commits.
 	a.commitCardCache = nil
+	var prevHashes map[string]struct{}
+	if len(a.commits) > 0 {
+		prevHashes = make(map[string]struct{}, len(a.commits))
+		for _, c := range a.commits {
+			prevHashes[c.Hash] = struct{}{}
+		}
+	}
 	a.mu.Lock()
 	a.commits = e.commits
 	a.mu.Unlock()
@@ -86,6 +97,21 @@ func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 		a.commitsScroll = 0
 		a.commitsManualScroll = false
 		return
+	}
+	newUnread := 0
+	if len(prevHashes) > 0 && !e.keepScroll {
+		for _, c := range a.commits {
+			if _, seen := prevHashes[c.Hash]; seen {
+				break
+			}
+			if a.unreadCommits == nil {
+				a.unreadCommits = make(map[string]bool)
+			}
+			if !a.unreadCommits[c.Hash] {
+				a.unreadCommits[c.Hash] = true
+				newUnread++
+			}
+		}
 	}
 	if e.keepScroll {
 		if a.commitRestore.active {
@@ -187,6 +213,22 @@ func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 		if a.commitsCursor == 0 {
 			a.commitsScroll = 0
 			a.commitsManualScroll = false
+		}
+	}
+	if newUnread > 0 && a.showCommitsSidebar {
+		shouldScroll := true
+		if strings.TrimSpace(a.sidebarFilter) != "" {
+			shouldScroll = false
+			for _, idx := range a.filteredCommitIndices() {
+				if a.unreadCommits[a.commits[idx].Hash] {
+					shouldScroll = true
+					break
+				}
+			}
+		}
+		if shouldScroll {
+			a.commitsScroll = 0
+			a.commitsManualScroll = true
 		}
 	}
 	if a.showCommitsSidebar {
@@ -766,7 +808,7 @@ func (a *App) handleMouseWheelCommitsOnly(ev *tcell.EventMouse) bool {
 	}
 	mx, my := ev.Position()
 	sw := a.sidebarWidth()
-	if sw <= 0 || my < topBodyY || my >= a.height-1-a.commitPromptBarHeight() {
+	if sw <= 0 || my < topBodyY || my >= a.height-1 {
 		return false
 	}
 	sidebarX, _, _, _ := a.sidebarBounds(a.width)
@@ -790,13 +832,63 @@ func (a *App) renderCommitsSidebarOnly() {
 		return
 	}
 	sidebarX, _, _, _ := a.sidebarBounds(a.width)
-	panelH := a.height - topBodyY - 1 - a.commitPromptBarHeight()
+	panelH := a.height - topBodyY - 1
 	if panelH <= 0 {
 		return
 	}
 	a.drawCommitsSidebar(sidebarX, topBodyY, sw, panelH)
 	a.lastAgesSig = a.computeVisibleAgesSig(a.currentNow())
 	a.screen.Show()
+}
+
+// splitConventionalSubject splits "<type>[(<scope>)][!]: <summary>" onto two
+// parts so commit cards can place the conventional prefix on row 0 and the
+// message summary on rows 1–2.
+func splitConventionalSubject(subject string) (prefix, rest string, ok bool) {
+	s := strings.TrimSpace(subject)
+	colon := strings.IndexByte(s, ':')
+	if colon <= 0 || colon > 32 || colon+1 >= len(s) || s[colon+1] != ' ' {
+		return "", "", false
+	}
+	head := s[:colon]
+	// Strip optional breaking-change marker '!' before checking type/scope.
+	bodyHead := strings.TrimSuffix(head, "!")
+	if bodyHead == "" {
+		return "", "", false
+	}
+	if lp := strings.IndexByte(bodyHead, '('); lp >= 0 {
+		if lp == 0 || bodyHead[len(bodyHead)-1] != ')' || strings.IndexByte(bodyHead, ')') != len(bodyHead)-1 {
+			return "", "", false
+		}
+		typ := bodyHead[:lp]
+		scope := bodyHead[lp+1 : len(bodyHead)-1]
+		if !isConvType(typ) || scope == "" {
+			return "", "", false
+		}
+	} else if !isConvType(bodyHead) {
+		return "", "", false
+	}
+	rest = strings.TrimSpace(s[colon+2:])
+	if rest == "" {
+		return "", "", false
+	}
+	return head + ":", rest, true
+}
+
+func isConvType(s string) bool {
+	if s == "" || len(s) > 16 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		isLower := b >= 'a' && b <= 'z'
+		isUpper := b >= 'A' && b <= 'Z'
+		isDigit := b >= '0' && b <= '9'
+		if !isLower && !isUpper && !isDigit && b != '-' && b != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *App) cachedCardFor(c git.CommitMeta, innerW int) cachedCommitCard {
@@ -979,7 +1071,7 @@ func (a *App) computeVisibleAgesSig(now time.Time) string {
 		b.WriteString(formatCommitAgeAt(*a.commitMeta, now))
 	}
 	if a.showCommitsSidebar && len(a.commits) > 0 {
-		remH := max(5, a.height-topBodyY-2-a.commitPromptBarHeight())
+		remH := max(5, a.height-topBodyY-2)
 		maxCards := max(2, remH/commitCardHeight+2)
 		end := min(len(a.commits), a.commitsScroll+maxCards)
 		for i := max(0, a.commitsScroll); i < end; i++ {
@@ -1221,7 +1313,7 @@ func (a *App) applyCachedCommit(meta git.CommitMeta, c *cachedCommitReview) {
 		c.layoutHunkHeaders = a.opts.HunkHeaders
 	}
 	a.clampScroll(a.bodyH())
-	a.statusMsg = "L diff mode"
+	a.statusMsg = "S-Tab diff mode"
 }
 
 func (a *App) refreshCommitsPreservingView() {
@@ -1362,7 +1454,7 @@ func (a *App) applyLoadedCommit(meta git.CommitMeta, entries []changeset.FileEnt
 		}
 		a.clampScroll(a.bodyH())
 	}
-	a.statusMsg = "L diff mode"
+	a.statusMsg = "S-Tab diff mode"
 }
 
 func (a *App) toggleCommitsSidebar() {
@@ -1370,6 +1462,10 @@ func (a *App) toggleCommitsSidebar() {
 }
 
 func (a *App) setCommitsSidebar(enable, persist bool) {
+	a.setCommitsSidebarWithAnchor(enable, persist, "")
+}
+
+func (a *App) setCommitsSidebarWithAnchor(enable, persist bool, anchorHash string) {
 	if a.showCommitsSidebar == enable {
 		return
 	}
@@ -1392,6 +1488,9 @@ func (a *App) setCommitsSidebar(enable, persist bool) {
 		a.commitCardCache = nil
 		a.commitRestore = commitViewAnchor{}
 		a.pendingDiffAnchor = diffScrollAnchor{}
+		if anchorHash == "" {
+			a.unreadCommits = nil
+		}
 		a.commitHash = ""
 		a.commitsCursor = 0
 		a.commitsScroll = 0
@@ -1401,8 +1500,15 @@ func (a *App) setCommitsSidebar(enable, persist bool) {
 		a.commitResolving = false
 		a.commitResolveQuery = ""
 		a.commitsFetchLimit = commitListLimit
-		a.statusMsg = "commits mode (↑/↓ browse, L for diff mode)"
-		a.loadRecentCommits()
+		a.statusMsg = "commits mode (↑/↓ browse, S-Tab for diff mode)"
+		if anchorHash != "" {
+			a.loadRecentCommitsOpts(anchorHash, false, a.effectiveCommitLimit())
+		} else {
+			if len(a.commits) > 0 {
+				a.selectCommit(0)
+			}
+			a.loadRecentCommits()
+		}
 	} else {
 		a.commitPromptFocused = false
 		a.mu.Lock()
@@ -1504,6 +1610,9 @@ func (a *App) selectCommitWithDelay(idx int, delay time.Duration) {
 	a.commitsCursor = idx
 	if !a.commitRestore.active {
 		a.commitsManualScroll = false
+		if len(a.unreadCommits) > 0 {
+			delete(a.unreadCommits, meta.Hash)
+		}
 	}
 	if a.commitCache != nil {
 		if cached, ok := a.commitCache[meta.Hash]; ok && cached.optSig == a.commitOptionsSig() {
@@ -1587,7 +1696,7 @@ func (a *App) scrollCommitsBy(delta int) {
 	}
 	a.commitsManualScroll = true
 	a.commitsScroll += delta
-	remH := a.height - topBodyY - 2 - a.commitPromptBarHeight()
+	remH := a.height - topBodyY - 2
 	maxCards := remH / commitCardHeight
 	if maxCards < 1 {
 		maxCards = 1
@@ -1698,6 +1807,159 @@ func ellipsizeRight(s string, maxW int) string {
 	return b.String()
 }
 
+func formatCommitDayHeader(day string, count int, unread int, now time.Time) string {
+	label := day
+	if day != "" {
+		today := now.Local().Format("Jan 2, 2006")
+		yesterday := now.Local().AddDate(0, 0, -1).Format("Jan 2, 2006")
+		switch day {
+		case today:
+			label = "today"
+		case yesterday:
+			label = "yesterday"
+		default:
+			if t, err := time.Parse("Jan 2, 2006", day); err == nil && t.Year() == now.Local().Year() {
+				label = t.Format("Jan 2")
+			}
+		}
+	}
+	if unread > 0 {
+		if label == "today" || label == "yesterday" {
+			return fmt.Sprintf("Commits (%d) %s · %d new", count, label, unread)
+		}
+		return fmt.Sprintf("%d new · %s (%d)", unread, label, count)
+	}
+	if label == "today" || label == "yesterday" {
+		return fmt.Sprintf("Commits (%d) %s", count, label)
+	}
+	return fmt.Sprintf("Commits (%d) on %s", count, label)
+}
+
+func formatCompactCount(n int) string {
+	switch {
+	case n < 1000:
+		return fmt.Sprintf("%d", n)
+	case n < 1000000:
+		return fmt.Sprintf("%dk", (n+500)/1000)
+	default:
+		t := (n + 50000) / 100000
+		if t%10 == 0 {
+			return fmt.Sprintf("%dm", t/10)
+		}
+		return fmt.Sprintf("%d.%dm", t/10, t%10)
+	}
+}
+
+func drawCommitCardStats(screen tcell.Screen, rightX, y, added, deleted int, base tcell.Style, th Theme, showNumbers, showBar bool) int {
+	addSt := base.Foreground(th.AddFG)
+	delSt := base.Foreground(th.DelFG)
+	mutSt := base.Foreground(th.Muted)
+	x := rightX
+	if showBar {
+		addBlocks, delBlocks := statBlocks5(added, deleted)
+		x -= 5
+		bx := x
+		for i := 0; i < addBlocks; i++ {
+			screen.Put(bx, y, "■", addSt)
+			bx++
+		}
+		for i := 0; i < delBlocks; i++ {
+			screen.Put(bx, y, "■", delSt)
+			bx++
+		}
+		for i := addBlocks + delBlocks; i < 5; i++ {
+			screen.Put(bx, y, "□", mutSt)
+			bx++
+		}
+	}
+	if !showNumbers {
+		return x
+	}
+	if deleted > 0 {
+		s := "-" + formatCompactCount(deleted)
+		if showBar {
+			x -= len(s) + 1
+		} else {
+			x -= len(s)
+		}
+		drawText(screen, x, y, rightX, s, delSt)
+		if !showBar && added > 0 {
+			x--
+		}
+	}
+	if added > 0 {
+		s := "+" + formatCompactCount(added)
+		if showBar {
+			x -= len(s) + 1
+		} else {
+			x -= len(s)
+		}
+		drawText(screen, x, y, rightX, s, addSt)
+	}
+	return x
+}
+
+var lazygitAuthorPalette = [8]tcell.Color{
+	tcell.NewRGBColor(0x58, 0xa6, 0xff), // blue
+	tcell.NewRGBColor(0x3f, 0xb9, 0x50), // green
+	tcell.NewRGBColor(0xd2, 0x99, 0x22), // amber
+	tcell.NewRGBColor(0xbc, 0x8c, 0xff), // purple
+	tcell.NewRGBColor(0x39, 0xc5, 0xcf), // cyan
+	tcell.NewRGBColor(0xf7, 0x78, 0xba), // pink
+	tcell.NewRGBColor(0xff, 0xa6, 0x57), // orange
+	tcell.NewRGBColor(0x79, 0xc0, 0xff), // sky
+}
+
+// authorColor returns a deterministic lazygit-style color hashed from the
+// commit author's email (falling back to name) so each contributor stands out.
+func authorColor(c git.CommitMeta) tcell.Color {
+	key := strings.ToLower(strings.TrimSpace(c.Email))
+	if key == "" {
+		key = strings.ToLower(strings.TrimSpace(c.Author))
+	}
+	if key == "" {
+		return tcell.ColorDefault
+	}
+	var h uint32 = 2166136261
+	for i := 0; i < len(key); i++ {
+		h ^= uint32(key[i])
+		h *= 16777619
+	}
+	return lazygitAuthorPalette[h%uint32(len(lazygitAuthorPalette))]
+}
+
+// authorInitials compacts an author name into 1-2 uppercase initials (e.g.
+// "Mathias Bogaert" -> "MB", "Alice" -> "AL", "Alice & Claude" -> "AC").
+func authorInitials(name string) string {
+	var parts []string
+	for _, tok := range strings.Fields(name) {
+		if tok == "&" || tok == "+" || tok == "and" {
+			continue
+		}
+		parts = append(parts, tok)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	if len(parts) == 1 {
+		r := []rune(parts[0])
+		if len(r) == 1 {
+			return strings.ToUpper(string(r[0]))
+		}
+		return strings.ToUpper(string(r[:2]))
+	}
+	first := []rune(parts[0])
+	last := []rune(parts[len(parts)-1])
+	return strings.ToUpper(string([]rune{first[0], last[0]}))
+}
+
+func formatCommitCardAge(age string) string {
+	if age == "" || age == "Now" || strings.HasSuffix(age, " ago") {
+		return age
+	}
+	return age + " ago"
+}
+
 func (a *App) drawCommitsSidebar(x, y, w, h int) {
 	bg := a.sidebarSurface(a.theme.SidebarBG)
 	baseSt := tcell.StyleDefault.Background(bg).Foreground(a.theme.FG)
@@ -1722,18 +1984,48 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 	// Top panel header styled after GitHub's commits timeline header.
 	vis := a.filteredCommitIndices()
 	filtered := strings.TrimSpace(a.sidebarFilter) != ""
-	hdrSt := tcell.StyleDefault.Background(a.theme.HeaderBG).Foreground(a.theme.Muted)
+	hdrSt := baseSt.Foreground(a.theme.Muted)
 	fillRow(a.screen, x, ry, w, hdrSt)
+	unreadCount := 0
+	if len(a.unreadCommits) > 0 {
+		for _, c := range a.commits {
+			if a.unreadCommits[c.Hash] {
+				unreadCount++
+			}
+		}
+	}
+	dayCounts := make(map[string]int, 8)
+	remoteCount := 0
+	for _, idx := range vis {
+		if d := a.commits[idx].Day; d != "" {
+			dayCounts[d]++
+		}
+		if !a.commits[idx].LocalOnly {
+			remoteCount++
+		}
+	}
+	now := a.currentNow()
 	hdrText := fmt.Sprintf("Commits (%d)", len(a.commits))
 	if filtered {
 		hdrText = fmt.Sprintf("Commits (%d/%d)", len(vis), len(a.commits))
+		if unreadCount > 0 {
+			hdrText += fmt.Sprintf(" · %d new", unreadCount)
+		}
 	} else if len(vis) > 0 && a.commits[vis[0]].Day != "" {
-		hdrText = fmt.Sprintf("Commits on %s", a.commits[vis[0]].Day)
+		d := a.commits[vis[0]].Day
+		hdrText = formatCommitDayHeader(d, dayCounts[d], unreadCount, now)
+	} else if unreadCount > 0 {
+		hdrText += fmt.Sprintf(" · %d new", unreadCount)
 	}
 	hx := drawText(a.screen, x+1, ry, rightX, "○─ ", hdrSt.Foreground(a.theme.Muted))
 	drawTextEllipRight(a.screen, hx, ry, rightX, hdrText, hdrSt.Foreground(a.theme.FG))
 	ry++
 	remH--
+	if remH >= 2 {
+		fillRow(a.screen, x, ry, w, baseSt)
+		ry++
+		remH--
+	}
 
 	if (a.commitsLoading && len(a.commits) == 0) || (a.commitResolving && len(vis) == 0) {
 		msg := "loading commits…"
@@ -1783,45 +2075,148 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 		a.commitsScroll = 0
 	}
 
+	// Use consistent bar visibility, author format & separator style across all visible commit cards:
+	//   - Hide the 5-square diffstat bar on ALL visible cards if any card would be crowded by it.
+	//   - Prefer full author name with dots, then initials with dots, then initials with spaces.
+	showCommitBars := true
+	useFullAuthor := true
+	useMetaDots := true
+	cardNumW := func(c git.CommitMeta) int {
+		if c.Added <= 0 && c.Deleted <= 0 {
+			return 0
+		}
+		nw := 0
+		if c.Deleted > 0 {
+			nw += len(formatCompactCount(c.Deleted)) + 1
+		}
+		if c.Added > 0 {
+			nw += len(formatCompactCount(c.Added)) + 1
+		}
+		if c.Added > 0 && c.Deleted > 0 {
+			nw++
+		}
+		return nw
+	}
+	statRightX := x + w - 1
+	for pos := a.commitsScroll; pos < len(vis) && pos < a.commitsScroll+maxCards+2; pos++ {
+		c := a.commits[vis[pos]]
+		if c.Added <= 0 && c.Deleted <= 0 {
+			continue
+		}
+		nw := cardNumW(c)
+		age := formatCommitCardAge(formatCommitAgeAt(c, now))
+		extra := ""
+		if age != "" {
+			extra += " · " + age
+		}
+		if c.LocalOnly {
+			extra += " · ↑"
+		}
+		if a.unreadCommits[c.Hash] {
+			extra += " · new"
+		}
+		minMetaW := textDisplayWidth(authorInitials(commitAuthorLabel(c)) + extra)
+		if statRightX-leftPad < nw+6+minMetaW+1 {
+			showCommitBars = false
+			break
+		}
+	}
+	for pos := a.commitsScroll; pos < len(vis) && pos < a.commitsScroll+maxCards+2; pos++ {
+		c := a.commits[vis[pos]]
+		statW := 0
+		if c.Added > 0 || c.Deleted > 0 {
+			nw := cardNumW(c)
+			fullSW := nw
+			if showCommitBars {
+				fullSW += 6
+			}
+			if statRightX-leftPad >= fullSW+10 {
+				statW = fullSW
+			} else if showCommitBars && statRightX-leftPad >= 12 {
+				statW = 6
+			} else {
+				statW = nw
+			}
+		}
+		avail := statRightX - leftPad - statW
+		age := formatCommitCardAge(formatCommitAgeAt(c, now))
+		extra := ""
+		if age != "" {
+			extra += " · " + age
+		}
+		if c.LocalOnly {
+			extra += " · ↑"
+		}
+		if a.unreadCommits[c.Hash] {
+			extra += " · new"
+		}
+		fullName := commitAuthorLabel(c)
+		if textDisplayWidth(fullName+extra) > avail {
+			useFullAuthor = false
+		}
+		if age != "" && textDisplayWidth(authorInitials(fullName)+extra) > avail {
+			useMetaDots = false
+		}
+	}
+
 	prevDay := a.commits[vis[0]].Day
+	prevLocalOnly := a.commits[vis[0]].LocalOnly
 	if a.commitsScroll > 0 {
 		prevDay = a.commits[vis[a.commitsScroll]].Day
+		prevLocalOnly = a.commits[vis[a.commitsScroll]].LocalOnly
 		if !filtered && prevDay != "" {
 			// Update top header to show the day of the first visible commit.
 			fillRow(a.screen, x, y, w, hdrSt)
 			hx = drawText(a.screen, x+1, y, rightX, "○─ ", hdrSt.Foreground(a.theme.Muted))
-			drawTextEllipRight(a.screen, hx, y, rightX, "Commits on "+prevDay, hdrSt.Foreground(a.theme.FG))
+			dayHdr := formatCommitDayHeader(prevDay, dayCounts[prevDay], unreadCount, now)
+			drawTextEllipRight(a.screen, hx, y, rightX, dayHdr, hdrSt.Foreground(a.theme.FG))
 		}
 	}
 
 	for pos := a.commitsScroll; pos < len(vis) && remH >= 2; pos++ {
 		i := vis[pos]
 		c := a.commits[i]
+		// Header separating local-only unpushed commits above from pushed remote commits below.
+		if prevLocalOnly && !c.LocalOnly && remH >= 4 {
+			fillRow(a.screen, x, ry, w, hdrSt)
+			gx := drawText(a.screen, x+1, ry, rightX, "○─ ", hdrSt.Foreground(a.theme.AddFG))
+			drawTextEllipRight(a.screen, gx, ry, rightX, fmt.Sprintf("Remote (%d)", remoteCount), hdrSt.Foreground(a.theme.FG))
+			ry++
+			remH--
+			fillRow(a.screen, x, ry, w, baseSt)
+			ry++
+			remH--
+		}
+		prevLocalOnly = c.LocalOnly
 		// Inline date group separator when crossing midnight into an earlier day.
-		if c.Day != "" && c.Day != prevDay && remH >= 3 {
+		if c.Day != "" && c.Day != prevDay && remH >= 4 {
 			fillRow(a.screen, x, ry, w, hdrSt)
 			gx := drawText(a.screen, x+1, ry, rightX, "○─ ", hdrSt.Foreground(a.theme.Muted))
-			drawTextEllipRight(a.screen, gx, ry, rightX, "Commits on "+c.Day, hdrSt.Foreground(a.theme.FG))
+			drawTextEllipRight(a.screen, gx, ry, rightX, formatCommitDayHeader(c.Day, dayCounts[c.Day], 0, now), hdrSt.Foreground(a.theme.FG))
+			ry++
+			remH--
+			fillRow(a.screen, x, ry, w, baseSt)
 			ry++
 			remH--
 			prevDay = c.Day
 		}
 
 		isSel := i == a.commitsCursor
-		isActive := a.commitMeta != nil && a.commitMeta.Hash == c.Hash
+		cursorMatchesActive := a.commitMeta != nil && a.commitsCursor >= 0 && a.commitsCursor < len(a.commits) && a.commits[a.commitsCursor].Hash == a.commitMeta.Hash
+		isActive := cursorMatchesActive && a.commitMeta.Hash == c.Hash
+		isUnread := a.unreadCommits[c.Hash]
 		st := baseSt
 		subjFG := a.theme.FG
 		metaFG := a.theme.Muted
-		hashFG := a.theme.LineNumFG
 		if isSel {
 			st = tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.HeaderFG)
 			subjFG = a.theme.HeaderFG
 			metaFG = a.theme.FG
-			hashFG = a.theme.FooterFG
 		} else if isActive {
 			st = tcell.StyleDefault.Background(a.theme.SidebarAct).Foreground(a.theme.FG)
 			metaFG = a.theme.FooterFG
-			hashFG = a.theme.FooterFG
+		} else if isUnread {
+			metaFG = a.theme.FG
 		}
 		startY := ry
 		rowsDrawn := 0
@@ -1839,9 +2234,21 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 					barFG = a.theme.HeaderFG
 				}
 				a.screen.SetContent(x, ry, '▎', nil, st.Foreground(barFG).Bold(true))
+			} else if isUnread && li == 0 {
+				a.screen.SetContent(x, ry, '●', nil, st.Foreground(a.theme.Accent).Bold(true))
 			}
 			if li < len(wrapped) {
-				drawText(a.screen, leftPad, ry, rightX, wrapped[li], st.Foreground(subjFG).Bold(true))
+				line := wrapped[li]
+				if li == 0 && !isSel {
+					if pfx, _, ok := splitConventionalSubject(c.Subject); ok && strings.HasPrefix(line, pfx) {
+						px := drawText(a.screen, leftPad, ry, rightX, pfx, st.Foreground(a.theme.Accent).Bold(true))
+						drawText(a.screen, px, ry, rightX, line[len(pfx):], st.Foreground(subjFG).Bold(true))
+					} else {
+						drawText(a.screen, leftPad, ry, rightX, line, st.Foreground(subjFG).Bold(true))
+					}
+				} else {
+					drawText(a.screen, leftPad, ry, rightX, line, st.Foreground(subjFG).Bold(true))
+				}
 			}
 			ry++
 			remH--
@@ -1858,32 +2265,78 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 				}
 				a.screen.SetContent(x, ry, '▎', nil, st.Foreground(barFG).Bold(true))
 			}
-			// Meta line: always preserve relative age and short hash; truncate only the author name.
+			// Meta line: "<Author> · <age>" on the left, compact diffstat bar on the right (no git ID).
 			mx := leftPad
-			hashStr := cc.shortHash
-			hashLimit := rightX
-			if hashStr != "" && innerW >= 22 {
-				hw := textDisplayWidth(hashStr)
-				if rightX-hw-1 > mx+8 {
-					hashLimit = rightX - hw - 1
-					drawText(a.screen, rightX-hw, ry, rightX, hashStr, st.Foreground(hashFG))
+			metaLimit := rightX
+			if c.Added > 0 || c.Deleted > 0 {
+				nw := cardNumW(c)
+				fullW := nw
+				if showCommitBars {
+					fullW += 6
+				}
+				if statRightX-mx >= fullW+10 {
+					metaLimit = drawCommitCardStats(a.screen, statRightX, ry, c.Added, c.Deleted, st, a.theme, true, showCommitBars) - 1
+				} else if showCommitBars && statRightX-mx >= 12 {
+					metaLimit = drawCommitCardStats(a.screen, statRightX, ry, c.Added, c.Deleted, st, a.theme, false, true) - 1
+				} else if statRightX-mx >= nw+4 {
+					metaLimit = drawCommitCardStats(a.screen, statRightX, ry, c.Added, c.Deleted, st, a.theme, true, false) - 1
 				}
 			}
-			age := formatCommitAgeAt(c, a.currentNow())
-			authorLabel := cc.authorLabel
-			if age != "" {
-				suffix := " · " + age
-				sw := textDisplayWidth(suffix)
-				availAuthor := hashLimit - mx - sw
-				if availAuthor >= 4 {
-					author := ellipsizeRight(authorLabel, availAuthor)
-					ax := drawText(a.screen, mx, ry, hashLimit, author, st.Foreground(metaFG))
-					drawText(a.screen, ax, ry, hashLimit, suffix, st.Foreground(metaFG))
-				} else {
-					drawTextEllipRight(a.screen, mx, ry, hashLimit, age, st.Foreground(metaFG))
+			age := formatCommitCardAge(formatCommitAgeAt(c, a.currentNow()))
+			authorLabel := authorInitials(cc.authorLabel)
+			if useFullAuthor {
+				authorLabel = cc.authorLabel
+			}
+			authorSt := st.Foreground(metaFG)
+			if !isSel {
+				if ac := authorColor(c); ac != tcell.ColorDefault {
+					authorSt = st.Foreground(ac)
 				}
+			}
+			sep := " · "
+			if !useMetaDots {
+				sep = " "
+			}
+			localTag := ""
+			if c.LocalOnly {
+				localTag = sep + "↑"
+			}
+			unreadTag := ""
+			if isUnread {
+				unreadTag = sep + "new"
+			}
+			availW := metaLimit - mx
+			fullW := textDisplayWidth(authorLabel) + textDisplayWidth(localTag) + textDisplayWidth(unreadTag)
+			if age != "" {
+				fullW += textDisplayWidth(sep + age)
+			}
+			drawLocalAndUnread := func(ax int) {
+				if c.LocalOnly {
+					ax = drawText(a.screen, ax, ry, metaLimit, sep, st.Foreground(metaFG))
+					ax = drawText(a.screen, ax, ry, metaLimit, "↑", st.Foreground(a.theme.ModFG).Bold(true))
+				}
+				if isUnread {
+					drawText(a.screen, ax, ry, metaLimit, sep+"new", st.Foreground(a.theme.Accent).Bold(true))
+				}
+			}
+			shortAge := strings.TrimSuffix(age, " ago")
+			shortFullW := textDisplayWidth(authorLabel) + textDisplayWidth(localTag) + textDisplayWidth(unreadTag)
+			if shortAge != "" {
+				shortFullW += textDisplayWidth(sep + shortAge)
+			}
+			if age != "" && fullW <= availW {
+				ax := drawText(a.screen, mx, ry, metaLimit, authorLabel, authorSt)
+				ax = drawText(a.screen, ax, ry, metaLimit, sep+age, st.Foreground(metaFG))
+				drawLocalAndUnread(ax)
+			} else if shortAge != "" && shortFullW <= availW {
+				ax := drawText(a.screen, mx, ry, metaLimit, authorLabel, authorSt)
+				ax = drawText(a.screen, ax, ry, metaLimit, sep+shortAge, st.Foreground(metaFG))
+				drawLocalAndUnread(ax)
+			} else if textDisplayWidth(authorLabel)+textDisplayWidth(localTag)+textDisplayWidth(unreadTag) <= availW {
+				ax := drawText(a.screen, mx, ry, metaLimit, authorLabel, authorSt)
+				drawLocalAndUnread(ax)
 			} else {
-				drawTextEllipRight(a.screen, mx, ry, hashLimit, authorLabel, st.Foreground(metaFG))
+				drawTextEllipRight(a.screen, mx, ry, metaLimit, authorLabel+localTag+unreadTag, authorSt)
 			}
 			ry++
 			remH--
@@ -1945,7 +2398,11 @@ func (a *App) handleCommitPromptKey(ctx context.Context, ev *tcell.EventKey) boo
 				kind = sendKindPointer
 			}
 		}
-		a.openAgentPickerWithMessage(ctx, kind, msg)
+		if ev.Modifiers()&tcell.ModShift != 0 {
+			a.openAgentPickerWithMessage(ctx, kind, msg)
+		} else {
+			a.sendDirectOrPick(ctx, kind, msg)
+		}
 		return false
 	case tcell.KeyRune:
 		a.commitPromptBuf += string(ev.Rune())
@@ -1954,9 +2411,55 @@ func (a *App) handleCommitPromptKey(ctx context.Context, ev *tcell.EventKey) boo
 	return false
 }
 
+var (
+	agentHintCacheMu   sync.Mutex
+	agentHintCacheAt   time.Time
+	agentHintCacheName string
+	agentHintCacheMod  string
+)
+
+func defaultOmarchyAgentAndModel() (name, model string) {
+	agentHintCacheMu.Lock()
+	defer agentHintCacheMu.Unlock()
+	if !agentHintCacheAt.IsZero() && time.Since(agentHintCacheAt) < 5*time.Second {
+		return agentHintCacheName, agentHintCacheMod
+	}
+	agentHintCacheAt = time.Now()
+	cfgHome := os.Getenv("XDG_CONFIG_HOME")
+	home, _ := os.UserHomeDir()
+	if cfgHome == "" && home != "" {
+		cfgHome = filepath.Join(home, ".config")
+	}
+	if cfgHome != "" {
+		if data, err := os.ReadFile(filepath.Join(cfgHome, "omarchy", "defaults", "agent")); err == nil {
+			name = strings.TrimSpace(string(data))
+		}
+	}
+	if name == "agy" && home != "" {
+		if data, err := os.ReadFile(filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")); err == nil {
+			var s struct {
+				Model string `json:"model"`
+			}
+			if json.Unmarshal(data, &s) == nil {
+				model = strings.TrimSpace(s.Model)
+			}
+		}
+	}
+	agentHintCacheName = name
+	agentHintCacheMod = model
+	return name, model
+}
+
 func (a *App) drawCommitPromptBar(w, y int) {
 	if w < 12 || y < 0 || y+2 >= a.height {
 		return
+	}
+	_, borderX, diffX, diffW := a.sidebarBounds(w)
+	startX := 0
+	barW := w
+	if diffX > 0 && diffW >= 20 {
+		startX = diffX
+		barW = diffW
 	}
 	bg := a.surface(a.theme.BG)
 	barBG := a.surface(a.theme.HeaderBG)
@@ -1965,21 +2468,39 @@ func (a *App) drawCommitPromptBar(w, y int) {
 		ruleColor = a.theme.Accent
 	}
 	ruleSt := tcell.StyleDefault.Background(bg).Foreground(ruleColor)
-	for cx := 0; cx < w; cx++ {
+	if startX > 0 && borderX >= 0 {
+		borderSt := tcell.StyleDefault.Background(bg).Foreground(a.theme.Border)
+		if a.focusSidebar || a.draggingSidebar {
+			borderSt = borderSt.Foreground(a.theme.Accent)
+		}
+		a.screen.SetContent(borderX, y, '├', nil, borderSt)
+		a.screen.SetContent(borderX, y+1, '│', nil, borderSt)
+		a.screen.SetContent(borderX, y+2, '├', nil, borderSt)
+	}
+	for cx := startX; cx < startX+barW; cx++ {
 		a.screen.Put(cx, y, "─", ruleSt)
 		a.screen.Put(cx, y+2, "─", ruleSt)
 	}
 	rowSt := tcell.StyleDefault.Background(barBG).Foreground(a.theme.FG)
-	fillRow(a.screen, 0, y+1, w, rowSt)
-	cx := drawText(a.screen, 1, y+1, w-1, "> ", rowSt.Foreground(a.theme.Accent).Bold(true))
+	fillRow(a.screen, startX, y+1, barW, rowSt)
+	cx := drawText(a.screen, startX+1, y+1, w-1, "> ", rowSt.Foreground(a.theme.Accent).Bold(true))
 
 	// Right-side hint / selection pill.
-	hint := "Enter send · c focus"
+	agentName, agentModel := defaultOmarchyAgentAndModel()
+	target := agentName
+	if agentName != "" && agentModel != "" {
+		target = agentName + " (" + agentModel + ")"
+	}
+	suffix := "c"
 	if a.commitPromptFocused {
-		hint = "Enter send · Esc unfocus"
+		suffix = "Esc"
+	}
+	hint := "Enter send · " + suffix
+	if target != "" {
+		hint = "Enter: " + target + " · " + suffix
 	}
 	if a.sel.active {
-		if loc := a.selectedLocationLabel(); loc != "" && len(loc) <= 28 && w >= 96 {
+		if loc := a.selectedLocationLabel(); loc != "" && len(loc) <= 28 && barW >= 72 {
 			hint = "+ sel (" + loc + ") · " + hint
 		} else {
 			hint = "+ sel · " + hint
@@ -1987,6 +2508,14 @@ func (a *App) drawCommitPromptBar(w, y int) {
 	}
 	hintW := textDisplayWidth(hint)
 	textMax := w - 2
+	if textMax-cx <= hintW+12 && agentName != "" && agentModel != "" {
+		// Drop model name first when the right-hand prompt bar is narrow.
+		hint = "Enter: " + agentName + " · " + suffix
+		if a.sel.active {
+			hint = "+ sel · " + hint
+		}
+		hintW = textDisplayWidth(hint)
+	}
 	if textMax-cx > hintW+12 {
 		drawText(a.screen, w-1-hintW, y+1, w-1, hint, rowSt.Foreground(a.theme.Muted))
 		textMax = w - 2 - hintW
@@ -1994,19 +2523,7 @@ func (a *App) drawCommitPromptBar(w, y int) {
 
 	if a.commitPromptBuf == "" {
 		if a.commitPromptFocused {
-			a.screen.Put(cx, y+1, "█", rowSt.Foreground(a.theme.Accent))
-		} else {
-			placeholder := "Comment on this diff for an agent…"
-			if a.showCommitsSidebar || a.opts.Source == changeset.SourceShow {
-				if a.sel.active {
-					placeholder = "Comment on selected code in this commit for an agent…"
-				} else {
-					placeholder = "Comment on this commit for an agent…"
-				}
-			} else if a.sel.active {
-				placeholder = "Comment on selected diff lines for an agent…"
-			}
-			drawTextEllipRight(a.screen, cx, y+1, textMax, placeholder, rowSt.Foreground(a.theme.Muted))
+			a.screen.Put(cx, y+1, "█", rowSt.Foreground(a.theme.Accent).Blink(true))
 		}
 		return
 	}
@@ -2021,6 +2538,6 @@ func (a *App) drawCommitPromptBar(w, y int) {
 	}
 	endX := drawText(a.screen, cx, y+1, textMax, shown, rowSt)
 	if a.commitPromptFocused && endX < textMax {
-		a.screen.Put(endX, y+1, "█", rowSt.Foreground(a.theme.Accent))
+		a.screen.Put(endX, y+1, "█", rowSt.Foreground(a.theme.Accent).Blink(true))
 	}
 }

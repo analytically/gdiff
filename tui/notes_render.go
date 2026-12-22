@@ -235,7 +235,20 @@ func (a *App) commitHeaderMaxBodyRows() int {
 	if !a.showCommitsSidebar {
 		return 3
 	}
+	if a.commitHdrCollapsed {
+		return 0
+	}
 	avail := a.height - topBodyY - 1 - a.commitPromptBarHeight()
+	hardMax := avail - 8
+	if hardMax < 1 {
+		hardMax = 1
+	}
+	if a.commitHdrCustomRows > 0 {
+		if a.commitHdrCustomRows > hardMax {
+			return hardMax
+		}
+		return a.commitHdrCustomRows
+	}
 	// Reserve at least 2 card rows (top+bottom) + 10 rows for diff code.
 	maxRows := avail - 12
 	if maxRows < 3 {
@@ -418,7 +431,7 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 	if pinned {
 		a.commitHdrBox = [4]int{x, y, w, cardH}
 	}
-	cardBG := a.commitHeaderCardBG()
+	cardBG := a.surface(a.commitHeaderCardBG())
 	st := tcell.StyleDefault.Background(cardBG).Foreground(a.theme.FG)
 	borderSt := st.Foreground(a.theme.Border)
 	accentRuleSt := st.Foreground(a.theme.Accent)
@@ -444,16 +457,18 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 				a.screen.SetContent(x+w-1, ry, '╮', nil, borderSt)
 			}
 
-			// Right-aligned metadata: optional hash (only when menu bar lacks it), author, compact age, badge.
+			// Right-aligned metadata: drop author/age when the commits sidebar already shows them.
 			metaParts := make([]string, 0, 4)
-			if a.commitShort == "" && m.Short != "" {
-				metaParts = append(metaParts, m.Short)
-			}
-			if author := strings.TrimSpace(m.Author); author != "" {
-				metaParts = append(metaParts, author)
-			}
-			if age := formatCommitAgeAt(m, a.currentNow()); age != "" {
-				metaParts = append(metaParts, age)
+			if !a.showCommitsSidebar {
+				if a.commitShort == "" && m.Short != "" {
+					metaParts = append(metaParts, m.Short)
+				}
+				if author := strings.TrimSpace(m.Author); author != "" {
+					metaParts = append(metaParts, author)
+				}
+				if age := formatCommitAgeAt(m, a.currentNow()); age != "" {
+					metaParts = append(metaParts, age)
+				}
 			}
 			if a.reviews != nil {
 				if badge := a.reviews.FormatBadge(m.Subject, m.Body, m.Hash); badge != "" {
@@ -483,21 +498,48 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 			}
 
 			// Left-aligned commit subject (+ refs) integrated right onto the top row.
-			head := m.Subject
+			// Keep the conventional prefix (e.g. "feat(x): ") when the full title fits;
+			// only strip it when tight since the menu bar already shows it.
+			refsSuffix := ""
 			if m.Refs != "" {
-				head += " (" + m.Refs + ")"
+				refsSuffix = " (" + m.Refs + ")"
 			}
 			subjEnd := contentR
 			if metaW > 0 {
 				subjEnd = metaX - 1
 			}
+			head := m.Subject + refsSuffix
+			availSubj := subjEnd - contentL
+			if !flush {
+				availSubj = subjEnd - (x + 4)
+			}
+			prefixBlue := ""
+			if a.showCommitsSidebar {
+				if pfx, rest, ok := splitConventionalSubject(m.Subject); ok {
+					if textDisplayWidth(head) <= availSubj {
+						prefixBlue = pfx
+					} else {
+						head = rest + refsSuffix
+					}
+				}
+			}
 			if flush {
 				if subjEnd > contentL+4 {
-					drawTextEllipRight(a.screen, contentL, ry, subjEnd, head, st.Foreground(a.theme.ModFG).Bold(true))
+					if prefixBlue != "" && strings.HasPrefix(head, prefixBlue) {
+						px := drawText(a.screen, contentL, ry, subjEnd, prefixBlue, st.Foreground(a.theme.Accent).Bold(true))
+						drawTextEllipRight(a.screen, px, ry, subjEnd, head[len(prefixBlue):], st.Foreground(a.theme.HeaderFG).Bold(true))
+					} else {
+						drawTextEllipRight(a.screen, contentL, ry, subjEnd, head, st.Foreground(a.theme.HeaderFG).Bold(true))
+					}
 				}
 			} else if subjEnd > x+6 {
 				sx := drawText(a.screen, x+2, ry, subjEnd, " ", st)
-				sx = drawTextEllipRight(a.screen, sx, ry, subjEnd-1, head, st.Foreground(a.theme.ModFG).Bold(true))
+				if prefixBlue != "" && strings.HasPrefix(head, prefixBlue) {
+					sx = drawText(a.screen, sx, ry, subjEnd-1, prefixBlue, st.Foreground(a.theme.Accent).Bold(true))
+					sx = drawTextEllipRight(a.screen, sx, ry, subjEnd-1, head[len(prefixBlue):], st.Foreground(a.theme.HeaderFG).Bold(true))
+				} else {
+					sx = drawTextEllipRight(a.screen, sx, ry, subjEnd-1, head, st.Foreground(a.theme.HeaderFG).Bold(true))
+				}
 				drawText(a.screen, sx, ry, subjEnd, " ", st)
 			}
 		case cardH - 1:
@@ -507,16 +549,24 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 				}
 				// Connect blue bottom divider seamlessly into the vertical sidebar bar.
 				a.screen.SetContent(x-1, ry, '├', nil, tcell.StyleDefault.Background(a.surface(a.theme.BG)).Foreground(a.theme.Accent))
-				hint := " Y copy · R rebase "
-				if textDisplayWidth(hint) < w-2 {
-					drawText(a.screen, contentL, ry, contentR, hint, st.Foreground(a.theme.FooterFG))
-				}
+				scrollStart := contentR
 				if scrollable {
-					scrollInd := fmt.Sprintf(" ↕ %d–%d / %d ", bodyScroll+1, bodyScroll+visibleBody, len(allLines))
+					scrollInd := fmt.Sprintf(" %d–%d / %d ", bodyScroll+1, bodyScroll+visibleBody, len(allLines))
 					sw := textDisplayWidth(scrollInd)
-					if sx := contentR - sw; sx > contentL+textDisplayWidth(hint)+1 {
+					if sx := contentR - sw; sx > contentL+1 {
 						drawText(a.screen, sx, ry, contentR, scrollInd, st.Foreground(a.theme.Accent).Bold(true))
+						scrollStart = sx
 					}
+				}
+				grip := " ↕ "
+				gripW := textDisplayWidth(grip)
+				gripX := x + (w-gripW)/2
+				if gripX > contentL+1 && gripX+gripW < scrollStart-1 {
+					gripSt := accentRuleSt
+					if a.draggingCommitHdr {
+						gripSt = accentRuleSt.Bold(true)
+					}
+					drawText(a.screen, gripX, ry, scrollStart, grip, gripSt)
 				}
 			} else {
 				for c := 1; c < w-1; c++ {
@@ -524,14 +574,10 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 				}
 				a.screen.SetContent(x, ry, '╰', nil, accentRuleSt)
 				a.screen.SetContent(x+w-1, ry, '╯', nil, accentRuleSt)
-				hint := " Y copy · R rebase "
-				if textDisplayWidth(hint) < w-4 {
-					drawText(a.screen, x+2, ry, x+w-2, hint, st.Foreground(a.theme.FooterFG))
-				}
 				if scrollable {
-					scrollInd := fmt.Sprintf(" ↕ %d–%d / %d ", bodyScroll+1, bodyScroll+visibleBody, len(allLines))
+					scrollInd := fmt.Sprintf(" %d–%d / %d ", bodyScroll+1, bodyScroll+visibleBody, len(allLines))
 					sw := textDisplayWidth(scrollInd)
-					if sx := x + w - 2 - sw; sx > x+2+textDisplayWidth(hint)+1 {
+					if sx := x + w - 2 - sw; sx > x+3 {
 						drawText(a.screen, sx, ry, x+w-1, scrollInd, st.Foreground(a.theme.Accent).Bold(true))
 					}
 				}
