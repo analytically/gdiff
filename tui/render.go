@@ -783,24 +783,10 @@ func (a *App) drawCollapsedGapBar(x, y, w int, split bool, sr streamRow) {
 			gutterW = 3
 		}
 		fillRow(a.screen, x, y, gutterW, btnSt)
-		if sr.gapAct == gapActUp && gutterW >= 5 {
-			mid := x + gutterW/2
-			a.screen.SetContent(x+1, y, '⇡', nil, btnSt)
-			a.screen.SetContent(mid+1, y, '↕', nil, btnSt.Foreground(a.theme.Accent))
-			a.gapHits = append(a.gapHits, gapHit{
-				y:       y,
-				startX:  mid,
-				endX:    x + gutterW,
-				fileIdx: sr.fileIdx,
-				hunkIdx: sr.hunkIdx,
-				action:  gapActAll,
-			})
-		} else {
-			gx := x + (gutterW-1)/2
-			for _, r := range glyph {
-				a.screen.SetContent(gx, y, r, nil, btnSt)
-				break
-			}
+		gx := x + (gutterW-1)/2
+		for _, r := range glyph {
+			a.screen.SetContent(gx, y, r, nil, btnSt)
+			break
 		}
 		splitMsg := sr.message
 		codeX := x + gutterW + 2
@@ -819,6 +805,22 @@ func (a *App) drawCollapsedGapBar(x, y, w int, split bool, sr streamRow) {
 				a.drawCleanHunkHeaderText(nx, y, x+w, expandTabs(sr.hunkHeader, a.opts.TabWidth), barSt)
 			}
 		}
+		// On large-gap ⇣ rows (otherwise empty), offer a quiet right-aligned "↕ all" button
+		// so the left gutter stays pure, symmetric GitHub (single centered arrow per row).
+		if sr.gapAct == gapActDown && sr.hunkHeader == "" && w >= gutterW+16 {
+			const allLbl = " ↕ all "
+			lw := textDisplayWidth(allLbl)
+			ax := x + w - lw - 1
+			drawText(a.screen, ax, y, x+w, allLbl, barSt.Foreground(a.theme.Muted))
+			a.gapHits = append(a.gapHits, gapHit{
+				y:       y,
+				startX:  ax,
+				endX:    ax + lw,
+				fileIdx: sr.fileIdx,
+				hunkIdx: sr.hunkIdx,
+				action:  gapActAll,
+			})
+		}
 		return
 	}
 
@@ -834,25 +836,10 @@ func (a *App) drawCollapsedGapBar(x, y, w int, split bool, sr streamRow) {
 		labelX = x + 5
 	}
 	fillRow(a.screen, x, y, gutterW, btnSt)
-	if sr.gapAct == gapActUp && gutterW >= 8 {
-		mid := x + gutterW/2
-		a.screen.SetContent(x+(gutterW/2-1)/2, y, '⇡', nil, btnSt)
-		a.screen.SetContent(mid, y, '│', nil, btnSt.Foreground(a.theme.Border))
-		a.screen.SetContent(mid+1+(gutterW-gutterW/2-2)/2, y, '↕', nil, btnSt.Foreground(a.theme.Accent))
-		a.gapHits = append(a.gapHits, gapHit{
-			y:       y,
-			startX:  mid + 1,
-			endX:    x + gutterW,
-			fileIdx: sr.fileIdx,
-			hunkIdx: sr.hunkIdx,
-			action:  gapActAll,
-		})
-	} else {
-		gx := x + (gutterW-1)/2
-		for _, r := range glyph {
-			a.screen.SetContent(gx, y, r, nil, btnSt)
-			break
-		}
+	gx := x + (gutterW-1)/2
+	for _, r := range glyph {
+		a.screen.SetContent(gx, y, r, nil, btnSt)
+		break
 	}
 	if labelX < x+w-1 {
 		nx := labelX
@@ -865,6 +852,22 @@ func (a *App) drawCollapsedGapBar(x, y, w int, split bool, sr streamRow) {
 			}
 			a.drawCleanHunkHeaderText(nx, y, x+w-1, expandTabs(sr.hunkHeader, a.opts.TabWidth), barSt)
 		}
+	}
+	// On large-gap ⇣ rows (otherwise empty), offer a quiet right-aligned "↕ all" button
+	// so the left gutter stays pure, symmetric GitHub (single centered arrow per row).
+	if sr.gapAct == gapActDown && sr.hunkHeader == "" && w >= gutterW+16 {
+		const allLbl = " ↕ all "
+		lw := textDisplayWidth(allLbl)
+		ax := x + w - lw - 1
+		drawText(a.screen, ax, y, x+w, allLbl, barSt.Foreground(a.theme.Muted))
+		a.gapHits = append(a.gapHits, gapHit{
+			y:       y,
+			startX:  ax,
+			endX:    ax + lw,
+			fileIdx: sr.fileIdx,
+			hunkIdx: sr.hunkIdx,
+			action:  gapActAll,
+		})
 	}
 }
 

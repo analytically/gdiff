@@ -1137,10 +1137,17 @@ func TestIncrementalGapExpandDownAndUp(t *testing.T) {
 	app.onPatchLoaded(0, diff.ParseSingleFile(patch, e))
 
 	app.render()
-	if len(app.gapHits) < 2 || app.gapHits[0].action != gapActDown || app.gapHits[1].action != gapActUp {
+	var rowHits []gapHit
+	for _, gh := range app.gapHits {
+		if gh.endX == 0 {
+			rowHits = append(rowHits, gh)
+		}
+	}
+	if len(rowHits) < 2 || rowHits[0].action != gapActDown || rowHits[1].action != gapActUp {
 		t.Fatalf("expected dual ⇣/⇡ middle gap buttons for 50-line gap, got %+v", app.gapHits)
 	}
-	// The large-gap ⇡ row also offers an inline ↕ (expand all) button beside @@.
+	// The large-gap ⇣ row also offers a right-aligned "↕ all" (gapActAll) button,
+	// keeping the left gutter symmetric (single centered arrow per row).
 	var inlineAll gapHit
 	for _, gh := range app.gapHits {
 		if gh.action == gapActAll && gh.endX > gh.startX {
@@ -1148,8 +1155,8 @@ func TestIncrementalGapExpandDownAndUp(t *testing.T) {
 			break
 		}
 	}
-	if inlineAll.endX <= inlineAll.startX {
-		t.Fatalf("expected inline ↕ (gapActAll) button on large-gap ⇡ row, got %+v", app.gapHits)
+	if inlineAll.endX <= inlineAll.startX || inlineAll.y != rowHits[0].y {
+		t.Fatalf("expected right-aligned ↕ all (gapActAll) button on large-gap ⇣ row, got %+v", app.gapHits)
 	}
 
 	// Click ⇣ -> expands 20 lines down (lines 2..21), 30 remaining (still dual buttons).
