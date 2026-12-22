@@ -315,3 +315,51 @@ func TestSelectionTracksDiffScroll(t *testing.T) {
 		t.Fatalf("expected selection Y shifted by -2 to %d, got anchorY=%d headY=%d", r4.y-2, app.sel.anchorY, app.sel.headY)
 	}
 }
+
+func TestDoubleClickSignSelectsEntireBlock(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	sim.SetSize(100, 24)
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		LineNumbers: true,
+	})
+	app.screen = sim
+	app.width, app.height = 100, 24
+	patch := []byte(`diff --git a/a.go b/a.go
+--- a/a.go
++++ b/a.go
+@@ -1,4 +1,5 @@
+ ctx1
+-del1
+-del2
++add1
++add2
++add3
+ ctx2
+`)
+	e := changeset.FileEntry{Index: 0, Path: "a.go", Status: changeset.StatusModified, Added: 3, Deleted: 2}
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, diff.ParseSingleFile(patch, e))
+	app.render()
+
+	// Double-click '+' on add2 selects add1..add3.
+	add2 := app.codeRows[4]
+	signX := add2.startX - 2
+	app.handleMouse(tcell.NewEventMouse(signX, add2.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(signX, add2.y, tcell.Button1, tcell.ModNone))
+	if got := app.selectedText(); got != "add1\nadd2\nadd3" {
+		t.Fatalf("double-click '+' selected %q, want %q", got, "add1\nadd2\nadd3")
+	}
+
+	// Double-click '-' on del1 selects del1..del2.
+	del1 := app.codeRows[1]
+	dSignX := del1.startX - 2
+	app.handleMouse(tcell.NewEventMouse(dSignX, del1.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(dSignX, del1.y, tcell.Button1, tcell.ModNone))
+	if got := app.selectedText(); got != "del1\ndel2" {
+		t.Fatalf("double-click '-' selected %q, want %q", got, "del1\ndel2")
+	}
+}

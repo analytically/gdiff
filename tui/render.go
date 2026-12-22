@@ -908,6 +908,7 @@ func (a *App) drawUnifiedLine(x, y, w int, filePath string, ln changeset.DiffLin
 	a.activeMDRendered = mdRendered
 	a.drawCodeSlice(cx, y, codeW, renderText, a.scrollX, rowSt, bg, synSpans, wd)
 	a.recordCodeRowMeta(y, cx, codeW, selSideUnified, filePath, num, renderText, a.scrollX)
+	a.codeRows[len(a.codeRows)-1].kind = ln.Kind
 	a.activeMDLinks = nil
 	a.activeMDRendered = false
 }
@@ -991,6 +992,7 @@ func (a *App) drawUnifiedLineWrapped(x, y, w, maxH int, filePath string, ln chan
 		a.drawCodeByteRange(codeX, ry, codeW, renderText, chunks[i].Start, chunks[i].End, rowSt, bg, synSpans, wd)
 		a.activeMDRendered = false
 		a.recordCodeRowMeta(ry, codeX, codeW, selSideUnified, filePath, lineNumForKind(ln), renderText[chunks[i].Start:chunks[i].End], 0)
+		a.codeRows[len(a.codeRows)-1].kind = ln.Kind
 	}
 	return rows
 }
@@ -1193,6 +1195,7 @@ func (a *App) drawSplitSide(x, y, w int, filePath string, kind changeset.LineKin
 		sideCode = selSideLeft
 	}
 	a.recordCodeRowMeta(y, cx, codeW, sideCode, filePath, num, renderText, a.scrollX)
+	a.codeRows[len(a.codeRows)-1].kind = kind
 	a.activeMDLinks = nil
 	a.activeMDRendered = false
 }
@@ -1257,6 +1260,7 @@ func (a *App) drawSplitSideChunk(x, y, w int, filePath string, kind changeset.Li
 		sideCode = selSideLeft
 	}
 	a.recordCodeRowMeta(y, cx, codeW, sideCode, filePath, num, text[chunk.Start:chunk.End], 0)
+	a.codeRows[len(a.codeRows)-1].kind = kind
 }
 
 type wordOverlay struct {

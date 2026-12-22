@@ -31,6 +31,7 @@ type renderedCodeRow struct {
 	lineNum  int
 	text     string
 	scroll   int // horizontal scrollX applied to this row
+	kind     changeset.LineKind
 }
 
 type textSelection struct {
@@ -90,6 +91,68 @@ func (a *App) findCodeRowAt(x, y int) (renderedCodeRow, bool) {
 		}
 	}
 	return renderedCodeRow{}, false
+}
+
+func (a *App) selectSignBlockAt(x, y int, now time.Time) bool {
+	idx := -1
+	for i, r := range a.codeRows {
+		if r.y == y && (r.kind == changeset.LineAdd || r.kind == changeset.LineDelete) && x >= r.startX-2 && x < r.startX {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return false
+	}
+	r := a.codeRows[idx]
+	isDouble := !a.sel.lastClickTime.IsZero() &&
+		now.Sub(a.sel.lastClickTime) <= doubleClickMaxGap &&
+		y == a.sel.lastClickY &&
+		x-a.sel.lastClickX >= -1 && x-a.sel.lastClickX <= 1
+	if !isDouble {
+		a.sel = textSelection{
+			lastClickTime: now,
+			lastClickX:    x,
+			lastClickY:    y,
+			clickCount:    1,
+		}
+		return true
+	}
+	// Expand upward and downward across contiguous rows with the same side and +/- kind.
+	lo, hi := idx, idx
+	for lo > 0 {
+		prev := a.codeRows[lo-1]
+		cur := a.codeRows[lo]
+		if prev.side != r.side || prev.kind != r.kind || prev.y != cur.y-1 {
+			break
+		}
+		lo--
+	}
+	for hi+1 < len(a.codeRows) {
+		next := a.codeRows[hi+1]
+		cur := a.codeRows[hi]
+		if next.side != r.side || next.kind != r.kind || next.y != cur.y+1 {
+			break
+		}
+		hi++
+	}
+	topRow := a.codeRows[lo]
+	botRow := a.codeRows[hi]
+	a.sel = textSelection{
+		active:        true,
+		side:          r.side,
+		anchorY:       topRow.y,
+		anchorX:       topRow.startX,
+		headY:         botRow.y,
+		headX:         botRow.endX - 1,
+		lastClickTime: now,
+		lastClickX:    x,
+		lastClickY:    y,
+		clickCount:    2,
+		lastScrollY:   a.scrollY,
+		inHeader:      false,
+	}
+	return true
 }
 
 func (a *App) startSelection(x, y int) bool {

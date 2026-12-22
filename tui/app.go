@@ -2640,6 +2640,10 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 				return
 			}
 		}
+		// Double-click a +/- gutter sign to select the entire contiguous addition/deletion block.
+		if a.selectSignBlockAt(mx, my, time.Now()) {
+			return
+		}
 		// Start drag-selection on diff code text (gutters excluded; side-locked in split view).
 		if a.startSelection(mx, my) {
 			return
