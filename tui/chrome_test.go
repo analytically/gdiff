@@ -2288,22 +2288,27 @@ func TestMenuWheelScrollingIsDeterministic(t *testing.T) {
 		t.Fatalf("expected Theme submenu to overflow by >=3 rows, got len=%d maxVis=%d", len(subItems), maxVis)
 	}
 
-	// Each WheelDown advances scroll by exactly +1 and keeps cursor aligned with mouse row.
+	// Each WheelDown advances scroll by exactly +1 and does NOT jump cursor away.
+	app.themeSubCursor = 12
 	for step := 1; step <= 3; step++ {
 		app.handleMouse(tcell.NewEventMouse(mx, my, tcell.WheelDown, tcell.ModNone))
 		if app.themeSubScroll != step {
 			t.Fatalf("step %d: expected themeSubScroll=%d, got %d", step, step, app.themeSubScroll)
 		}
-		wantCursor := step + (my - (sy + 1))
-		if app.themeSubCursor != wantCursor {
-			t.Fatalf("step %d: expected themeSubCursor=%d, got %d", step, wantCursor, app.themeSubCursor)
+		if app.themeSubCursor != 12 {
+			t.Fatalf("step %d: wheel unexpectedly jumped themeSubCursor from 12 to %d", step, app.themeSubCursor)
 		}
-		// Mouse motion at the same spot must NOT fight or snap the cursor/scroll back.
-		app.handleMouse(tcell.NewEventMouse(mx, my, tcell.ButtonNone, tcell.ModNone))
+		// Rendering after wheel must NOT snap themeSubScroll back to cursor 12.
 		app.render()
-		if app.themeSubScroll != step || app.themeSubCursor != wantCursor {
-			t.Fatalf("step %d after hover+render: scroll=%d cursor=%d, want %d/%d", step, app.themeSubScroll, app.themeSubCursor, step, wantCursor)
+		if app.themeSubScroll != step {
+			t.Fatalf("step %d after render: scroll snapped from %d to %d", step, step, app.themeSubScroll)
 		}
+	}
+	// Moving mouse inside the menu updates cursor to the hovered row without altering scroll.
+	app.handleMouse(tcell.NewEventMouse(mx, my, tcell.ButtonNone, tcell.ModNone))
+	wantCursor := app.themeSubScroll + (my - (sy + 1))
+	if app.themeSubCursor != wantCursor || app.themeSubScroll != 3 {
+		t.Fatalf("hover after scroll: got scroll=%d cursor=%d, want 3/%d", app.themeSubScroll, app.themeSubCursor, wantCursor)
 	}
 
 	// Scrolling past the bottom clamps at maxScr (never wraps).
@@ -2320,9 +2325,14 @@ func TestMenuWheelScrollingIsDeterministic(t *testing.T) {
 		t.Fatalf("expected WheelUp to step scroll to %d, got %d", maxScr-1, app.themeSubScroll)
 	}
 
-	// Context menu wheel clamps at the bottom instead of wrapping back to row 0.
+	// Context menu wheel clamps at the bottom instead of wrapping back to row 0,
+	// and handleMouseWheelCommitsOnly must not steal wheel events while ctxMenuOpen.
 	app.closeMenus()
-	app.openContextMenu(20, 4)
+	app.showCommitsSidebar = true
+	app.openContextMenu(2, 4)
+	if app.handleMouseWheelCommitsOnly(tcell.NewEventMouse(2, 4, tcell.WheelDown, tcell.ModNone)) {
+		t.Fatal("expected handleMouseWheelCommitsOnly to yield while ctxMenuOpen")
+	}
 	app.render()
 	cx, cy := app.ctxMenuBox[0]+2, app.ctxMenuBox[1]+1
 	lastNonSep := len(app.ctxMenuItems) - 1

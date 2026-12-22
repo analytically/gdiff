@@ -157,6 +157,7 @@ type App struct {
 	activeMenu            menuID
 	menuCursor            int
 	menuScroll            int
+	menuFollowCursor      bool
 	menuBox               [4]int
 	quitRequested         bool
 	themePreviewOrig      string
@@ -203,6 +204,7 @@ type App struct {
 	themeSubBox           [4]int
 	themeSubCursor        int
 	themeSubScroll        int
+	themeSubFollowCursor  bool
 	modePillHits          []modePillHit
 	presetEffortOverrides map[string]string
 	agentSendOpts         agents.SendOptions
@@ -1590,6 +1592,7 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 						}
 						if !subItems[next].separator {
 							a.themeSubCursor = next
+							a.themeSubFollowCursor = true
 							a.syncMenuThemePreview()
 							break
 						}
@@ -1602,6 +1605,7 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 						next = (next + 1) % len(subItems)
 						if !subItems[next].separator {
 							a.themeSubCursor = next
+							a.themeSubFollowCursor = true
 							a.syncMenuThemePreview()
 							break
 						}
@@ -1618,6 +1622,7 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 						next = (next + delta + len(subItems)) % len(subItems)
 					}
 					a.themeSubCursor = next
+					a.themeSubFollowCursor = true
 					a.applyTheme(subItems[next].label)
 				}
 			case tcell.KeyEnter:
@@ -1669,6 +1674,7 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 						break
 					}
 				}
+				a.menuFollowCursor = true
 				a.syncMenuThemePreview()
 			}
 		case tcell.KeyDown:
@@ -1684,6 +1690,7 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 						break
 					}
 				}
+				a.menuFollowCursor = true
 				a.syncMenuThemePreview()
 			}
 		case tcell.KeyPgUp:
@@ -1693,6 +1700,7 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 					next--
 				}
 				a.menuCursor = next
+				a.menuFollowCursor = true
 				a.syncMenuThemePreview()
 			}
 		case tcell.KeyPgDn:
@@ -1702,12 +1710,14 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 					next++
 				}
 				a.menuCursor = next
+				a.menuFollowCursor = true
 				a.syncMenuThemePreview()
 			}
 		case tcell.KeyHome:
 			for i, it := range items {
 				if !it.separator {
 					a.menuCursor = i
+					a.menuFollowCursor = true
 					a.syncMenuThemePreview()
 					break
 				}
@@ -1716,6 +1726,7 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 			for i := len(items) - 1; i >= 0; i-- {
 				if !items[i].separator {
 					a.menuCursor = i
+					a.menuFollowCursor = true
 					a.syncMenuThemePreview()
 					break
 				}
@@ -1735,6 +1746,7 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 					next = (next + delta + len(items)) % len(items)
 				}
 				a.menuCursor = next
+				a.menuFollowCursor = true
 				a.applyTheme(items[next].label)
 			}
 		case tcell.KeyEnter:
@@ -2294,13 +2306,15 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		}
 		if a.activeMenu == menuView && a.themeSubOpen {
 			subItems := a.menuItems(menuTheme)
-			if a.scrollDropdownByWheel(a.themeSubBox, subItems, mx, my, delta, &a.themeSubCursor, &a.themeSubScroll) {
-				a.syncMenuThemePreview()
+			if a.scrollDropdownByWheel(a.themeSubBox, subItems, mx, my, delta, &a.themeSubCursor, &a.themeSubScroll, &a.themeSubFollowCursor) {
+				if len(subItems) <= dropdownMaxVisible(a.themeSubBox[1], a.height) {
+					a.syncMenuThemePreview()
+				}
 				return
 			}
 		}
 		items := a.menuItems(a.activeMenu)
-		if a.scrollDropdownByWheel(a.menuBox, items, mx, my, delta, &a.menuCursor, &a.menuScroll) && a.activeMenu == menuTheme {
+		if a.scrollDropdownByWheel(a.menuBox, items, mx, my, delta, &a.menuCursor, &a.menuScroll, &a.menuFollowCursor) && a.activeMenu == menuTheme && len(items) <= dropdownMaxVisible(a.menuBox[1], a.height) {
 			a.syncMenuThemePreview()
 		}
 		return

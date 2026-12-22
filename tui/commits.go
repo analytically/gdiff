@@ -799,7 +799,7 @@ func (a *App) renderMenuMarquee() {
 // handleMouseWheelCommitsOnly handles wheel scrolling directly over the commits
 // sidebar without triggering a full-screen render or patch enqueue scans.
 func (a *App) handleMouseWheelCommitsOnly(ev *tcell.EventMouse) bool {
-	if !a.showCommitsSidebar || a.showSearchModal || a.showAgentPicker || a.showPalette || a.showHelp || a.activeMenu != menuNone {
+	if !a.showCommitsSidebar || a.showSearchModal || a.showAgentPicker || a.showPalette || a.showHelp || a.activeMenu != menuNone || a.ctxMenuOpen {
 		return false
 	}
 	btns := ev.Buttons()

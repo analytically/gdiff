@@ -107,6 +107,7 @@ func (a *App) openMenu(id menuID) {
 	a.cancelThemePreview()
 	a.activeMenu = id
 	a.menuScroll = 0
+	a.menuFollowCursor = true
 	if id == menuTheme {
 		a.menuCursor = a.activeThemeMenuIndex()
 		a.syncMenuThemePreview()
@@ -217,6 +218,7 @@ func (a *App) closeMenus() {
 func (a *App) openThemeSubmenu() {
 	a.themeSubOpen = true
 	a.themeSubScroll = 0
+	a.themeSubFollowCursor = true
 	a.themeSubCursor = a.activeThemeMenuIndex()
 	a.syncMenuThemePreview()
 }
@@ -820,7 +822,7 @@ func dropdownMaxVisible(topY, h int) int {
 	return maxVisible
 }
 
-func (a *App) scrollDropdownByWheel(box [4]int, items []menuItem, mx, my, delta int, cursor, scroll *int) bool {
+func (a *App) scrollDropdownByWheel(box [4]int, items []menuItem, mx, my, delta int, cursor, scroll *int, followCursor *bool) bool {
 	bx, by, bw, bh := box[0], box[1], box[2], box[3]
 	if bw <= 0 || mx < bx || mx >= bx+bw || my < by || my >= by+bh || len(items) == 0 {
 		return false
@@ -828,8 +830,10 @@ func (a *App) scrollDropdownByWheel(box [4]int, items []menuItem, mx, my, delta 
 	maxVis := dropdownMaxVisible(by, a.height)
 	maxScr := len(items) - maxVis
 	if maxScr > 0 {
-		// Overflowing menu: scroll viewport deterministically by 1 row per tick and keep
-		// selection aligned with the row under the mouse so hover events never snap it back.
+		// Overflowing menu: decouple viewport scroll from cursor selection so wheel
+		// moves *scroll by exactly +/-1 row per tick without teleporting the cursor
+		// or fighting drawDropdownBox.
+		*followCursor = false
 		nextScr := *scroll + delta
 		if nextScr < 0 {
 			nextScr = 0
@@ -838,14 +842,6 @@ func (a *App) scrollDropdownByWheel(box [4]int, items []menuItem, mx, my, delta 
 			nextScr = maxScr
 		}
 		*scroll = nextScr
-		hoverIdx := nextScr + (my - (by + 1))
-		if hoverIdx >= nextScr && hoverIdx < nextScr+maxVis && hoverIdx >= 0 && hoverIdx < len(items) && !items[hoverIdx].separator {
-			*cursor = hoverIdx
-		} else if *cursor < nextScr {
-			*cursor = nextScr
-		} else if *cursor >= nextScr+maxVis {
-			*cursor = nextScr + maxVis - 1
-		}
 		return true
 	}
 	// Non-scrolling menu: step cursor by 1 non-separator item, clamping at ends (no wrap jump).
@@ -859,7 +855,7 @@ func (a *App) scrollDropdownByWheel(box [4]int, items []menuItem, mx, my, delta 
 	return true
 }
 
-func (a *App) drawDropdownBox(w, h, anchorX, topY int, items []menuItem, cursor int, scroll *int) [4]int {
+func (a *App) drawDropdownBox(w, h, anchorX, topY int, items []menuItem, cursor int, scroll *int, followCursor bool) [4]int {
 	if len(items) == 0 {
 		return [4]int{}
 	}
@@ -887,11 +883,13 @@ func (a *App) drawDropdownBox(w, h, anchorX, topY int, items []menuItem, cursor 
 	}
 	start := 0
 	if len(items) > maxVisible {
-		if cursor < *scroll {
-			*scroll = cursor
-		}
-		if cursor >= *scroll+maxVisible {
-			*scroll = cursor - maxVisible + 1
+		if followCursor {
+			if cursor < *scroll {
+				*scroll = cursor
+			}
+			if cursor >= *scroll+maxVisible {
+				*scroll = cursor - maxVisible + 1
+			}
 		}
 		if *scroll > len(items)-maxVisible {
 			*scroll = len(items) - maxVisible
@@ -999,7 +997,7 @@ func (a *App) drawMenuDropdown(w, h int) {
 	if len(items) == 0 {
 		return
 	}
-	a.menuBox = a.drawDropdownBox(w, h, anchorX, 1, items, a.menuCursor, &a.menuScroll)
+	a.menuBox = a.drawDropdownBox(w, h, anchorX, 1, items, a.menuCursor, &a.menuScroll, a.menuFollowCursor)
 
 	// Render cascading Theme submenu next to View (never overlapping View).
 	if a.activeMenu == menuView && a.themeSubOpen {
@@ -1028,7 +1026,7 @@ func (a *App) drawMenuDropdown(w, h int) {
 		if subY+desiredH > h-1 {
 			subY = max(1, h-1-desiredH)
 		}
-		a.themeSubBox = a.drawDropdownBox(w, h, subX, subY, subItems, a.themeSubCursor, &a.themeSubScroll)
+		a.themeSubBox = a.drawDropdownBox(w, h, subX, subY, subItems, a.themeSubCursor, &a.themeSubScroll, a.themeSubFollowCursor)
 	}
 }
 
