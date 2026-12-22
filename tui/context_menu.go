@@ -126,7 +126,7 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 			}
 			items := make([]menuItem, 0, 5)
 			if a.sel.active {
-				items = append(items, menuItem{label: "Copy selection", hint: "y", action: func(a *App) bool {
+				items = append(items, menuItem{label: "Copy", hint: "y", action: func(a *App) bool {
 					a.copySelection()
 					return false
 				}})
@@ -155,13 +155,13 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 	// 4. Diff pane / selection
 	var items []menuItem
 	if a.sel.active {
-		items = append(items, menuItem{label: "Copy selection", hint: "y", action: func(a *App) bool {
+		items = append(items, menuItem{label: "Copy", hint: "y", action: func(a *App) bool {
 			a.copySelection()
 			return false
 		}})
 	}
 	if loc := a.selectedLocationLabel(); loc != "" {
-		items = append(items, menuItem{label: fmt.Sprintf("Copy %s", loc), action: func(a *App) bool {
+		items = append(items, menuItem{label: fmt.Sprintf("Copy link to %s", loc), action: func(a *App) bool {
 			_ = copyToClipboard(loc)
 			a.statusMsg = "copied " + loc
 			return false
