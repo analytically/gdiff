@@ -3,7 +3,6 @@ package highlight
 
 import (
 	"path/filepath"
-	"strings"
 	"sync"
 	"unicode/utf8"
 
@@ -59,6 +58,7 @@ type Highlighter struct {
 	mu             sync.Mutex
 	style          *chroma.Style
 	palette        Palette
+	cachedPal      Palette
 	hasPal         bool
 	italicComments bool
 	cache          map[string]*fileCache
@@ -76,6 +76,7 @@ func (h *Highlighter) SetItalicComments(enabled bool) {
 		return
 	}
 	h.italicComments = enabled
+	h.rebuildCachedPalette()
 	h.cache = make(map[string]*fileCache)
 	h.order = nil
 }
@@ -86,6 +87,7 @@ func (h *Highlighter) SetPalette(p Palette) {
 	defer h.mu.Unlock()
 	h.palette = p
 	h.hasPal = true
+	h.rebuildCachedPalette()
 	h.cache = make(map[string]*fileCache)
 	h.order = nil
 }
@@ -96,13 +98,15 @@ func New(styleName string) *Highlighter {
 	if st == nil {
 		st = styles.Fallback
 	}
-	return &Highlighter{
+	h := &Highlighter{
 		style:          st,
 		italicComments: true,
 		cache:          make(map[string]*fileCache),
 		extLexerCache:  make(map[string]chroma.Lexer),
 		colorMap:       make(map[chroma.TokenType]tcell.Color),
 	}
+	h.rebuildCachedPalette()
+	return h
 }
 
 // SetStyle switches the active chroma style and clears cached tokens.
@@ -118,6 +122,7 @@ func (h *Highlighter) SetStyle(styleName string) {
 	h.extLexerCache = make(map[string]chroma.Lexer)
 	h.order = nil
 	h.colorMap = make(map[chroma.TokenType]tcell.Color)
+	h.rebuildCachedPalette()
 }
 
 // Line returns syntax-highlight spans for a single line of filePath.
@@ -130,7 +135,7 @@ func (h *Highlighter) Line(filePath, text string) []Span {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	ext := strings.ToLower(filepath.Ext(filePath))
+	ext := fastExtLower(filePath)
 	// Fast path for Markdown, Go, and common repo languages: skip Chroma XML/regexp2 completely.
 	fastL := detectFastLang(ext)
 	if isMarkdownExt(ext) || ext == ".go" || fastL != langNone {
@@ -285,6 +290,10 @@ func sanitizeValidUTF8SameLen(s string) string {
 }
 
 func (h *Highlighter) effectivePalette() Palette {
+	return h.cachedPal
+}
+
+func (h *Highlighter) rebuildCachedPalette() {
 	var p Palette
 	if h.hasPal {
 		p = h.palette
@@ -296,7 +305,7 @@ func (h *Highlighter) effectivePalette() Palette {
 	if !h.italicComments {
 		p.NoItalicComments = true
 	}
-	return p
+	h.cachedPal = p
 }
 
 func (h *Highlighter) paletteFromStyle() Palette {

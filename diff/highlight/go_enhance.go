@@ -40,33 +40,34 @@ func enhanceGoLine(text string, base []Span, pal Palette) []Span {
 		return base
 	}
 	var overlays []Span
+	n := len(text)
 
 	// Scan line while respecting strings and comments.
-	for i := 0; i < len(text); {
+	for i := 0; i < n; {
 		ch := text[i]
 		// Line comment -> comment tint.
-		if ch == '/' && i+1 < len(text) && text[i+1] == '/' {
-			overlays = append(overlays, Span{Start: i, End: len(text), FG: pal.Comment, Italic: pal.commentItalic()})
+		if ch == '/' && i+1 < n && text[i+1] == '/' {
+			overlays = appendSpan(overlays, n, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
 			break
 		}
 		// Block comment /* ... */ -> comment tint (preventing quotes/apostrophes inside from opening literals).
-		if ch == '/' && i+1 < len(text) && text[i+1] == '*' {
+		if ch == '/' && i+1 < n && text[i+1] == '*' {
 			j := i + 2
-			for j+1 < len(text) && (text[j] != '*' || text[j+1] != '/') {
+			for j+1 < n && (text[j] != '*' || text[j+1] != '/') {
 				j++
 			}
-			end := len(text)
-			if j+1 < len(text) {
+			end := n
+			if j+1 < n {
 				end = j + 2
 			}
-			overlays = append(overlays, Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
+			overlays = appendSpan(overlays, n, Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
 			i = end
 			continue
 		}
 		// Double-quoted string literal -> skip (leave chroma string color intact).
 		if ch == '"' {
 			j := i + 1
-			for j < len(text) {
+			for j < n {
 				if text[j] == '\\' {
 					j += 2
 					continue
@@ -77,20 +78,20 @@ func enhanceGoLine(text string, base []Span, pal Palette) []Span {
 				}
 				j++
 			}
-			if j > len(text) {
-				j = len(text)
+			if j > n {
+				j = n
 			}
-			overlays = append(overlays, Span{Start: i, End: j, FG: pal.String})
+			overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.String})
 			i = j
 			continue
 		}
 		// Raw string literal / struct tag.
 		if ch == '`' {
 			j := i + 1
-			for j < len(text) && text[j] != '`' {
+			for j < n && text[j] != '`' {
 				j++
 			}
-			if j < len(text) {
+			if j < n {
 				j++
 			}
 			fg := pal.String
@@ -98,14 +99,14 @@ func enhanceGoLine(text string, base []Span, pal Palette) []Span {
 			if strings.Contains(text[i:j], ":") && strings.Contains(text[i:j], `"`) {
 				fg = pal.Type
 			}
-			overlays = append(overlays, Span{Start: i, End: j, FG: fg})
+			overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: fg})
 			i = j
 			continue
 		}
 		// Rune literal.
 		if ch == '\'' {
 			j := i + 1
-			for j < len(text) {
+			for j < n {
 				if text[j] == '\\' {
 					j += 2
 					continue
@@ -116,49 +117,49 @@ func enhanceGoLine(text string, base []Span, pal Palette) []Span {
 				}
 				j++
 			}
-			if j > len(text) {
-				j = len(text)
+			if j > n {
+				j = n
 			}
-			overlays = append(overlays, Span{Start: i, End: j, FG: pal.Number})
+			overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Number})
 			i = j
 			continue
 		}
 		// Numeric literal.
 		if ch >= '0' && ch <= '9' && (i == 0 || !isIdentChar(text[i-1])) {
 			j := i + 1
-			for j < len(text) && (isIdentChar(text[j]) || text[j] == '.') {
+			for j < n && (isIdentChar(text[j]) || text[j] == '.') {
 				j++
 			}
-			overlays = append(overlays, Span{Start: i, End: j, FG: pal.Number})
+			overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Number})
 			i = j
 			continue
 		}
 		// Identifier / keyword / type / builtin / function call.
 		if isIdentStart(ch) {
 			j := i + 1
-			for j < len(text) && isIdentChar(text[j]) {
+			for j < n && isIdentChar(text[j]) {
 				j++
 			}
 			word := text[i:j]
 			isSelector := i > 0 && text[i-1] == '.'
-			isCall := j < len(text) && text[j] == '('
+			isCall := j < n && text[j] == '('
 
 			switch {
 			case !isSelector && goKeywords[word]:
-				overlays = append(overlays, Span{Start: i, End: j, FG: pal.Keyword})
+				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Keyword})
 			case !isSelector && goConsts[word]:
-				overlays = append(overlays, Span{Start: i, End: j, FG: pal.Number})
+				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Number})
 			case !isSelector && goTypes[word]:
-				overlays = append(overlays, Span{Start: i, End: j, FG: pal.Type})
+				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Type})
 			case !isSelector && isCall && goBuiltins[word]:
-				overlays = append(overlays, Span{Start: i, End: j, FG: pal.Warning})
+				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Warning})
 			case isCall && isFuncDeclName(text, i):
 				// Match GitHub Dark Default: function declarations are purple, call sites stay default FG.
-				overlays = append(overlays, Span{Start: i, End: j, FG: pal.Func})
+				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Func})
 			case isSelector && len(word) > 0 && unicode.IsUpper(rune(word[0])):
 				// Exported selector after dot (e.g. t.VerifiedAt, c.Notes, http.StatusOK).
 				// Matches GitHub Dark Default's sky-blue variable.other.member color.
-				overlays = append(overlays, Span{Start: i, End: j, FG: pal.Number})
+				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Number})
 			}
 			i = j
 			continue
@@ -181,6 +182,14 @@ func isIdentChar(b byte) bool {
 }
 
 func isFuncDeclName(text string, start int) bool {
-	prefix := strings.TrimSpace(text[:start])
+	end := start
+	for end > 0 && (text[end-1] == ' ' || text[end-1] == '\t') {
+		end--
+	}
+	lo := 0
+	for lo < end && (text[lo] == ' ' || text[lo] == '\t') {
+		lo++
+	}
+	prefix := text[lo:end]
 	return prefix == "func" || (strings.HasPrefix(prefix, "func (") && strings.HasSuffix(prefix, ")"))
 }

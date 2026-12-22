@@ -67,7 +67,7 @@ func highlightPTXLine(text string, pal Palette) []Span {
 		}
 		// Comments: //... or /*...*/
 		if ch == '/' && i+1 < n && text[i+1] == '/' {
-			spans = append(spans, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
+			spans = appendSpan(spans, n, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
 			break
 		}
 		if ch == '/' && i+1 < n && text[i+1] == '*' {
@@ -79,13 +79,13 @@ func highlightPTXLine(text string, pal Palette) []Span {
 			if j+1 < n {
 				end = j + 2
 			}
-			spans = append(spans, Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
+			spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
 			i = end
 			continue
 		}
 		// Statement terminator ';'
 		if ch == ';' {
-			spans = append(spans, Span{Start: i, End: i + 1, FG: pal.Muted})
+			spans = appendSpan(spans, n, Span{Start: i, End: i + 1, FG: pal.Muted})
 			i++
 			expectMnemonic = true
 			continue
@@ -104,7 +104,7 @@ func highlightPTXLine(text string, pal Palette) []Span {
 				}
 				j++
 			}
-			spans = append(spans, Span{Start: i, End: j, FG: pal.String})
+			spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.String})
 			i = j
 			expectMnemonic = false
 			continue
@@ -115,14 +115,14 @@ func highlightPTXLine(text string, pal Palette) []Span {
 			if j < n && text[j] == '!' {
 				j++
 			}
-			spans = append(spans, Span{Start: i, End: j, FG: pal.Keyword})
+			spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Keyword})
 			i = j
 			if i < n && text[i] == '%' {
 				k := i + 1
 				for k < n && isPTXIdentByte(text[k]) {
 					k++
 				}
-				spans = append(spans, Span{Start: i, End: k, FG: pal.Type})
+				spans = appendSpan(spans, n, Span{Start: i, End: k, FG: pal.Type})
 				i = k
 			}
 			continue
@@ -133,7 +133,7 @@ func highlightPTXLine(text string, pal Palette) []Span {
 			for j < n && isPTXIdentByte(text[j]) {
 				j++
 			}
-			spans = append(spans, Span{Start: i, End: j, FG: pal.Type})
+			spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Type})
 			i = j
 			expectMnemonic = false
 			continue
@@ -149,7 +149,7 @@ func highlightPTXLine(text string, pal Palette) []Span {
 				j++
 				bold = true
 			}
-			spans = append(spans, Span{Start: i, End: j, FG: pal.Func, Bold: bold})
+			spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Func, Bold: bold})
 			i = j
 			expectMnemonic = bold
 			continue
@@ -158,7 +158,7 @@ func highlightPTXLine(text string, pal Palette) []Span {
 		if (ch >= '0' && ch <= '9') || ((ch == '+' || ch == '-') && i+1 < n && text[i+1] >= '0' && text[i+1] <= '9') {
 			end := scanPTXNumberEnd(text, i)
 			if end > i {
-				spans = append(spans, Span{Start: i, End: end, FG: numFG})
+				spans = appendSpan(spans, n, Span{Start: i, End: end, FG: numFG})
 				i = end
 				expectMnemonic = false
 				continue
@@ -170,12 +170,13 @@ func highlightPTXLine(text string, pal Palette) []Span {
 			for j < n && isPTXIdentByte(text[j]) {
 				j++
 			}
-			name := strings.ToLower(text[i+1 : j])
-			if ptxTypes[name] {
-				spans = append(spans, Span{Start: i, End: j, FG: pal.Type})
+			var nameBuf [16]byte
+			name := lowerASCIIBytes(text[i+1:j], nameBuf[:])
+			if ptxTypes[string(name)] {
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Type})
 			} else {
-				spans = append(spans, Span{Start: i, End: j, FG: pal.Keyword})
-				if name == "entry" || name == "func" {
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Keyword})
+				if bytesEqual(name, "entry") || bytesEqual(name, "func") {
 					afterEntryOrFunc = true
 				}
 			}
@@ -190,24 +191,24 @@ func highlightPTXLine(text string, pal Palette) []Span {
 				j++
 			}
 			if j < n && text[j] == ':' {
-				spans = append(spans, Span{Start: i, End: j + 1, FG: pal.Func, Bold: true})
+				spans = appendSpan(spans, n, Span{Start: i, End: j + 1, FG: pal.Func, Bold: true})
 				i = j + 1
 				expectMnemonic = true
 				continue
 			}
 			if afterEntryOrFunc {
 				afterEntryOrFunc = false
-				spans = append(spans, Span{Start: i, End: j, FG: pal.Func, Bold: true})
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Func, Bold: true})
 				i = j
 				continue
 			}
 			if expectMnemonic {
 				expectMnemonic = false
 				if dot := strings.IndexByte(text[i:j], '.'); dot > 0 {
-					spans = append(spans, Span{Start: i, End: i + dot, FG: pal.Keyword})
-					spans = append(spans, Span{Start: i + dot, End: j, FG: pal.Accent})
+					spans = appendSpan(spans, n, Span{Start: i, End: i + dot, FG: pal.Keyword})
+					spans = appendSpan(spans, n, Span{Start: i + dot, End: j, FG: pal.Accent})
 				} else {
-					spans = append(spans, Span{Start: i, End: j, FG: pal.Keyword})
+					spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Keyword})
 				}
 				i = j
 				continue

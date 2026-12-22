@@ -47,15 +47,20 @@ var (
 	}
 )
 
-func isAsmNumberedReg(low string) bool {
+func isAsmNumberedReg(low []byte) bool {
 	if len(low) < 2 {
 		return false
 	}
 	// Strip optional ARM64 NEON/SVE lane arrangement suffix (e.g. "v0.4s" -> "v0").
-	if dot := strings.IndexByte(low, '.'); dot > 0 {
-		low = low[:dot]
+	for idx, b := range low {
+		if b == '.' {
+			if idx > 0 {
+				low = low[:idx]
+			}
+			break
+		}
 	}
-	parseNum := func(s string, maxN int) bool {
+	parseNum := func(s []byte, maxN int) bool {
 		if len(s) == 0 || len(s) > 2 {
 			return false
 		}
@@ -70,11 +75,11 @@ func isAsmNumberedReg(low string) bool {
 	}
 
 	switch {
-	case strings.HasPrefix(low, "xmm"), strings.HasPrefix(low, "ymm"), strings.HasPrefix(low, "zmm"):
+	case bytesHasPrefix(low, "xmm"), bytesHasPrefix(low, "ymm"), bytesHasPrefix(low, "zmm"):
 		return parseNum(low[3:], 31)
-	case strings.HasPrefix(low, "mm"), strings.HasPrefix(low, "st"), strings.HasPrefix(low, "cr"), strings.HasPrefix(low, "dr"):
+	case bytesHasPrefix(low, "mm"), bytesHasPrefix(low, "st"), bytesHasPrefix(low, "cr"), bytesHasPrefix(low, "dr"):
 		return parseNum(low[2:], 15)
-	case strings.HasPrefix(low, "fa"), strings.HasPrefix(low, "ft"), strings.HasPrefix(low, "fs"):
+	case bytesHasPrefix(low, "fa"), bytesHasPrefix(low, "ft"), bytesHasPrefix(low, "fs"):
 		return parseNum(low[2:], 11)
 	}
 
@@ -110,8 +115,9 @@ func isAsmRegister(tok string) bool {
 	if tok[0] == '%' {
 		tok = tok[1:]
 	}
-	low := strings.ToLower(tok)
-	if asmNamedRegs[low] {
+	var lowBuf [16]byte
+	low := lowerASCIIBytes(tok, lowBuf[:])
+	if asmNamedRegs[string(low)] {
 		return true
 	}
 	return isAsmNumberedReg(low)
@@ -185,7 +191,7 @@ func highlightAsmLine(text string, pal Palette) []Span {
 		if !asmPreprocDirs[dir] {
 			return []Span{{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()}}
 		}
-		spans = append(spans, Span{Start: i, End: j, FG: pal.Accent})
+		spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Accent})
 		i = j
 		switch dir {
 		case "include":
@@ -204,7 +210,7 @@ func highlightAsmLine(text string, pal Palette) []Span {
 				if k < n {
 					k++
 				}
-				spans = append(spans, Span{Start: i, End: k, FG: pal.String})
+				spans = appendSpan(spans, n, Span{Start: i, End: k, FG: pal.String})
 				i = k
 			}
 		case "define", "undef", "ifdef", "ifndef":
@@ -216,7 +222,7 @@ func highlightAsmLine(text string, pal Palette) []Span {
 				for k < n && isFastIdentPart(text[k]) {
 					k++
 				}
-				spans = append(spans, Span{Start: i, End: k, FG: pal.Func, Bold: true})
+				spans = appendSpan(spans, n, Span{Start: i, End: k, FG: pal.Func, Bold: true})
 				i = k
 			}
 		}
@@ -233,7 +239,7 @@ func highlightAsmLine(text string, pal Palette) []Span {
 		}
 		// Comments: //..., /*...*/, or ;...
 		if ch == '/' && i+1 < n && text[i+1] == '/' {
-			spans = append(spans, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
+			spans = appendSpan(spans, n, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
 			break
 		}
 		if ch == '/' && i+1 < n && text[i+1] == '*' {
@@ -245,17 +251,17 @@ func highlightAsmLine(text string, pal Palette) []Span {
 			if j+1 < n {
 				end = j + 2
 			}
-			spans = append(spans, Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
+			spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
 			i = end
 			continue
 		}
 		if ch == ';' {
-			spans = append(spans, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
+			spans = appendSpan(spans, n, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
 			break
 		}
 		// Macro line continuation backslash.
 		if ch == '\\' {
-			spans = append(spans, Span{Start: i, End: i + 1, FG: pal.Muted})
+			spans = appendSpan(spans, n, Span{Start: i, End: i + 1, FG: pal.Muted})
 			i++
 			continue
 		}
@@ -274,7 +280,7 @@ func highlightAsmLine(text string, pal Palette) []Span {
 				}
 				j++
 			}
-			spans = append(spans, Span{Start: i, End: j, FG: pal.String})
+			spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.String})
 			i = j
 			expectMnemonic = false
 			continue
@@ -296,7 +302,7 @@ func highlightAsmLine(text string, pal Palette) []Span {
 				break
 			}
 			if j > i {
-				spans = append(spans, Span{Start: i, End: j, FG: pal.Func, Bold: true})
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Func, Bold: true})
 				i = j
 				continue
 			}
@@ -306,14 +312,14 @@ func highlightAsmLine(text string, pal Palette) []Span {
 		if ch == '$' || ch == '#' {
 			end := scanAsmNumberEnd(text, i+1)
 			if end > i+1 {
-				spans = append(spans, Span{Start: i, End: end, FG: pal.Accent})
+				spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.Accent})
 				i = end
 				expectMnemonic = false
 				continue
 			}
 			if ch == '$' {
 				// Symbolic address constant like $sym<>(SB): color '$' accent.
-				spans = append(spans, Span{Start: i, End: i + 1, FG: pal.Accent})
+				spans = appendSpan(spans, n, Span{Start: i, End: i + 1, FG: pal.Accent})
 				i++
 				expectMnemonic = false
 				continue
@@ -327,9 +333,9 @@ func highlightAsmLine(text string, pal Palette) []Span {
 				j++
 			}
 			if isAsmRegister(text[i:j]) {
-				spans = append(spans, Span{Start: i, End: j, FG: pal.Type})
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Type})
 			} else {
-				spans = append(spans, Span{Start: i, End: j, FG: pal.Accent})
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Accent})
 			}
 			i = j
 			expectMnemonic = false
@@ -340,7 +346,7 @@ func highlightAsmLine(text string, pal Palette) []Span {
 		if (ch >= '0' && ch <= '9') || ((ch == '+' || ch == '-') && i+1 < n && text[i+1] >= '0' && text[i+1] <= '9') {
 			end := scanAsmNumberEnd(text, i)
 			if end > i {
-				spans = append(spans, Span{Start: i, End: end, FG: pal.Accent})
+				spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.Accent})
 				i = end
 				expectMnemonic = false
 				continue
@@ -354,12 +360,12 @@ func highlightAsmLine(text string, pal Palette) []Span {
 				j++
 			}
 			if j < n && text[j] == ':' {
-				spans = append(spans, Span{Start: i, End: j + 1, FG: pal.Func, Bold: true})
+				spans = appendSpan(spans, n, Span{Start: i, End: j + 1, FG: pal.Func, Bold: true})
 				i = j + 1
 				continue
 			}
 			if expectMnemonic {
-				spans = append(spans, Span{Start: i, End: j, FG: pal.Keyword})
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Keyword})
 				expectMnemonic = false
 			}
 			i = j
@@ -382,32 +388,33 @@ func highlightAsmLine(text string, pal Palette) []Span {
 			}
 			tok := text[i:j]
 			if j < n && text[j] == ':' {
-				spans = append(spans, Span{Start: i, End: j + 1, FG: pal.Func, Bold: true})
+				spans = appendSpan(spans, n, Span{Start: i, End: j + 1, FG: pal.Func, Bold: true})
 				i = j + 1
 				continue
 			}
 			if expectMnemonic {
 				expectMnemonic = false
-				low := strings.ToLower(tok)
+				var lowBuf [16]byte
+				low := lowerASCIIBytes(tok, lowBuf[:])
 				switch {
 				case tok == "TEXT":
-					spans = append(spans, Span{Start: i, End: j, FG: pal.Keyword, Bold: true})
+					spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Keyword, Bold: true})
 					afterTextDir = true
 				case tok == "DATA" || tok == "GLOBL":
 					// Match GitHub's clean Plan 9 DATA/GLOBL rendering (plain code FG, no clutter).
-				case asmPrefixes[low]:
-					spans = append(spans, Span{Start: i, End: j, FG: pal.Keyword})
+				case asmPrefixes[string(low)]:
+					spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Keyword})
 					expectMnemonic = true
-				case asmDirectives[low]:
-					spans = append(spans, Span{Start: i, End: j, FG: pal.Keyword})
+				case asmDirectives[string(low)]:
+					spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Keyword})
 				default:
-					spans = append(spans, Span{Start: i, End: j, FG: pal.Keyword})
+					spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Keyword})
 				}
 				i = j
 				continue
 			}
 			if asmFlags[tok] || isAsmRegister(tok) {
-				spans = append(spans, Span{Start: i, End: j, FG: pal.Type})
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Type})
 			}
 			i = j
 			continue

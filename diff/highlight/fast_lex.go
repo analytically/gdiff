@@ -134,7 +134,7 @@ func highlightFastLine(lang fastLang, text string, pal Palette) []Span {
 				if isDouble && end < len(text) && text[end] == ']' {
 					end++
 				}
-				spans = append(spans, Span{Start: trim, End: end, FG: pal.Type, Bold: true})
+				spans = appendSpan(spans, len(text), Span{Start: trim, End: end, FG: pal.Type, Bold: true})
 				startIdx = end
 			}
 		}
@@ -150,7 +150,7 @@ func highlightFastLine(lang fastLang, text string, pal Palette) []Span {
 		ch := text[i]
 		// Line comments.
 		if slashComment && ch == '/' && i+1 < n && text[i+1] == '/' {
-			spans = append(spans, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
+			spans = appendSpan(spans, len(text), Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
 			break
 		}
 		if slashComment && ch == '/' && i+1 < n && text[i+1] == '*' {
@@ -162,18 +162,18 @@ func highlightFastLine(lang fastLang, text string, pal Palette) []Span {
 			if j+1 < n {
 				end = j + 2
 			}
-			spans = append(spans, Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
+			spans = appendSpan(spans, len(text), Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
 			i = end
 			continue
 		}
 		if hashComment && ch == '#' && (i == 0 || text[i-1] == ' ' || text[i-1] == '\t' || lang == langYAML || lang == langTOML) {
-			spans = append(spans, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
+			spans = appendSpan(spans, len(text), Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
 			break
 		}
 		// Rust lifetimes ('a, 'static) vs character literals ('x', '\n').
 		if lang == langRust && ch == '\'' {
 			if endChar, ok := scanRustCharLiteral(text, i); ok {
-				spans = append(spans, Span{Start: i, End: endChar, FG: pal.String})
+				spans = appendSpan(spans, len(text), Span{Start: i, End: endChar, FG: pal.String})
 				i = endChar
 				continue
 			}
@@ -182,7 +182,7 @@ func highlightFastLine(lang fastLang, text string, pal Palette) []Span {
 				for j < n && isFastIdentPart(text[j]) {
 					j++
 				}
-				spans = append(spans, Span{Start: i, End: j, FG: pal.Type})
+				spans = appendSpan(spans, len(text), Span{Start: i, End: j, FG: pal.Type})
 				i = j
 				continue
 			}
@@ -200,7 +200,7 @@ func highlightFastLine(lang fastLang, text string, pal Palette) []Span {
 				if j+1 < n {
 					end = j + 2
 				}
-				spans = append(spans, Span{Start: i, End: end, FG: pal.String})
+				spans = appendSpan(spans, len(text), Span{Start: i, End: end, FG: pal.String})
 				i = end
 				continue
 			}
@@ -236,7 +236,7 @@ func highlightFastLine(lang fastLang, text string, pal Palette) []Span {
 					fg = pal.Func
 				}
 			}
-			spans = append(spans, Span{Start: i, End: j, FG: fg})
+			spans = appendSpan(spans, len(text), Span{Start: i, End: j, FG: fg})
 			i = j
 			continue
 		}
@@ -246,7 +246,7 @@ func highlightFastLine(lang fastLang, text string, pal Palette) []Span {
 			for j < n && (isFastIdentPart(text[j]) || text[j] == '.') {
 				j++
 			}
-			spans = append(spans, Span{Start: i, End: j, FG: pal.Number})
+			spans = appendSpan(spans, len(text), Span{Start: i, End: j, FG: pal.Number})
 			i = j
 			continue
 		}
@@ -263,7 +263,7 @@ func highlightFastLine(lang fastLang, text string, pal Palette) []Span {
 					k++
 				}
 				if k < n && (text[k] == ':' || (lang == langTOML && text[k] == '=')) {
-					spans = append(spans, Span{Start: i, End: j, FG: pal.Func})
+					spans = appendSpan(spans, len(text), Span{Start: i, End: j, FG: pal.Func})
 					i = j
 					continue
 				}
@@ -273,18 +273,18 @@ func highlightFastLine(lang fastLang, text string, pal Palette) []Span {
 				if word == "true" || word == "false" || word == "null" || word == "nil" || word == "None" || word == "True" || word == "False" || word == "undefined" {
 					fg = pal.Number
 				}
-				spans = append(spans, Span{Start: i, End: j, FG: fg})
+				spans = appendSpan(spans, len(text), Span{Start: i, End: j, FG: fg})
 				i = j
 				continue
 			}
 			if lang == langJS || lang == langPy || lang == langRust || lang == langNix {
 				if j < n && text[j] == '(' {
-					spans = append(spans, Span{Start: i, End: j, FG: pal.Func})
+					spans = appendSpan(spans, len(text), Span{Start: i, End: j, FG: pal.Func})
 					i = j
 					continue
 				}
 				if len(word) > 1 && unicode.IsUpper(rune(word[0])) && (lang == langJS || lang == langPy || lang == langRust) {
-					spans = append(spans, Span{Start: i, End: j, FG: pal.Type})
+					spans = appendSpan(spans, len(text), Span{Start: i, End: j, FG: pal.Type})
 					i = j
 					continue
 				}
@@ -308,7 +308,7 @@ func highlightFastLine(lang fastLang, text string, pal Palette) []Span {
 					j++
 				}
 			}
-			spans = append(spans, Span{Start: i, End: j, FG: pal.Accent})
+			spans = appendSpan(spans, len(text), Span{Start: i, End: j, FG: pal.Accent})
 			i = j
 			continue
 		}

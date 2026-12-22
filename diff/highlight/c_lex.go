@@ -87,7 +87,7 @@ func highlightCLine(text string, pal Palette) []Span {
 			j++
 		}
 		dir := text[dirStart:j]
-		spans = append(spans, Span{Start: i, End: j, FG: pal.Keyword})
+		spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Keyword})
 		i = j
 		// #include <header.h> or "header.h"
 		switch dir {
@@ -107,7 +107,7 @@ func highlightCLine(text string, pal Palette) []Span {
 				if k < n {
 					k++
 				}
-				spans = append(spans, Span{Start: i, End: k, FG: pal.String})
+				spans = appendSpan(spans, n, Span{Start: i, End: k, FG: pal.String})
 				i = k
 			}
 		case "define", "undef", "ifdef", "ifndef":
@@ -119,7 +119,7 @@ func highlightCLine(text string, pal Palette) []Span {
 				for k < n && isFastIdentPart(text[k]) {
 					k++
 				}
-				spans = append(spans, Span{Start: i, End: k, FG: pal.Func})
+				spans = appendSpan(spans, n, Span{Start: i, End: k, FG: pal.Func})
 				i = k
 			}
 		}
@@ -129,7 +129,7 @@ func highlightCLine(text string, pal Palette) []Span {
 		ch := text[i]
 		// Line comment.
 		if ch == '/' && i+1 < n && text[i+1] == '/' {
-			spans = append(spans, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
+			spans = appendSpan(spans, n, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
 			break
 		}
 		// Block comment.
@@ -142,7 +142,7 @@ func highlightCLine(text string, pal Palette) []Span {
 			if j+1 < n {
 				end = j + 2
 			}
-			spans = append(spans, Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
+			spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
 			i = end
 			continue
 		}
@@ -164,7 +164,7 @@ func highlightCLine(text string, pal Palette) []Span {
 			if j > n {
 				j = n
 			}
-			spans = append(spans, Span{Start: i, End: j, FG: pal.String})
+			spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.String})
 			i = j
 			continue
 		}
@@ -183,7 +183,7 @@ func highlightCLine(text string, pal Palette) []Span {
 					j++
 				}
 			}
-			spans = append(spans, Span{Start: i, End: j, FG: pal.Number})
+			spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
 			i = j
 			continue
 		}
@@ -196,20 +196,20 @@ func highlightCLine(text string, pal Palette) []Span {
 			word := text[i:j]
 			switch {
 			case cConstants[word]:
-				spans = append(spans, Span{Start: i, End: j, FG: pal.Number})
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
 			case cKeywords[word]:
-				spans = append(spans, Span{Start: i, End: j, FG: pal.Keyword})
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Keyword})
 			case cTypes[word] || isCTypedefName(word):
-				spans = append(spans, Span{Start: i, End: j, FG: pal.Type})
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Type})
 			case j+1 < n && text[j] == ':' && text[j+1] == ':':
 				// Namespace or scoped class (std::vector, ns::Foo).
-				spans = append(spans, Span{Start: i, End: j, FG: pal.Type})
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Type})
 			case isFollowedByCall(text, j):
-				spans = append(spans, Span{Start: i, End: j, FG: pal.Func})
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Func})
 			case isAllCapsMacro(word):
-				spans = append(spans, Span{Start: i, End: j, FG: pal.Number})
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
 			case isCPascalType(word):
-				spans = append(spans, Span{Start: i, End: j, FG: pal.Type})
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Type})
 			}
 			i = j
 			continue
