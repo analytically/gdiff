@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/diff"
 	"github.com/gdamore/tcell/v2"
 )
 
@@ -107,5 +108,193 @@ func TestSingleCtrlCInterruptsRunningAgentResponse(t *testing.T) {
 	}
 	if app.agentRespGen != 4 {
 		t.Fatalf("expected generation bumped 3->4 to drop stale events, got %d", app.agentRespGen)
+	}
+}
+
+func TestInlineAgentExplanationInsertsBetweenSourceLines(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	sim.SetSize(110, 32)
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		Theme:       "github-dark-default",
+		LineNumbers: true,
+		HunkHeaders: true,
+	})
+	app.screen = sim
+	app.width, app.height = 110, 32
+	patch := []byte(`diff --git a/demo.go b/demo.go
+--- a/demo.go
++++ b/demo.go
+@@ -1,4 +1,5 @@
+ line1 := "first"
+-line2 := "old"
++line2 := "new"
++line3 := "explained"
+ line4 := "after"
+ line5 := "tail"
+`)
+	e := changeset.FileEntry{Index: 0, Path: "demo.go", Status: changeset.StatusModified, Added: 2, Deleted: 1}
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, diff.ParseSingleFile(patch, e))
+	app.render()
+
+	baseRows := app.layout.totalRows
+
+	// Anchor inline right below new line 3 (line3 := "explained").
+	app.agentRespOpen = true
+	app.agentRespAnchored = true
+	app.agentRespAnchor = inlineAgentAnchor{filePath: "demo.go", side: "new", lineNum: 3}
+	app.agentRespTitle = "agy (low)"
+	app.agentRespBody = "Explains why `line3` matters.\nSecond detail line."
+	app.render()
+
+	if app.layout.totalRows != baseRows+4 {
+		t.Fatalf("expected layout totalRows=%d (+4 for inline card), got %d", baseRows+4, app.layout.totalRows)
+	}
+	frame := readSimScreen(sim, 110, 32)
+	rows := strings.Split(frame, "\n")
+	findRow := func(needle string) int {
+		for i, r := range rows {
+			if strings.Contains(r, needle) {
+				return i
+			}
+		}
+		return -1
+	}
+	explainedY := findRow(`line3 := "explained"`)
+	cardTopY := findRow("agy (low)")
+	cardBodyY := findRow("Explains why line3 matters.")
+	cardCloseY := findRow("Close")
+	afterY := findRow(`line4 := "after"`)
+	if explainedY < 0 || cardTopY < 0 || cardBodyY < 0 || cardCloseY < 0 || afterY < 0 {
+		t.Fatalf("missing expected rows (explained=%d top=%d body=%d close=%d after=%d):\n%s",
+			explainedY, cardTopY, cardBodyY, cardCloseY, afterY, frame)
+	}
+	if !(explainedY < cardTopY && cardTopY < cardBodyY && cardBodyY < cardCloseY && cardCloseY < afterY) {
+		t.Fatalf("expected strict vertical inline order explained < top < body < close < after, got %d < %d < %d < %d < %d\n%s",
+			explainedY, cardTopY, cardBodyY, cardCloseY, afterY, frame)
+	}
+
+	// Normal diff scrolling moves the card along with the source code (wheel never swallowed).
+	if app.handleAgentResponseMouse(tcell.NewEventMouse(cardBodyY, cardBodyY, tcell.WheelDown, tcell.ModNone)) {
+		t.Fatal("expected mouse wheel over inline explanation to pass through to diff scroll")
+	}
+	// Shrink viewport so stream overflows and scrollY=2 is not clamped to 0.
+	sim.SetSize(110, 15)
+	app.width, app.height = 110, 15
+	app.scrollY = 0
+	app.render()
+	findRowIn := func(frame, needle string) int {
+		for i, r := range strings.Split(frame, "\n") {
+			if strings.Contains(r, needle) {
+				return i
+			}
+		}
+		return -1
+	}
+	prevY := findRowIn(readSimScreen(sim, 110, 15), "Explains why line3 matters.")
+	if prevY < 0 {
+		t.Fatalf("expected inline body visible at scrollY=0 before scroll check:\n%s", readSimScreen(sim, 110, 15))
+	}
+	app.scrollY = 2
+	app.render()
+	newBodyY := findRowIn(readSimScreen(sim, 110, 15), "Explains why line3 matters.")
+	if newBodyY != prevY-2 {
+		t.Fatalf("expected inline body row to shift %d->%d on scrollY=2, got %d", prevY, prevY-2, newBodyY)
+	}
+	sim.SetSize(110, 32)
+	app.width, app.height = 110, 32
+
+	// Toggling to split mode keeps the inline card anchored directly below new line 3.
+	app.opts.Mode = changeset.ModeSplit
+	app.scrollY = 0
+	app.render()
+	splitFrame := readSimScreen(sim, 110, 32)
+	if !strings.Contains(splitFrame, "Explains why line3 matters.") || !strings.Contains(splitFrame, `line4 := "after"`) {
+		t.Fatalf("expected inline card and subsequent source line intact in split mode:\n%s", splitFrame)
+	}
+
+	// Clicking Close collapses the inline card and restores exact base row count.
+	closeFound := false
+	for _, btn := range app.agentRespBtns {
+		if btn.key == 'q' {
+			app.handleMouse(tcell.NewEventMouse(btn.startX, btn.y, tcell.Button1, tcell.ModNone))
+			closeFound = true
+			break
+		}
+	}
+	if !closeFound || app.agentRespOpen || app.agentRespAnchored {
+		t.Fatalf("expected inline Close button to close card (found=%v open=%v anchored=%v)", closeFound, app.agentRespOpen, app.agentRespAnchored)
+	}
+	// Restore unified mode and verify exact original row count.
+	app.opts.Mode = changeset.ModeUnified
+	app.layout.rebuild(app.slots, app.currentSplit(), app.opts.HunkHeaders)
+	if app.layout.totalRows != baseRows {
+		t.Fatalf("expected layout totalRows restored to %d after close, got %d", baseRows, app.layout.totalRows)
+	}
+}
+
+func TestInlineAgentFileHeaderAnchorAndCollapse(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	sim.SetSize(100, 26)
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		Theme:       "github-dark-default",
+		LineNumbers: true,
+		HunkHeaders: true,
+	})
+	app.screen = sim
+	app.width, app.height = 100, 26
+	patch := []byte(`diff --git a/a.go b/a.go
+--- a/a.go
++++ b/a.go
+@@ -1,2 +1,2 @@
+-old
++new
+ line2
+`)
+	e := changeset.FileEntry{Index: 0, Path: "a.go", Status: changeset.StatusModified, Added: 1, Deleted: 1}
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, diff.ParseSingleFile(patch, e))
+	app.render()
+
+	app.agentRespOpen = true
+	app.agentRespAnchored = true
+	app.agentRespAnchor = inlineAgentAnchor{filePath: "a.go", isFileHeader: true}
+	app.agentRespTitle = "agy (low)"
+	app.agentRespBody = "File summary line."
+	app.render()
+
+	frame := readSimScreen(sim, 100, 26)
+	rows := strings.Split(frame, "\n")
+	hdrY, bodyY, hunkY := -1, -1, -1
+	for i, r := range rows {
+		if hdrY < 0 && strings.Contains(r, "a.go") {
+			hdrY = i
+		}
+		if bodyY < 0 && strings.Contains(r, "File summary line.") {
+			bodyY = i
+		}
+		if hunkY < 0 && strings.Contains(r, "@@ -1,2 +1,2 @@") {
+			hunkY = i
+		}
+	}
+	if !(hdrY >= 0 && hdrY < bodyY && bodyY < hunkY) {
+		t.Fatalf("expected file-header inline card between header (%d) and hunk (%d), got body=%d:\n%s", hdrY, hunkY, bodyY, frame)
+	}
+
+	// Collapsing the file hides the inline card along with the file body.
+	app.slots[0].collapsed = true
+	app.layout.updateFile(app.slots, 0, app.currentSplit(), app.opts.HunkHeaders)
+	app.render()
+	collapsedFrame := readSimScreen(sim, 100, 26)
+	if strings.Contains(collapsedFrame, "File summary line.") {
+		t.Fatalf("expected inline card hidden when file collapsed:\n%s", collapsedFrame)
 	}
 }

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -100,7 +101,7 @@ func TestContextMenuShowsReviewPresetsByScope(t *testing.T) {
 
 	// 1. Diff / selection menu focuses on inline understanding and targeted edits.
 	diffJoined := joinLabels(app.buildContextMenuItems(app.sidebarWidth()+10, 12))
-	for _, want := range []string{"Explain this", "Add missing tests", "Simplify code"} {
+	for _, want := range []string{"Explain code", "Check coverage & add tests", "Simplify code"} {
 		if !strings.Contains(diffJoined, want) {
 			t.Fatalf("expected %q in diff menu, got: %s", want, diffJoined)
 		}
@@ -117,7 +118,7 @@ func TestContextMenuShowsReviewPresetsByScope(t *testing.T) {
 	}
 	fb := app.fileBarHits[0]
 	fileJoined := joinLabels(app.buildContextMenuItems(fb.startX+2, fb.y))
-	for _, want := range []string{"Explain this", "Review for bugs", "Security audit", "Add missing tests", "Improve performance", "Simplify code"} {
+	for _, want := range []string{"Explain code", "Review for bugs", "Security audit", "Check coverage & add tests", "Improve performance", "Simplify code"} {
 		if !strings.Contains(fileJoined, want) {
 			t.Fatalf("expected %q in file menu, got: %s", want, fileJoined)
 		}
@@ -132,13 +133,13 @@ func TestContextMenuShowsReviewPresetsByScope(t *testing.T) {
 	}
 	ch := app.commitHits[0]
 	commitJoined := joinLabels(app.buildContextMenuItems(2, ch.startY))
-	for _, want := range []string{"Summarize changes", "Review for bugs", "Security audit", "Add missing tests", "Improve performance", "Re-review changes"} {
+	for _, want := range []string{"Summarize changes", "Review for bugs", "Security audit", "Check coverage & add tests", "Improve performance", "Re-review changes"} {
 		if !strings.Contains(commitJoined, want) {
 			t.Fatalf("expected %q in commit menu, got: %s", want, commitJoined)
 		}
 	}
-	if strings.Contains(commitJoined, "Explain this") {
-		t.Fatalf("did not expect 'Explain this' in commit menu, got: %s", commitJoined)
+	if strings.Contains(commitJoined, "Explain code") {
+		t.Fatalf("did not expect 'Explain code' in commit menu, got: %s", commitJoined)
 	}
 
 	// 4. Multi-commit range menu includes range-level reviews and summary.
@@ -150,7 +151,7 @@ func TestContextMenuShowsReviewPresetsByScope(t *testing.T) {
 			t.Fatalf("expected %q in range menu, got: %s", want, rangeJoined)
 		}
 	}
-	for _, forbid := range []string{"Explain this", "Re-review changes"} {
+	for _, forbid := range []string{"Explain code", "Re-review changes"} {
 		if strings.Contains(rangeJoined, forbid) {
 			t.Fatalf("did not expect %q in range menu, got: %s", forbid, rangeJoined)
 		}
@@ -163,13 +164,13 @@ func TestContextMenuShowsReviewPresetsByScope(t *testing.T) {
 	bx, by, _, _ := app.ctxMenuBox[0], app.ctxMenuBox[1], app.ctxMenuBox[2], app.ctxMenuBox[3]
 	presetRow := -1
 	for i, it := range app.ctxMenuItems {
-		if it.label == "Add missing tests" {
+		if it.label == "Check coverage & add tests" {
 			presetRow = i
 			break
 		}
 	}
 	if presetRow < 0 {
-		t.Fatal("expected 'Add missing tests' preset in open context menu")
+		t.Fatal("expected 'Check coverage & add tests' preset in open context menu")
 	}
 	app.handleMouse(tcell.NewEventMouse(bx+2, by+1+presetRow, tcell.Button3, tcell.ModNone))
 	if !app.ctxMenuOpen || app.ctxMenuItems[presetRow].hint != "low" {
@@ -182,5 +183,89 @@ func TestContextMenuShowsReviewPresetsByScope(t *testing.T) {
 	app.handleMouse(tcell.NewEventMouse(bx+2, by+1+presetRow, tcell.Button3, tcell.ModNone))
 	if app.ctxMenuItems[presetRow].hint != "high" {
 		t.Fatalf("expected effort medium->high, got %q", app.ctxMenuItems[presetRow].hint)
+	}
+}
+
+func TestCommitEditPolicyInstruction(t *testing.T) {
+	dir := t.TempDir()
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init")
+	runGit("config", "user.email", "test@example.com")
+	runGit("config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "a.go")
+	runGit("commit", "-m", "root commit")
+	rootSHA := runGit("rev-parse", "HEAD")
+
+	if err := os.WriteFile(filepath.Join(dir, "b.go"), []byte("package a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "b.go")
+	runGit("commit", "-m", "second commit")
+	secondSHA := runGit("rev-parse", "HEAD")
+
+	if err := os.WriteFile(filepath.Join(dir, "c.go"), []byte("package a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "c.go")
+	runGit("commit", "-m", "head commit")
+	headSHA := runGit("rev-parse", "HEAD")
+
+	app := New(changeset.Options{
+		RepoDir: dir,
+		Source:  changeset.SourceShow,
+	})
+
+	// 1. Pushed (not LocalOnly) -> never amend.
+	pushed := git.CommitMeta{Hash: headSHA, Short: headSHA[:7], LocalOnly: false}
+	app.commitMeta = &pushed
+	got := app.commitEditPolicyInstruction(t.Context())
+	if !strings.Contains(got, "not local-only") || !strings.Contains(got, "Do NOT amend") {
+		t.Fatalf("expected no-amend policy for pushed commit, got: %q", got)
+	}
+
+	// 2. Local-only HEAD + clean tree -> amend.
+	head := git.CommitMeta{Hash: headSHA, Short: headSHA[:7], Parents: secondSHA, LocalOnly: true}
+	app.commitMeta = &head
+	got = app.commitEditPolicyInstruction(t.Context())
+	if !strings.Contains(got, "git commit --amend --no-edit") {
+		t.Fatalf("expected amend policy for local-only clean HEAD, got: %q", got)
+	}
+
+	// 3. Local-only older commit + clean tree -> fixup + autosquash.
+	older := git.CommitMeta{Hash: secondSHA, Short: secondSHA[:7], Parents: rootSHA, LocalOnly: true}
+	app.commitMeta = &older
+	got = app.commitEditPolicyInstruction(t.Context())
+	if !strings.Contains(got, "git commit --fixup "+secondSHA) || !strings.Contains(got, "git rebase -i --autosquash "+secondSHA+"~1") {
+		t.Fatalf("expected fixup+autosquash policy for older local-only commit, got: %q", got)
+	}
+
+	// 4. Local-only root commit + clean tree -> --root.
+	root := git.CommitMeta{Hash: rootSHA, Short: rootSHA[:7], Parents: "", LocalOnly: true}
+	app.commitMeta = &root
+	got = app.commitEditPolicyInstruction(t.Context())
+	if !strings.Contains(got, "git rebase -i --autosquash --root") {
+		t.Fatalf("expected --root rebase policy for root commit, got: %q", got)
+	}
+
+	// 5. Dirty working tree -> refuse auto-amend.
+	if err := os.WriteFile(filepath.Join(dir, "dirty.tmp"), []byte("wip"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app.commitMeta = &head
+	got = app.commitEditPolicyInstruction(t.Context())
+	if !strings.Contains(got, "already has uncommitted changes") || !strings.Contains(got, "Do NOT amend") {
+		t.Fatalf("expected dirty-tree fallback policy, got: %q", got)
 	}
 }

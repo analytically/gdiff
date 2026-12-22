@@ -104,7 +104,7 @@ queue.go:3.1,3.20 1 0
 		t.Fatalf("expected stale coverage badge on header, got:\n%s", frame)
 	}
 
-	// File context menu injects Increase coverage (2-3) and Re-verify stale proof.
+	// File context menu shows dynamic coverage label (33% stale) and Re-verify stale proof, with NO duplicate "Add missing tests".
 	fb := app.fileBarHits[0]
 	fileItems := app.buildContextMenuItems(fb.startX+2, fb.y)
 	var fileLabels []string
@@ -112,11 +112,25 @@ queue.go:3.1,3.20 1 0
 		fileLabels = append(fileLabels, it.label)
 	}
 	fileJoined := strings.Join(fileLabels, " | ")
-	if !strings.Contains(fileJoined, "Increase coverage (2-3)") || !strings.Contains(fileJoined, "Re-verify stale proof") {
+	if !strings.Contains(fileJoined, "Increase test coverage, only 33% (stale)") || !strings.Contains(fileJoined, "Re-verify stale proof") {
 		t.Fatalf("expected dynamic coverage & proof actions in file menu, got: %s", fileJoined)
 	}
+	if strings.Contains(fileJoined, "Add missing tests") || strings.Contains(fileJoined, "Check coverage & add tests") {
+		t.Fatalf("did not expect duplicate generic test item in file menu when coverage is loaded, got: %s", fileJoined)
+	}
 
-	// Selection context menu covering lines 2-2 injects Increase coverage (2) and Re-verify stale proof.
+	// Commit context menu also shows "Increase test coverage, only 33% (stale)".
+	commitItems := app.appendPresetMenuItems(nil, "commit", true)
+	var commitLabels []string
+	for _, it := range commitItems {
+		commitLabels = append(commitLabels, it.label)
+	}
+	commitJoined := strings.Join(commitLabels, " | ")
+	if !strings.Contains(commitJoined, "Increase test coverage, only 33% (stale)") {
+		t.Fatalf("expected commit coverage action, got: %s", commitJoined)
+	}
+
+	// Selection context menu covering uncovered line 2 shows "Cover this code with tests (stale)".
 	app.sel.active = true
 	app.sel.blockFile = "queue.go"
 	app.sel.blockMinNum = 2
@@ -127,8 +141,21 @@ queue.go:3.1,3.20 1 0
 		selLabels = append(selLabels, it.label)
 	}
 	selJoined := strings.Join(selLabels, " | ")
-	if !strings.Contains(selJoined, "Increase coverage (2)") || !strings.Contains(selJoined, "Re-verify stale proof") {
+	if !strings.Contains(selJoined, "Cover this code with tests (stale)") || !strings.Contains(selJoined, "Re-verify stale proof") {
 		t.Fatalf("expected dynamic coverage & proof actions in selection menu, got: %s", selJoined)
+	}
+
+	// Selection covering only 100%-covered line 1 hides the test item completely.
+	app.sel.blockMinNum = 1
+	app.sel.blockMaxNum = 1
+	covSelItems := app.buildContextMenuItems(20, 10)
+	var covSelLabels []string
+	for _, it := range covSelItems {
+		covSelLabels = append(covSelLabels, it.label)
+	}
+	covSelJoined := strings.Join(covSelLabels, " | ")
+	if strings.Contains(covSelJoined, "Cover this code") || strings.Contains(covSelJoined, "Increase test coverage") || strings.Contains(covSelJoined, "Check coverage") {
+		t.Fatalf("expected coverage/test item hidden for 100%% covered selection, got: %s", covSelJoined)
 	}
 
 	// Matching proof commit turns the badge back to ◆ 1 proven.

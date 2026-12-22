@@ -82,7 +82,7 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 			func() menuItem {
 				explainPreset := config.ReviewPreset{
 					ID:     "explain",
-					Label:  "Explain this",
+					Label:  "Explain code",
 					Effort: "low",
 					Inline: true,
 					Prompt: "Explain concisely what this code does, why it matters, and any subtle risks.",
@@ -104,7 +104,18 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 						if ov, ok := a.presetEffortOverrides[explainPreset.ID]; ok && ov != "" {
 							explainPreset.Effort = ov
 						}
-						a.closeSearchModal()
+						if inDiff {
+							a.jumpToSearchMatch()
+							a.pendingAgentAnchor = inlineAgentAnchor{
+								filePath:   m.File,
+								side:       "new",
+								lineNum:    m.Line,
+								commitHash: a.commitHash,
+							}
+						} else {
+							a.closeSearchModal()
+							a.pendingAgentAnchor = inlineAgentAnchor{}
+						}
 						a.sendPresetWithContext(a.runCtx, explainPreset, "selection", extra)
 						return false
 					},
@@ -266,10 +277,11 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 					return false
 				}},
 			}
-			items = a.appendPresetMenuItemsWithContext(items, "file", "File: "+p)
-			if uncov, ok := a.uncoveredMenuItem(p, a.fileAddedLines(&a.slots[idx]), "file"); ok {
-				items = append(items, menuItem{separator: true}, uncov)
-			}
+			items = a.appendPresetMenuItemsWithContextAndAnchorAndCov(items, "file", "File: "+p, inlineAgentAnchor{
+				filePath:     p,
+				isFileHeader: true,
+				commitHash:   a.commitHash,
+			}, p, a.fileAddedLines(&a.slots[idx]))
 			if a.proofs != nil {
 				sum := a.proofs.FileSummary(p, a.fileAddedLines(&a.slots[idx]), a.commitHash)
 				if pItems := a.proofMenuItems(sum.Items, "file"); len(pItems) > 0 {
@@ -340,31 +352,42 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 	if len(items) > 0 {
 		items = append(items, menuItem{separator: true})
 	}
-	items = a.appendPresetMenuItems(items, "selection", false)
+	var selFile string
+	var selLines []int
+	var selOK bool
 	if fp, fromLn, toLn, ok := a.selectedFileLineSpan(); ok {
-		var spanLines []int
+		selFile = fp
+		selOK = true
 		for ln := fromLn; ln <= toLn && ln-fromLn < 500; ln++ {
-			spanLines = append(spanLines, ln)
+			selLines = append(selLines, ln)
 		}
-		var dynamic []menuItem
-		if uncov, ok := a.uncoveredMenuItem(fp, spanLines, "selection"); ok {
-			dynamic = append(dynamic, uncov)
+	}
+	if !a.sel.active {
+		if anc := a.codeAnchorAtPos(mx, my); anc.filePath != "" {
+			var lines []int
+			if anc.lineNum > 0 {
+				lines = []int{anc.lineNum}
+			}
+			items = a.appendPresetMenuItemsWithContextAndAnchorAndCov(items, "selection", "", anc, anc.filePath, lines)
+		} else {
+			items = a.appendPresetMenuItemsWithContextAndAnchorAndCov(items, "selection", "", inlineAgentAnchor{}, selFile, selLines)
 		}
+	} else {
+		items = a.appendPresetMenuItemsWithContextAndAnchorAndCov(items, "selection", "", inlineAgentAnchor{}, selFile, selLines)
+	}
+	if selOK && len(selLines) > 0 {
 		if a.proofs != nil {
 			var added []int
 			for i := range a.slots {
-				if a.slots[i].entry.Path == fp {
+				if a.slots[i].entry.Path == selFile {
 					added = a.fileAddedLines(&a.slots[i])
 					break
 				}
 			}
-			if pItems := a.proofMenuItems(a.proofs.ItemsForLineRange(fp, fromLn, toLn, added, a.commitHash), "selection"); len(pItems) > 0 {
-				dynamic = append(dynamic, pItems...)
+			if pItems := a.proofMenuItems(a.proofs.ItemsForLineRange(selFile, selLines[0], selLines[len(selLines)-1], added, a.commitHash), "selection"); len(pItems) > 0 {
+				items = append(items, menuItem{separator: true})
+				items = append(items, pItems...)
 			}
-		}
-		if len(dynamic) > 0 {
-			items = append(items, menuItem{separator: true})
-			items = append(items, dynamic...)
 		}
 	}
 	items = append(items,
@@ -392,23 +415,47 @@ func (a *App) appendPresetMenuItems(items []menuItem, scope string, _ bool) []me
 }
 
 func (a *App) appendPresetMenuItemsWithContext(items []menuItem, scope, extraCtx string) []menuItem {
+	return a.appendPresetMenuItemsWithContextAndAnchor(items, scope, extraCtx, inlineAgentAnchor{})
+}
+
+func (a *App) appendPresetMenuItemsWithContextAndAnchor(items []menuItem, scope, extraCtx string, anchor inlineAgentAnchor) []menuItem {
+	return a.appendPresetMenuItemsWithContextAndAnchorAndCov(items, scope, extraCtx, anchor, "", nil)
+}
+
+func (a *App) appendPresetMenuItemsWithContextAndAnchorAndCov(items []menuItem, scope, extraCtx string, anchor inlineAgentAnchor, covFile string, covLines []int) []menuItem {
 	presets := a.reviewPresetsForScope(scope)
 	if len(presets) == 0 {
 		return items
 	}
-	if len(items) > 0 && !items[len(items)-1].separator {
-		items = append(items, menuItem{separator: true})
-	}
+	var pending []menuItem
 	for _, p := range presets {
 		preset := p
-		items = append(items, menuItem{
+		itemExtra := extraCtx
+		if strings.EqualFold(preset.ID, "tests") {
+			dyn, dynExtra, show := a.dynamicTestsPreset(preset, scope, covFile, covLines)
+			if !show {
+				continue
+			}
+			preset = dyn
+			if dynExtra != "" {
+				if itemExtra != "" {
+					itemExtra += "\n\n" + dynExtra
+				} else {
+					itemExtra = dynExtra
+				}
+			}
+		}
+		pending = append(pending, menuItem{
 			label: preset.Label,
 			hint:  preset.Effort,
 			action: func(a *App) bool {
 				if ov, ok := a.presetEffortOverrides[preset.ID]; ok && ov != "" {
 					preset.Effort = ov
 				}
-				a.sendPresetWithContext(a.runCtx, preset, scope, extraCtx)
+				if anchor.filePath != "" {
+					a.pendingAgentAnchor = anchor
+				}
+				a.sendPresetWithContext(a.runCtx, preset, scope, itemExtra)
 				return false
 			},
 			onRightClick: func(a *App) string {
@@ -426,7 +473,13 @@ func (a *App) appendPresetMenuItemsWithContext(items []menuItem, scope, extraCtx
 			},
 		})
 	}
-	return items
+	if len(pending) == 0 {
+		return items
+	}
+	if len(items) > 0 && !items[len(items)-1].separator {
+		items = append(items, menuItem{separator: true})
+	}
+	return append(items, pending...)
 }
 
 func (a *App) drawContextMenu(w, h int) {

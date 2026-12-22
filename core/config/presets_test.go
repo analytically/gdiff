@@ -46,7 +46,7 @@ func TestDefaultAndMergeReviewPresets(t *testing.T) {
 			}
 		case "simplify":
 			hasSimplify = true
-			if p.Effort != "medium" || !p.Inline || !p.MatchesScope("file") || !p.MatchesScope("selection") || p.MatchesScope("commit") {
+			if p.Effort != "medium" || p.Inline || !p.MatchesScope("file") || !p.MatchesScope("selection") || p.MatchesScope("commit") {
 				t.Fatalf("unexpected simplify preset: %+v", p)
 			}
 		case "rereview":

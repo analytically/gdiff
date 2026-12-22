@@ -221,6 +221,10 @@ type App struct {
 	agentSendOpts         agents.SendOptions
 	agentRespOpen         bool
 	agentRespLoading      bool
+	agentRespAnchored     bool
+	agentRespAnchor       inlineAgentAnchor
+	pendingAgentAnchor    inlineAgentAnchor
+	agentRespInlineSlot   int
 	agentRespGen          uint64
 	agentRespCancel       context.CancelFunc
 	agentRespTitle        string
@@ -231,6 +235,10 @@ type App struct {
 	agentRespBox          [4]int
 	agentRespBtns         []agentRespBtnHit
 	agentRespCtx          agentRespContext
+	agentRespCacheBody    string
+	agentRespCacheLoading bool
+	agentRespCacheW       int
+	agentRespCacheLines   []styledRespLine
 	modelVerbosity        string
 	lastBlameClickTime    time.Time
 	lastBlameClickY       int
@@ -730,6 +738,9 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 					}
 					a.statusMsg = e.title + " replied"
 				}
+				if a.agentRespAnchored {
+					a.syncInlineAgentLayout(a.diffPaneWidth())
+				}
 				dirty = true
 
 			case *omarchyThemeChangedEvent:
@@ -895,6 +906,10 @@ func (a *App) applyEntries(entries []changeset.FileEntry) {
 	a.filterDirty = true
 	a.sidebarRowsDirty = true
 	a.layout.offsets = nil
+	a.agentRespInlineSlot = -1
+	if a.agentRespOpen && a.agentRespAnchored && a.agentRespAnchor.commitHash != "" && a.agentRespAnchor.commitHash != a.commitHash {
+		a.closeAgentResponse()
+	}
 	a.layout.rebuild(a.slots, a.currentSplit(), a.opts.HunkHeaders)
 }
 
@@ -1603,7 +1618,7 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 		return false
 	}
 
-	if a.agentRespOpen {
+	if a.agentRespOpen && !a.agentRespAnchored {
 		return a.handleAgentResponseKey(ev)
 	}
 	if a.activeMenu != menuNone {
@@ -1823,6 +1838,10 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 
 	switch ev.Key() {
 	case tcell.KeyCtrlC:
+		if a.agentRespOpen && a.agentRespLoading {
+			a.closeAgentResponse()
+			return false
+		}
 		if a.sel.active {
 			a.copySelection()
 			a.clearSelection()
@@ -1847,6 +1866,8 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 	case tcell.KeyEscape:
 		if a.sel.active {
 			a.clearSelection()
+		} else if a.agentRespOpen && a.agentRespAnchored {
+			a.closeAgentResponse()
 		} else if a.searchQuery != "" {
 			a.searchQuery = ""
 			a.statusMsg = ""

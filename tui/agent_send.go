@@ -279,8 +279,18 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 		if sendOpts.Effort != "" {
 			title += " (" + sendOpts.Effort + ")"
 		}
+		anchor := a.captureAgentRespAnchor()
+		anchored := anchor.filePath != ""
+		if anchored {
+			if _, ok := a.pathIndex[anchor.filePath]; !ok {
+				anchored = false
+			}
+		}
+		a.clearInlineAgentBlocks()
 		a.agentRespOpen = true
 		a.agentRespLoading = true
+		a.agentRespAnchored = anchored
+		a.agentRespAnchor = anchor
 		a.agentRespTitle = title
 		a.agentRespBody = ""
 		a.agentRespScroll = 0
@@ -296,6 +306,9 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 			payload: payload,
 			opts:    sendOpts,
 			title:   title,
+		}
+		if anchored {
+			a.syncInlineAgentLayout(a.diffPaneWidth())
 		}
 		a.commitPromptBuf = ""
 		a.commitPromptFocused = false

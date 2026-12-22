@@ -98,9 +98,11 @@ func (a *App) render() {
 	}
 	// Reserve 1 column on right edge for the vertical scrollbar when stream overflows.
 	paneW := diffW
+	a.syncInlineAgentLayout(paneW)
 	showSB := a.maxDiffScroll(bodyH) > 0 && diffW > 20
 	if showSB {
 		paneW = diffW - 1
+		a.syncInlineAgentLayout(paneW)
 	}
 	a.drawDiffPane(diffX, bodyY, paneW, bodyH)
 	if showSB {
@@ -114,7 +116,7 @@ func (a *App) render() {
 	if a.activeMenu != menuNone {
 		a.drawMenuDropdown(w, h)
 	}
-	if a.agentRespOpen {
+	if a.agentRespOpen && !a.agentRespAnchored {
 		a.drawAgentResponseOverlay(w, h)
 	}
 	if a.showSearchModal {
@@ -255,6 +257,9 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 	a.fileActionHits = a.fileActionHits[:0]
 	a.fileBarHits = a.fileBarHits[:0]
 	a.blameHits = a.blameHits[:0]
+	if a.agentRespAnchored {
+		a.agentRespBtns = a.agentRespBtns[:0]
+	}
 	pngPreviewShown := false
 	for drawn < h && streamRowIdx < a.layout.totalRows {
 		fileIdx, localRow := a.layout.locate(streamRowIdx)
@@ -371,6 +376,10 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 
 		case rowFileGap:
 			fillRow(a.screen, x, y+drawn, w, baseSt)
+			drawn++
+
+		case rowInlineAgent:
+			a.drawInlineAgentRow(x, y+drawn, w, sr.lineIdx)
 			drawn++
 
 		case rowUnifiedLine:

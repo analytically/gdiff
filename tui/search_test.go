@@ -235,7 +235,7 @@ func TestSearchRepoPreviewAndFilePeekOverlay(t *testing.T) {
 	}
 	app.render()
 	ctxFrame := readSimScreen(sim, 130, 30)
-	for _, want := range []string{"Peek file", "Copy link to pkg/other.go:15", "Explain this", "Send pointer to agent…"} {
+	for _, want := range []string{"Peek file", "Copy link to pkg/other.go:15", "Explain code", "Send pointer to agent…"} {
 		if !strings.Contains(ctxFrame, want) {
 			t.Fatalf("expected %q in search context menu, got:\n%s", want, ctxFrame)
 		}

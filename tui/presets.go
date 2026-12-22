@@ -2,13 +2,16 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/analytically/gdiff/agent/agents"
+	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/core/config"
+	"github.com/analytically/gdiff/vcs/git"
 )
 
 func (a *App) effectiveModelVerbosity() string {
@@ -131,8 +134,54 @@ func (a *App) sendPresetToAgent(ctx context.Context, p config.ReviewPreset, isCo
 	a.sendPresetWithContext(ctx, p, scope, "")
 }
 
+func isEditPreset(p config.ReviewPreset) bool {
+	switch strings.ToLower(strings.TrimSpace(p.ID)) {
+	case "tests", "increase-coverage", "simplify", "add-to-source":
+		return true
+	default:
+		return false
+	}
+}
+
+// commitEditPolicyInstruction returns explicit git commit/amend/fixup instructions
+// for edit-capable presets when viewing a commit in gdiff.
+func (a *App) commitEditPolicyInstruction(ctx context.Context) string {
+	if a.commitMeta == nil || a.opts.RepoDir == "" {
+		return ""
+	}
+	if !a.showCommitsSidebar && a.opts.Source != changeset.SourceShow {
+		return ""
+	}
+	meta := a.commitMeta
+	if !meta.LocalOnly {
+		return fmt.Sprintf("\n\nGit policy: Commit %s is not local-only (may already be pushed). Do NOT amend or rewrite history; leave all edits uncommitted in the working tree.", meta.Short)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	clean, headHash, err := git.WorkingTreeStatus(ctx, a.opts.RepoDir)
+	if err != nil {
+		return "\n\nGit policy: Could not verify working-tree cleanliness. Do NOT amend or rewrite history; leave all edits uncommitted in the working tree."
+	}
+	if !clean {
+		return fmt.Sprintf("\n\nGit policy: Commit %s is local-only, but the working tree already has uncommitted changes. Do NOT amend or rewrite history (to avoid mixing unrelated edits); leave your edits uncommitted in the working tree and explain why.", meta.Short)
+	}
+	isHead := headHash != "" && (headHash == meta.Hash || strings.HasPrefix(headHash, meta.Hash))
+	if isHead {
+		return fmt.Sprintf("\n\nGit policy: Commit %s is local-only HEAD and the working tree is clean. After making edits and verifying tests pass, amend it with `git add -A && git commit --amend --no-edit` (gdiff will auto-refresh the commit view). If tests fail, leave edits uncommitted and report the failure.", meta.Short)
+	}
+	rebaseBase := meta.Hash + "~1"
+	if strings.TrimSpace(meta.Parents) == "" {
+		rebaseBase = "--root"
+	}
+	return fmt.Sprintf("\n\nGit policy: Commit %s is local-only (older than HEAD) and the working tree is clean. After making edits and verifying tests pass, fold them into it with `git add -A && git commit --fixup %s && GIT_SEQUENCE_EDITOR=true git rebase -i --autosquash %s` (gdiff will auto-refresh the commit view). If rebase fails or HEAD moved unexpectedly, run `git rebase --abort` and leave edits uncommitted.", meta.Short, meta.Hash, rebaseBase)
+}
+
 func (a *App) sendPresetWithContext(ctx context.Context, p config.ReviewPreset, scope, extraCtx string) {
 	msg := a.buildPresetPromptWithContext(p, scope, extraCtx)
+	if isEditPreset(p) {
+		msg += a.commitEditPolicyInstruction(ctx)
+	}
 	kind := sendKindMessage
 	if scope == "commit" {
 		kind = sendKindCommit
@@ -141,9 +190,9 @@ func (a *App) sendPresetWithContext(ctx context.Context, p config.ReviewPreset, 
 		Model:  p.Model,
 		Effort: p.Effort,
 	}
-	// Run inline review presets directly via agy when available so they render
-	// inline below the code instead of forking a new terminal window via omarchy.
-	if a.screen != nil && a.runCtx != nil {
+	// Restrict headless inline capture strictly to read/explain presets (p.Inline == true).
+	// Edit and heavy audit presets route to the configured/picked interactive agent session.
+	if p.Inline && a.screen != nil && a.runCtx != nil {
 		if _, err := exec.LookPath("agy"); err == nil && (p.Provider == "" || strings.EqualFold(p.Provider, "agy")) {
 			a.agentSessions = []agents.Session{{
 				Provider: agents.ProviderAGY,

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/analytically/gdiff/agent/agents"
+	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/diff/highlight"
 	"github.com/gdamore/tcell/v2"
 )
@@ -35,6 +36,250 @@ type agentRespContext struct {
 	title   string
 }
 
+type inlineAgentAnchor struct {
+	filePath     string
+	side         string // "old" or "new"
+	lineNum      int
+	isFileHeader bool
+	commitHash   string
+}
+
+func (a *App) diffPaneWidth() int {
+	_, _, _, diffW := a.sidebarBounds(a.width)
+	if diffW <= 0 {
+		diffW = a.width
+	}
+	return diffW
+}
+
+func (a *App) codeAnchorAtPos(mx, my int) inlineAgentAnchor {
+	if r, ok := a.findCodeRowAt(mx, my); ok && r.filePath != "" && r.lineNum > 0 {
+		side := "new"
+		if r.kind == changeset.LineDelete || r.side == selSideLeft {
+			side = "old"
+		}
+		return inlineAgentAnchor{
+			filePath:   r.filePath,
+			side:       side,
+			lineNum:    r.lineNum,
+			commitHash: a.commitHash,
+		}
+	}
+	for _, r := range a.codeRows {
+		if r.y == my && r.filePath != "" && r.lineNum > 0 {
+			side := "new"
+			if r.kind == changeset.LineDelete || r.side == selSideLeft {
+				side = "old"
+			}
+			return inlineAgentAnchor{
+				filePath:   r.filePath,
+				side:       side,
+				lineNum:    r.lineNum,
+				commitHash: a.commitHash,
+			}
+		}
+	}
+	return inlineAgentAnchor{}
+}
+
+func (a *App) captureAgentRespAnchor() inlineAgentAnchor {
+	if a.pendingAgentAnchor.filePath != "" {
+		anc := a.pendingAgentAnchor
+		a.pendingAgentAnchor = inlineAgentAnchor{}
+		if anc.commitHash == "" {
+			anc.commitHash = a.commitHash
+		}
+		return anc
+	}
+	if !a.sel.active {
+		return inlineAgentAnchor{}
+	}
+	if a.sel.blockFile != "" && a.sel.blockMinNum > 0 {
+		ln := a.sel.blockMaxNum
+		if ln < a.sel.blockMinNum {
+			ln = a.sel.blockMinNum
+		}
+		side := "new"
+		if a.sel.blockKind == changeset.LineDelete || a.sel.side == selSideLeft {
+			side = "old"
+		}
+		return inlineAgentAnchor{
+			filePath:   a.sel.blockFile,
+			side:       side,
+			lineNum:    ln,
+			commitHash: a.commitHash,
+		}
+	}
+	y0, _, y1, _ := a.sel.normalized()
+	var best renderedCodeRow
+	found := false
+	for _, r := range a.codeRows {
+		if r.side != a.sel.side || r.y < y0 || r.y > y1 || r.filePath == "" || r.lineNum <= 0 {
+			continue
+		}
+		if !found || r.y >= best.y {
+			best = r
+			found = true
+		}
+	}
+	if !found {
+		return inlineAgentAnchor{}
+	}
+	side := "new"
+	if best.kind == changeset.LineDelete || best.side == selSideLeft {
+		side = "old"
+	}
+	return inlineAgentAnchor{
+		filePath:   best.filePath,
+		side:       side,
+		lineNum:    best.lineNum,
+		commitHash: a.commitHash,
+	}
+}
+
+func resolveInlineAnchorInSlot(slot *fileSlot, split bool, anchor inlineAgentAnchor) (hunkIdx, lineIdx int, ok bool) {
+	if slot == nil || slot.diff == nil || !slot.diff.Loaded || len(slot.diff.Hunks) == 0 {
+		return -1, 0, true
+	}
+	if anchor.isFileHeader || anchor.lineNum <= 0 {
+		return -1, 0, true
+	}
+	// First pass: match both side and line number.
+	for hi := range slot.diff.Hunks {
+		hk := &slot.diff.Hunks[hi]
+		if split {
+			for ri, r := range hk.SplitRows {
+				if anchor.side == "old" {
+					if r.HasOld && r.OldNum == anchor.lineNum {
+						return hi, ri, true
+					}
+				} else if r.HasNew && r.NewNum == anchor.lineNum {
+					return hi, ri, true
+				}
+			}
+		} else {
+			for li, ln := range hk.Lines {
+				if anchor.side == "old" {
+					if ln.Kind != changeset.LineAdd && ln.OldNum == anchor.lineNum {
+						return hi, li, true
+					}
+				} else if ln.Kind != changeset.LineDelete && ln.NewNum == anchor.lineNum {
+					return hi, li, true
+				}
+			}
+		}
+	}
+	// Second pass: fall back to matching either side (e.g. search hit on a changed/deleted line).
+	for hi := range slot.diff.Hunks {
+		hk := &slot.diff.Hunks[hi]
+		if split {
+			for ri, r := range hk.SplitRows {
+				if (r.HasNew && r.NewNum == anchor.lineNum) || (r.HasOld && r.OldNum == anchor.lineNum) {
+					return hi, ri, true
+				}
+			}
+		} else {
+			for li, ln := range hk.Lines {
+				if ln.NewNum == anchor.lineNum || ln.OldNum == anchor.lineNum {
+					return hi, li, true
+				}
+			}
+		}
+	}
+	return -1, 0, true
+}
+
+func (a *App) clearInlineAgentBlocks() {
+	split := a.currentSplit()
+	cleared := false
+	for i := range a.slots {
+		if a.slots[i].inlineBlock.active {
+			a.slots[i].inlineBlock = inlineAgentBlock{}
+			if i < len(a.layout.offsets) {
+				a.layout.updateFile(a.slots, i, split, a.opts.HunkHeaders)
+			}
+			cleared = true
+		}
+	}
+	a.agentRespInlineSlot = -1
+	if cleared && a.height > 0 {
+		a.clampScroll(a.bodyH())
+	}
+}
+
+func (a *App) agentResponseStyledLinesCached(innerW int) []styledRespLine {
+	if innerW < 10 {
+		innerW = 10
+	}
+	if a.agentRespCacheW == innerW && a.agentRespCacheLoading == a.agentRespLoading && a.agentRespCacheBody == a.agentRespBody && a.agentRespCacheLines != nil {
+		return a.agentRespCacheLines
+	}
+	lines := a.agentResponseStyledLines(innerW)
+	a.agentRespCacheBody = a.agentRespBody
+	a.agentRespCacheLoading = a.agentRespLoading
+	a.agentRespCacheW = innerW
+	a.agentRespCacheLines = lines
+	return lines
+}
+
+func (a *App) inlineCardBounds(x, w int) (cx, cardW, innerW int) {
+	if w < 20 {
+		cx = x
+		cardW = w
+	} else {
+		cx = x + 2
+		cardW = w - 4
+	}
+	innerW = cardW - 4
+	if innerW < 10 {
+		innerW = 10
+	}
+	return cx, cardW, innerW
+}
+
+func (a *App) syncInlineAgentLayout(paneW int) {
+	if !a.agentRespOpen || !a.agentRespAnchored {
+		a.clearInlineAgentBlocks()
+		return
+	}
+	if a.agentRespAnchor.commitHash != "" && a.agentRespAnchor.commitHash != a.commitHash {
+		a.clearInlineAgentBlocks()
+		return
+	}
+	idx, ok := a.pathIndex[a.agentRespAnchor.filePath]
+	if !ok || idx < 0 || idx >= len(a.slots) {
+		a.clearInlineAgentBlocks()
+		return
+	}
+	_, _, innerW := a.inlineCardBounds(0, paneW)
+	lines := a.agentResponseStyledLinesCached(innerW)
+	wantH := len(lines) + 2 // compact: 1 header border + body lines + 1 bottom action border
+	split := a.currentSplit()
+	fileSplit := splitForFile(&a.slots[idx], split, a.layout.smart)
+	hunkIdx, lineIdx, _ := resolveInlineAnchorInSlot(&a.slots[idx], fileSplit, a.agentRespAnchor)
+	want := inlineAgentBlock{
+		active:  true,
+		hunkIdx: hunkIdx,
+		lineIdx: lineIdx,
+		height:  wantH,
+	}
+	if a.agentRespInlineSlot >= 0 && a.agentRespInlineSlot != idx && a.agentRespInlineSlot < len(a.slots) {
+		if a.slots[a.agentRespInlineSlot].inlineBlock.active {
+			a.slots[a.agentRespInlineSlot].inlineBlock = inlineAgentBlock{}
+			if a.agentRespInlineSlot < len(a.layout.offsets) {
+				a.layout.updateFile(a.slots, a.agentRespInlineSlot, split, a.opts.HunkHeaders)
+			}
+		}
+	}
+	a.agentRespInlineSlot = idx
+	if a.slots[idx].inlineBlock != want {
+		a.slots[idx].inlineBlock = want
+		if idx < len(a.layout.offsets) {
+			a.layout.updateFile(a.slots, idx, split, a.opts.HunkHeaders)
+		}
+	}
+}
+
 func (a *App) cancelAgentResponse() {
 	if a.agentRespCancel != nil {
 		a.agentRespCancel()
@@ -49,8 +294,12 @@ func (a *App) closeAgentResponse() {
 	title := a.agentRespTitle
 	a.cancelAgentResponse()
 	a.agentRespOpen = false
+	a.agentRespAnchored = false
+	a.agentRespAnchor = inlineAgentAnchor{}
 	a.agentRespScroll = 0
 	a.agentRespBtns = nil
+	a.agentRespCacheLines = nil
+	a.clearInlineAgentBlocks()
 	if wasLoading {
 		if title != "" {
 			a.statusMsg = "interrupted " + title
@@ -144,6 +393,119 @@ func (a *App) renderAgentMarkdownLines(body string, innerW int) []styledRespLine
 		}
 	}
 	return out
+}
+
+func (a *App) drawInlineAgentRow(x, y, w, inlineRow int) {
+	if w <= 0 {
+		return
+	}
+	baseBG := a.codeSurface(a.theme.BG)
+	baseSt := tcell.StyleDefault.Background(baseBG).Foreground(a.theme.FG)
+	fillRow(a.screen, x, y, w, baseSt)
+
+	cx, cardW, innerW := a.inlineCardBounds(x, w)
+	if cardW < 8 {
+		return
+	}
+	lines := a.agentResponseStyledLinesCached(innerW)
+	totalH := len(lines) + 2
+	if inlineRow < 0 || inlineRow >= totalH {
+		return
+	}
+
+	cardBG := a.surface(a.theme.InfoBG)
+	bg := tcell.StyleDefault.Background(cardBG).Foreground(a.theme.FG)
+	borderSt := bg.Foreground(a.theme.InfoFG)
+	accentSt := bg.Foreground(a.theme.Accent).Bold(true)
+	fillRow(a.screen, cx, y, cardW, bg)
+
+	switch {
+	case inlineRow == 0:
+		// Top rounded border with inline title and clickable close glyph.
+		a.screen.SetContent(cx, y, '╭', nil, borderSt)
+		for c := 1; c < cardW-1; c++ {
+			a.screen.SetContent(cx+c, y, '─', nil, borderSt)
+		}
+		a.screen.SetContent(cx+cardW-1, y, '╮', nil, borderSt)
+		title := a.agentRespTitle
+		if title == "" {
+			title = "agent"
+		}
+		header := " ✦ " + title + " "
+		if a.agentRespLoading {
+			header = " ✦ " + title + " · thinking… "
+		}
+		closeX := cx + cardW - 5
+		if closeX > cx+6 {
+			lbl := " ✕ "
+			sx := drawText(a.screen, closeX, y, cx+cardW-1, lbl, bg.Foreground(a.theme.Muted))
+			a.agentRespBtns = append(a.agentRespBtns, agentRespBtnHit{
+				y:      y,
+				startX: closeX,
+				endX:   sx,
+				key:    'q',
+			})
+			drawTextEllipRight(a.screen, cx+2, y, closeX-1, header, accentSt)
+		} else {
+			drawTextEllipRight(a.screen, cx+2, y, cx+cardW-2, header, accentSt)
+		}
+
+	case inlineRow == totalH-1:
+		// Bottom rounded border with compact clickable actions.
+		a.screen.SetContent(cx, y, '╰', nil, borderSt)
+		for c := 1; c < cardW-1; c++ {
+			a.screen.SetContent(cx+c, y, '─', nil, borderSt)
+		}
+		a.screen.SetContent(cx+cardW-1, y, '╯', nil, borderSt)
+		btnSt := tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.HeaderFG)
+		var btns []struct {
+			key   rune
+			label string
+		}
+		if a.agentRespLoading {
+			btns = []struct {
+				key   rune
+				label string
+			}{
+				{'q', " Cancel "},
+			}
+		} else {
+			btns = []struct {
+				key   rune
+				label string
+			}{
+				{'d', " Deeper "},
+				{'a', " Add to source "},
+				{'y', " Copy "},
+				{'q', " Close "},
+			}
+		}
+		bx := cx + 2
+		for i, b := range btns {
+			if i > 0 {
+				bx++
+			}
+			if bx+textDisplayWidth(b.label) >= cx+cardW-1 {
+				break
+			}
+			startX := bx
+			bx = drawText(a.screen, bx, y, cx+cardW-2, b.label, btnSt)
+			a.agentRespBtns = append(a.agentRespBtns, agentRespBtnHit{
+				y:      y,
+				startX: startX,
+				endX:   bx,
+				key:    b.key,
+			})
+		}
+
+	default:
+		// Styled markdown body row.
+		li := inlineRow - 1
+		a.screen.SetContent(cx, y, '│', nil, borderSt)
+		a.screen.SetContent(cx+cardW-1, y, '│', nil, borderSt)
+		sl := lines[li]
+		drawStyledLine(a.screen, cx+2, y, cx+cardW-2, sl.text, sl.spans, bg)
+	}
 }
 
 func (a *App) drawAgentResponseOverlay(w, h int) {
@@ -336,7 +698,18 @@ func (a *App) handleAgentResponseAction(key rune) {
 	case 'd':
 		a.triggerAgentFollowUp("Go deeper on this explanation: cover non-obvious control flow, invariants, edge cases, and failure modes.", true)
 	case 'a':
-		a.triggerAgentFollowUp("Add a concise, high-signal comment or doc explanation directly to the relevant source code based on this explanation. Keep the edit minimal and follow repository conventions.", false)
+		payload := "Add a concise, high-signal comment or doc explanation directly to the relevant source code based on this explanation. Keep the edit minimal and follow repository conventions."
+		if a.agentRespBody != "" {
+			payload += "\n\nPrevious response:\n" + a.agentRespBody
+		}
+		if a.agentRespCtx.payload != "" {
+			payload += "\n\nOriginal context:\n" + a.agentRespCtx.payload
+		}
+		if policy := a.commitEditPolicyInstruction(a.runCtx); policy != "" {
+			payload += policy
+		}
+		a.agentSendOpts = a.agentRespCtx.opts
+		a.sendDirectOrPick(a.runCtx, sendKindMessage, payload)
 	}
 }
 
@@ -371,6 +744,18 @@ func (a *App) handleAgentResponseKey(ev *tcell.EventKey) bool {
 func (a *App) handleAgentResponseMouse(ev *tcell.EventMouse) bool {
 	mx, my := ev.Position()
 	btns := ev.Buttons()
+	if a.agentRespAnchored {
+		// Truly inline in the diff stream: never swallow wheel events or diff clicks.
+		if btns&tcell.Button1 != 0 {
+			for _, bh := range a.agentRespBtns {
+				if bh.y == my && mx >= bh.startX && mx < bh.endX {
+					a.handleAgentResponseAction(bh.key)
+					return true
+				}
+			}
+		}
+		return false
+	}
 	bx, by, bw, bh := a.agentRespBox[0], a.agentRespBox[1], a.agentRespBox[2], a.agentRespBox[3]
 	inside := bw > 0 && mx >= bx && mx < bx+bw && my >= by && my < by+bh
 	if btns&tcell.WheelUp != 0 || btns&tcell.WheelDown != 0 {

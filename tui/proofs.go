@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/analytically/gdiff/core/config"
@@ -67,50 +68,112 @@ func (a *App) selectedFileLineSpan() (filePath string, fromLine, toLine int, ok 
 	return filePath, fromLine, toLine, ok
 }
 
-func (a *App) uncoveredMenuItem(filePath string, lines []int, scope string) (menuItem, bool) {
-	if a.cov == nil || len(lines) == 0 {
-		return menuItem{}, false
+// dynamicTestsPreset adapts the "tests" preset to live coverage data:
+//   - No coverage profile loaded: "Check coverage & add tests" (instructs agent to measure first).
+//   - Coverage loaded & 100% covered (or no coverable lines): hidden.
+//   - Coverage loaded & <100%:
+//   - selection scope: "Cover this code with tests" (+ " (stale)" if stale)
+//   - file/commit scope: "Increase test coverage, only XX%" (+ " (stale)" if stale)
+func (a *App) dynamicTestsPreset(base config.ReviewPreset, scope, filePath string, lines []int) (preset config.ReviewPreset, extraCtx string, show bool) {
+	preset = base
+	if a.cov == nil {
+		preset.Label = "Check coverage & add tests"
+		preset.Prompt = "Run the repository's coverage command first to measure actual uncovered lines before writing tests. Add focused tests (preferably in existing test files) only for uncovered behavior, then re-run coverage and report the measured before/after coverage."
+		return preset, "", true
 	}
-	ranges := a.cov.UncoveredRanges(filePath, lines)
-	if len(ranges) == 0 {
-		return menuItem{}, false
+	isStaleFile := func(rel string) bool {
+		return a.opts.RepoDir != "" && a.cov.IsFileStale(filepath.Join(a.opts.RepoDir, filepath.FromSlash(rel)))
 	}
-	summary := strings.Join(ranges, ", ")
-	labelRanges := summary
-	if len(ranges) > 3 {
-		labelRanges = strings.Join(ranges[:3], ", ") + fmt.Sprintf(" +%d", len(ranges)-3)
-	}
-	preset := config.ReviewPreset{
-		ID:     "increase-coverage",
-		Label:  fmt.Sprintf("Increase coverage (%s)", labelRanges),
-		Effort: "high",
-		Prompt: fmt.Sprintf("Add focused tests (preferably in existing test files) to cover the uncovered lines (%s) in %s, run the repo's coverage command, and report the measured before/after coverage.", summary, filePath),
-	}
-	if ov, ok := a.presetEffortOverrides[preset.ID]; ok && ov != "" {
-		preset.Effort = ov
-	}
-	extra := fmt.Sprintf("File: %s\nUncovered lines: %s", filePath, summary)
-	return menuItem{
-		label: preset.Label,
-		hint:  preset.Effort,
-		action: func(a *App) bool {
-			a.sendPresetWithContext(a.runCtx, preset, scope, extra)
-			return false
-		},
-		onRightClick: func(a *App) string {
-			if a.presetEffortOverrides == nil {
-				a.presetEffortOverrides = make(map[string]string)
+	switch scope {
+	case "selection":
+		if filePath == "" || len(lines) == 0 {
+			// No resolved line span: fall back to instructing the agent to check coverage first.
+			preset.Label = "Check coverage & add tests"
+			return preset, "", true
+		}
+		covered, total := a.cov.FileDiffCoverage(filePath, lines)
+		ranges := a.cov.UncoveredRanges(filePath, lines)
+		if len(ranges) == 0 {
+			return preset, "", false
+		}
+		stale := isStaleFile(filePath)
+		preset.Label = "Cover this code with tests"
+		if stale {
+			preset.Label += " (stale)"
+		}
+		summary := strings.Join(ranges, ", ")
+		pct := 0
+		if total > 0 {
+			pct = (covered * 100) / total
+		}
+		preset.Prompt = fmt.Sprintf("Add focused tests (preferably in existing test files) to cover the uncovered lines (%s) in %s (currently %d/%d covered, %d%%). Re-run the repo's coverage command and report the measured before/after coverage.", summary, filePath, covered, total, pct)
+		extraCtx = fmt.Sprintf("File: %s\nUncovered lines: %s\nCoverage: %d/%d (%d%%)", filePath, summary, covered, total, pct)
+		if stale {
+			extraCtx += " (stale profile)"
+		}
+		return preset, extraCtx, true
+
+	case "file":
+		if filePath == "" {
+			return preset, "", false
+		}
+		covered, total := a.cov.FileDiffCoverage(filePath, lines)
+		ranges := a.cov.UncoveredRanges(filePath, lines)
+		if total == 0 || len(ranges) == 0 {
+			return preset, "", false
+		}
+		pct := (covered * 100) / total
+		stale := isStaleFile(filePath)
+		preset.Label = fmt.Sprintf("Increase test coverage, only %d%%", pct)
+		if stale {
+			preset.Label += " (stale)"
+		}
+		summary := strings.Join(ranges, ", ")
+		preset.Prompt = fmt.Sprintf("Add focused tests (preferably in existing test files) to cover the uncovered lines (%s) in %s (currently %d/%d covered, %d%%). Re-run the repo's coverage command and report the measured before/after coverage.", summary, filePath, covered, total, pct)
+		extraCtx = fmt.Sprintf("File: %s\nUncovered lines: %s\nCoverage: %d/%d (%d%%)", filePath, summary, covered, total, pct)
+		if stale {
+			extraCtx += " (stale profile)"
+		}
+		return preset, extraCtx, true
+
+	case "commit":
+		var covTotal, stmtTotal int
+		anyStale := false
+		var details []string
+		for i := range a.slots {
+			added := a.fileAddedLines(&a.slots[i])
+			if len(added) == 0 {
+				continue
 			}
-			cur := preset.Effort
-			if ov, ok := a.presetEffortOverrides[preset.ID]; ok && ov != "" {
-				cur = ov
+			fp := a.slots[i].entry.Path
+			c, t := a.cov.FileDiffCoverage(fp, added)
+			covTotal += c
+			stmtTotal += t
+			if ranges := a.cov.UncoveredRanges(fp, added); len(ranges) > 0 {
+				details = append(details, fmt.Sprintf("- %s: %s (%d/%d covered)", fp, strings.Join(ranges, ", "), c, t))
+				if isStaleFile(fp) {
+					anyStale = true
+				}
 			}
-			next := nextPresetEffort(cur)
-			a.presetEffortOverrides[preset.ID] = next
-			preset.Effort = next
-			return next
-		},
-	}, true
+		}
+		if stmtTotal == 0 || len(details) == 0 {
+			return preset, "", false
+		}
+		pct := (covTotal * 100) / stmtTotal
+		preset.Label = fmt.Sprintf("Increase test coverage, only %d%%", pct)
+		if anyStale {
+			preset.Label += " (stale)"
+		}
+		preset.Prompt = fmt.Sprintf("Add focused tests (preferably in existing test files) to increase coverage for this commit (currently %d/%d covered, %d%%). Target these uncovered lines:\n%s\nRe-run the repo's coverage command and report the measured before/after coverage.", covTotal, stmtTotal, pct, strings.Join(details, "\n"))
+		extraCtx = fmt.Sprintf("Coverage: %d/%d (%d%%)\nUncovered:\n%s", covTotal, stmtTotal, pct, strings.Join(details, "\n"))
+		if anyStale {
+			extraCtx += "\n(stale coverage profile)"
+		}
+		return preset, extraCtx, true
+
+	default:
+		return preset, "", true
+	}
 }
 
 func (a *App) proofMenuItems(items []proofs.ResolvedItem, scope string) []menuItem {

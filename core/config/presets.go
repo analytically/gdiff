@@ -43,7 +43,7 @@ func DefaultReviewPresets() []ReviewPreset {
 	return []ReviewPreset{
 		{
 			ID:     "explain",
-			Label:  "Explain this",
+			Label:  "Explain code",
 			Scopes: []string{"selection", "file"},
 			Effort: "low",
 			Inline: true,
@@ -92,7 +92,7 @@ func DefaultReviewPresets() []ReviewPreset {
 			Label:  "Simplify code",
 			Scopes: []string{"file", "selection"},
 			Effort: "medium",
-			Inline: true,
+			Inline: false,
 			Prompt: "Remove dead code, legacy shims, redundant branches, and unnecessary complexity without changing behavior.",
 		},
 		{
