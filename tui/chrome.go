@@ -825,15 +825,33 @@ func dropdownMaxVisible(topY, h int) int {
 
 const menuWheelMinInterval = 45 * time.Millisecond
 
+func (a *App) menuWheelInterval() time.Duration {
+	if a.opts.MenuWheelDebounceMs == nil {
+		return menuWheelMinInterval
+	}
+	ms := *a.opts.MenuWheelDebounceMs
+	if ms <= 0 {
+		return 0
+	}
+	if ms > 250 {
+		ms = 250
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
 // allowMenuWheelStep coalesces multi-event terminal/trackpad wheel bursts (same direction
-// inside menuWheelMinInterval) into exactly one deterministic menu step. Direction
-// reversals always apply immediately.
+// inside menuWheelInterval) into exactly one deterministic menu step. Direction
+// reversals always apply immediately. Setting menu_wheel_debounce_ms = 0 disables coalescing.
 func (a *App) allowMenuWheelStep(delta int) bool {
 	if delta == 0 {
 		return false
 	}
+	interval := a.menuWheelInterval()
+	if interval <= 0 {
+		return true
+	}
 	now := a.currentNow()
-	if !a.lastMenuWheelAt.IsZero() && delta == a.lastMenuWheelDir && now.Sub(a.lastMenuWheelAt) < menuWheelMinInterval {
+	if !a.lastMenuWheelAt.IsZero() && delta == a.lastMenuWheelDir && now.Sub(a.lastMenuWheelAt) < interval {
 		return false
 	}
 	a.lastMenuWheelAt = now

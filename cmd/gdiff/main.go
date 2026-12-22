@@ -1855,6 +1855,10 @@ func defaultOptions(repoDir string) changeset.Options {
 	if w := cfg.WheelScrollLinesInt(); w > 0 {
 		opts.WheelScrollLines = w
 	}
+	if cfg.MenuWheelDebounceMs != nil {
+		v := cfg.EffectiveMenuWheelDebounceMs()
+		opts.MenuWheelDebounceMs = &v
+	}
 	if cfg.AutoSplitMinWidth != nil && *cfg.AutoSplitMinWidth >= 40 && *cfg.AutoSplitMinWidth <= 400 {
 		opts.AutoSplitMinWidth = *cfg.AutoSplitMinWidth
 	}

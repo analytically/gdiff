@@ -175,3 +175,32 @@ func TestConfigDictationCmd(t *testing.T) {
 		t.Fatalf("DictationCmd = %q, want %q", cfg.DictationCmd, "omarchy dictation")
 	}
 }
+
+func TestMenuWheelDebounceMs(t *testing.T) {
+	if got := (Config{}).EffectiveMenuWheelDebounceMs(); got != 45 {
+		t.Fatalf("default = %d, want 45", got)
+	}
+	zero, neg, huge, custom := 0, -10, 999, 80
+	if got := (Config{MenuWheelDebounceMs: &zero}).EffectiveMenuWheelDebounceMs(); got != 0 {
+		t.Fatalf("zero = %d, want 0", got)
+	}
+	if got := (Config{MenuWheelDebounceMs: &neg}).EffectiveMenuWheelDebounceMs(); got != 0 {
+		t.Fatalf("neg = %d, want 0", got)
+	}
+	if got := (Config{MenuWheelDebounceMs: &huge}).EffectiveMenuWheelDebounceMs(); got != 250 {
+		t.Fatalf("huge = %d, want 250", got)
+	}
+	cfgHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	dir := filepath.Join(cfgHome, "gdiff")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("menu_wheel_debounce_ms = 80\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Load("")
+	if cfg.EffectiveMenuWheelDebounceMs() != custom {
+		t.Fatalf("toml = %d, want %d", cfg.EffectiveMenuWheelDebounceMs(), custom)
+	}
+}

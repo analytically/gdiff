@@ -264,58 +264,59 @@ type BlameLine struct {
 
 // Options configures a hunk invocation.
 type Options struct {
-	Source             SourceKind
-	Target             string
-	From               string
-	To                 string
-	Pathspecs          []string
-	ExcludeUntracked   bool
-	Staged             bool
-	Web                bool
-	NoOpen             bool
-	Pager              bool
-	Experimental       bool
-	Mode               DiffMode
-	CursorLine         string // "row", "number", "off"
-	ShowSidebar        bool
-	CommitsMode        bool
-	Wrap               bool
-	LineNumbers        bool
-	HunkHeaders        bool
-	AgentNotes         bool
-	NoAgentNotes       bool
-	AgentContextPath   string
-	CoveragePath       string
-	NoCoverage         bool
-	ShowCoverage       *bool
-	ProofsPath         string
-	NoProofs           bool
-	HideMermaid        bool
-	HideGoImports      bool
-	RenderMarkdown     bool
-	IgnoreWhitespace   bool
-	IgnoreMode         IgnoreMode
-	ShowWhitespaces    bool
-	ItalicComments     bool
-	NoItalicComments   bool
-	Breadcrumbs        string // "off" (default), "top", "bottom"
-	Blame              bool
-	Structural         bool
-	PersistPrefs       bool
-	ShowMoved          bool
-	TransparentBG      bool
-	TransparentSidebar bool
-	TransparentCode    bool
-	TabWidth           int
-	FileGap            int
-	HunkGap            int
-	WheelScrollLines   int // 0 = auto
-	ScrollOff          int
-	AutoSplitMinWidth  int // 0 = default (110)
-	Theme              string
-	RepoDir            string
-	Benchmark          bool
-	Label              string
-	RawPatch           []byte
-	VCS                string
+	Source              SourceKind
+	Target              string
+	From                string
+	To                  string
+	Pathspecs           []string
+	ExcludeUntracked    bool
+	Staged              bool
+	Web                 bool
+	NoOpen              bool
+	Pager               bool
+	Experimental        bool
+	Mode                DiffMode
+	CursorLine          string // "row", "number", "off"
+	ShowSidebar         bool
+	CommitsMode         bool
+	Wrap                bool
+	LineNumbers         bool
+	HunkHeaders         bool
+	AgentNotes          bool
+	NoAgentNotes        bool
+	AgentContextPath    string
+	CoveragePath        string
+	NoCoverage          bool
+	ShowCoverage        *bool
+	ProofsPath          string
+	NoProofs            bool
+	HideMermaid         bool
+	HideGoImports       bool
+	RenderMarkdown      bool
+	IgnoreWhitespace    bool
+	IgnoreMode          IgnoreMode
+	ShowWhitespaces     bool
+	ItalicComments      bool
+	NoItalicComments    bool
+	Breadcrumbs         string // "off" (default), "top", "bottom"
+	Blame               bool
+	Structural          bool
+	PersistPrefs        bool
+	ShowMoved           bool
+	TransparentBG       bool
+	TransparentSidebar  bool
+	TransparentCode     bool
+	TabWidth            int
+	FileGap             int
+	HunkGap             int
+	WheelScrollLines    int  // 0 = auto
+	MenuWheelDebounceMs *int // nil = default (45ms); 0 disables burst coalescing
+	ScrollOff           int
+	AutoSplitMinWidth   int // 0 = default (110)
+	Theme               string
+	RepoDir             string
+	Benchmark           bool
+	Label               string
+	RawPatch            []byte
+	VCS                 string
 }

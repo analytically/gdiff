@@ -16,42 +16,43 @@ import (
 
 // Config holds gdiff's ~/.config/gdiff/config.toml schema.
 type Config struct {
-	Mode               string                    `toml:"mode"`
-	Theme              string                    `toml:"theme"`
-	CursorLine         string                    `toml:"cursor_line"`
-	LineNumbers        *bool                     `toml:"line_numbers"`
-	WrapLines          *bool                     `toml:"wrap_lines"`
-	HunkHeaders        *bool                     `toml:"hunk_headers"`
-	ShowSidebar        *bool                     `toml:"sidebar"`
-	CommitsMode        *bool                     `toml:"commits_mode"`
-	AgentNotes         *bool                     `toml:"agent_notes"`
-	HideMermaid        *bool                     `toml:"hide_mermaid"`
-	HideGoImports      *bool                     `toml:"hide_go_imports"`
-	RenderMarkdown     *bool                     `toml:"render_markdown"`
-	IgnoreWhitespace   *bool                     `toml:"ignore_whitespace"`
-	IgnoreMode         string                    `toml:"ignore_mode"`
-	ShowWhitespaces    *bool                     `toml:"show_whitespaces"`
-	ItalicComments     *bool                     `toml:"italic_comments"`
-	Breadcrumbs        string                    `toml:"breadcrumbs"`
-	TransparentBG      *bool                     `toml:"transparent_bg"`
-	TransparentSidebar *bool                     `toml:"transparent_sidebar"`
-	TransparentCode    *bool                     `toml:"transparent_code"`
-	TabWidth           *int                      `toml:"tab_width"`
-	FileGap            *int                      `toml:"file_gap"`
-	HunkGap            *int                      `toml:"hunk_gap"`
-	WheelScrollLines   any                       `toml:"wheel_scroll_lines"`
-	ScrollOff          *int                      `toml:"scroll_off"`
-	AutoSplitMinWidth  *int                      `toml:"auto_split_min_width"`
-	ExcludeUntracked   *bool                     `toml:"exclude_untracked"`
-	DictationCmd       string                    `toml:"dictation_cmd"`
-	ModelVerbosity     string                    `toml:"model_verbosity"`
-	ReviewPresets      []ReviewPreset            `toml:"review_presets"`
-	VCS                VCSConfig                 `toml:"vcs"`
-	Feedback           FeedbackConfig            `toml:"feedback"`
-	Extensions         ExtensionsConfig          `toml:"extensions"`
-	Keybindings        map[string]any            `toml:"keybindings"`
-	Themes             map[string]map[string]any `toml:"themes"`
-	Notices            []string                  `toml:"-"`
+	Mode                string                    `toml:"mode"`
+	Theme               string                    `toml:"theme"`
+	CursorLine          string                    `toml:"cursor_line"`
+	LineNumbers         *bool                     `toml:"line_numbers"`
+	WrapLines           *bool                     `toml:"wrap_lines"`
+	HunkHeaders         *bool                     `toml:"hunk_headers"`
+	ShowSidebar         *bool                     `toml:"sidebar"`
+	CommitsMode         *bool                     `toml:"commits_mode"`
+	AgentNotes          *bool                     `toml:"agent_notes"`
+	HideMermaid         *bool                     `toml:"hide_mermaid"`
+	HideGoImports       *bool                     `toml:"hide_go_imports"`
+	RenderMarkdown      *bool                     `toml:"render_markdown"`
+	IgnoreWhitespace    *bool                     `toml:"ignore_whitespace"`
+	IgnoreMode          string                    `toml:"ignore_mode"`
+	ShowWhitespaces     *bool                     `toml:"show_whitespaces"`
+	ItalicComments      *bool                     `toml:"italic_comments"`
+	Breadcrumbs         string                    `toml:"breadcrumbs"`
+	TransparentBG       *bool                     `toml:"transparent_bg"`
+	TransparentSidebar  *bool                     `toml:"transparent_sidebar"`
+	TransparentCode     *bool                     `toml:"transparent_code"`
+	TabWidth            *int                      `toml:"tab_width"`
+	FileGap             *int                      `toml:"file_gap"`
+	HunkGap             *int                      `toml:"hunk_gap"`
+	WheelScrollLines    any                       `toml:"wheel_scroll_lines"`
+	MenuWheelDebounceMs *int                      `toml:"menu_wheel_debounce_ms"`
+	ScrollOff           *int                      `toml:"scroll_off"`
+	AutoSplitMinWidth   *int                      `toml:"auto_split_min_width"`
+	ExcludeUntracked    *bool                     `toml:"exclude_untracked"`
+	DictationCmd        string                    `toml:"dictation_cmd"`
+	ModelVerbosity      string                    `toml:"model_verbosity"`
+	ReviewPresets       []ReviewPreset            `toml:"review_presets"`
+	VCS                 VCSConfig                 `toml:"vcs"`
+	Feedback            FeedbackConfig            `toml:"feedback"`
+	Extensions          ExtensionsConfig          `toml:"extensions"`
+	Keybindings         map[string]any            `toml:"keybindings"`
+	Themes              map[string]map[string]any `toml:"themes"`
+	Notices             []string                  `toml:"-"`
 }
 
 // VCSConfig configures version control behavior.
@@ -124,6 +125,22 @@ func AppStatePath() string {
 		return filepath.Join(d, "gdiff", "state.json")
 	}
 	return ""
+}
+
+// EffectiveMenuWheelDebounceMs returns the configured menu wheel burst cooldown in
+// milliseconds (default 45ms; 0 disables coalescing; clamped to [0, 250]).
+func (c Config) EffectiveMenuWheelDebounceMs() int {
+	if c.MenuWheelDebounceMs == nil {
+		return 45
+	}
+	v := *c.MenuWheelDebounceMs
+	if v < 0 {
+		return 0
+	}
+	if v > 250 {
+		return 250
+	}
+	return v
 }
 
 // IsValidSessionID reports whether sessionID is a safe single-segment identifier.

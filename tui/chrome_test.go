@@ -2364,4 +2364,12 @@ func TestMenuWheelScrollingIsDeterministic(t *testing.T) {
 	if app.ctxMenuCursor != lastNonSep {
 		t.Fatalf("expected context menu wheel clamped at %d, got %d", lastNonSep, app.ctxMenuCursor)
 	}
+
+	// menu_wheel_debounce_ms = 0 disables coalescing so rapid wheel events all apply.
+	zero := 0
+	app.opts.MenuWheelDebounceMs = &zero
+	app.lastMenuWheelAt = time.Time{}
+	if !app.allowMenuWheelStep(1) || !app.allowMenuWheelStep(1) {
+		t.Fatal("expected MenuWheelDebounceMs=0 to allow consecutive wheel ticks immediately")
+	}
 }
