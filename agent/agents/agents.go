@@ -473,10 +473,13 @@ func BuildSendCommandWithOptions(target Session, payload string, opts SendOption
 		if strings.TrimSpace(payload) == "" {
 			return nil, false, fmt.Errorf("payload cannot be empty")
 		}
-		if err := validateAgentID(target.ID); err != nil {
-			return nil, false, fmt.Errorf("agy session requires a valid id")
+		argv = []string{"agy"}
+		if strings.TrimSpace(target.ID) != "" {
+			if err := validateAgentID(target.ID); err != nil {
+				return nil, false, fmt.Errorf("agy session requires a valid id")
+			}
+			argv = append(argv, "--conversation", target.ID)
 		}
-		argv = []string{"agy", "--conversation", target.ID}
 		if m := strings.TrimSpace(opts.Model); m != "" && !strings.HasPrefix(m, "-") {
 			argv = append(argv, "--model", m)
 		}

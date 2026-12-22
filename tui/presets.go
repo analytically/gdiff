@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -115,9 +116,30 @@ func (a *App) sendPresetToAgent(ctx context.Context, p config.ReviewPreset, isCo
 	if isCommit {
 		kind = sendKindCommit
 	}
-	a.agentSendOpts = agents.SendOptions{
+	sendOpts := agents.SendOptions{
 		Model:  p.Model,
 		Effort: p.Effort,
 	}
+	// Run inline review presets directly via agy when available so they render
+	// inline below the code instead of forking a new terminal window via omarchy.
+	if a.screen != nil && a.runCtx != nil {
+		if _, err := exec.LookPath("agy"); err == nil && (p.Provider == "" || strings.EqualFold(p.Provider, "agy")) {
+			a.agentSessions = []agents.Session{{
+				Provider: agents.ProviderAGY,
+				Title:    "agy",
+				CWD:      a.opts.RepoDir,
+				SameRepo: true,
+			}}
+			a.agentFilter = ""
+			a.agentCursor = 0
+			a.agentKind = kind
+			a.agentMessage = msg
+			a.agentEditMsg = false
+			a.agentSendOpts = sendOpts
+			a.dispatchToSelectedAgent(ctx)
+			return
+		}
+	}
+	a.agentSendOpts = sendOpts
 	a.sendDirectOrPick(ctx, kind, msg)
 }

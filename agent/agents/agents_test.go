@@ -119,6 +119,16 @@ func TestBuildSendCommandWithOptions(t *testing.T) {
 	if !reflect.DeepEqual(argv, want) {
 		t.Fatalf("got %v, want %v", argv, want)
 	}
+
+	// Empty session ID runs a fresh inline agy --prompt session without --conversation.
+	freshArgv, freshCap, err := BuildSendCommandWithOptions(Session{Provider: ProviderAGY}, "explain", SendOptions{Effort: "low"})
+	if err != nil || !freshCap {
+		t.Fatalf("expected fresh agy session captured without error, cap=%v err=%v", freshCap, err)
+	}
+	wantFresh := []string{"agy", "--effort", "low", "--prompt", "explain"}
+	if !reflect.DeepEqual(freshArgv, wantFresh) {
+		t.Fatalf("fresh got %v, want %v", freshArgv, wantFresh)
+	}
 }
 
 func TestWalkJSONLDiscoversNewestPast100OldFilesAndUTF8Truncation(t *testing.T) {
