@@ -45,35 +45,14 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 					a.selectCommit(ch.idx)
 				}
 				c := a.commits[ch.idx]
-				items := []menuItem{
-					{label: "Copy SHA (" + c.Short + ")", action: func(a *App) bool {
-						_ = copyToClipboard(c.Hash)
-						a.statusMsg = "copied " + c.Short
-						return false
-					}},
-					{label: "Copy subject", action: func(a *App) bool {
-						_ = copyToClipboard(c.Subject)
-						a.statusMsg = "copied subject"
-						return false
-					}},
-					{separator: true},
-					{label: "Copy review pack", hint: "Y", action: func(a *App) bool {
-						a.copyCommitForAgent(a.runCtx)
-						return false
-					}},
-					{label: "Copy rebase cmd", hint: "R", action: func(a *App) bool {
-						if a.commitMeta != nil {
-							_ = copyToClipboard(a.commitMeta.RebaseCommand())
-							a.statusMsg = "copied rebase cmd"
-						}
-						return false
-					}},
-					{separator: true},
-					{label: "Send commit to agent", hint: "o", action: func(a *App) bool {
+				items := a.appendPresetMenuItems(nil, "commit", true)
+				items = append(items,
+					menuItem{separator: true},
+					menuItem{label: "Send commit to agent", hint: "o", action: func(a *App) bool {
 						a.openAgentPicker(a.runCtx, sendKindCommit)
 						return false
 					}},
-					{label: "Approve commit", hint: "A", action: func(a *App) bool {
+					menuItem{label: "Approve commit", hint: "A", action: func(a *App) bool {
 						if a.commitMeta != nil && a.reviews != nil {
 							branch := reviewlog.CurrentBranch(a.runCtx, a.opts.RepoDir)
 							a.reviews.Approve(a.commitMeta.Hash, a.commitMeta.Short, a.commitMeta.Subject, a.commitMeta.Body, branch)
@@ -81,8 +60,30 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 						}
 						return false
 					}},
-				}
-				return a.appendPresetMenuItems(items, "commit", true)
+					menuItem{separator: true},
+					menuItem{label: "Copy SHA (" + c.Short + ")", action: func(a *App) bool {
+						_ = copyToClipboard(c.Hash)
+						a.statusMsg = "copied " + c.Short
+						return false
+					}},
+					menuItem{label: "Copy subject", action: func(a *App) bool {
+						_ = copyToClipboard(c.Subject)
+						a.statusMsg = "copied subject"
+						return false
+					}},
+					menuItem{label: "Copy review pack", hint: "Y", action: func(a *App) bool {
+						a.copyCommitForAgent(a.runCtx)
+						return false
+					}},
+					menuItem{label: "Copy rebase cmd", hint: "R", action: func(a *App) bool {
+						if a.commitMeta != nil {
+							_ = copyToClipboard(a.commitMeta.RebaseCommand())
+							a.statusMsg = "copied rebase cmd"
+						}
+						return false
+					}},
+				)
+				return items
 			}
 		}
 	}
@@ -143,13 +144,16 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 					a.statusMsg = "copied " + m.Short
 					return false
 				}},
+			)
+			items = a.appendPresetMenuItems(items, "commit", true)
+			items = append(items,
 				menuItem{separator: true},
 				menuItem{label: "Send commit to agent", hint: "o", action: func(a *App) bool {
 					a.openAgentPicker(a.runCtx, sendKindCommit)
 					return false
 				}},
 			)
-			return a.appendPresetMenuItems(items, "commit", true)
+			return items
 		}
 	}
 
@@ -171,7 +175,9 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 	if len(items) > 0 {
 		items = append(items, menuItem{separator: true})
 	}
+	items = a.appendPresetMenuItems(items, "selection", false)
 	items = append(items,
+		menuItem{separator: true},
 		menuItem{label: "Send pointer to agent", hint: "p", action: func(a *App) bool {
 			a.openAgentPicker(a.runCtx, sendKindPointer)
 			return false
@@ -181,9 +187,6 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 			a.inputBuf = ""
 			return false
 		}},
-	)
-	items = a.appendPresetMenuItems(items, "selection", false)
-	items = append(items,
 		menuItem{separator: true},
 		menuItem{label: "Toggle blame", hint: "B", checked: &a.opts.Blame, action: func(a *App) bool {
 			a.toggleBlame()
@@ -198,7 +201,9 @@ func (a *App) appendPresetMenuItems(items []menuItem, scope string, isCommit boo
 	if len(presets) == 0 {
 		return items
 	}
-	items = append(items, menuItem{separator: true})
+	if len(items) > 0 && !items[len(items)-1].separator {
+		items = append(items, menuItem{separator: true})
+	}
 	for _, p := range presets {
 		preset := p
 		items = append(items, menuItem{
