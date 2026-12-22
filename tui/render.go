@@ -477,7 +477,18 @@ func (a *App) drawFileBar(x, y, w int, slot *fileSlot) {
 		fileIdx: e.Index,
 		action:  fileActCollapse,
 	})
-	cx = drawText(a.screen, cx, y, x+w-1, statusCodeSpace(e.Status), st.Foreground(a.statusColor(e.Status)))
+	switch e.Status {
+	case changeset.StatusAdded:
+		badgeSt := st.Background(a.theme.AddBG).Foreground(a.theme.AddFG).Bold(false)
+		cx = drawText(a.screen, cx, y, x+w-1, "ADDED", badgeSt)
+		cx = drawText(a.screen, cx, y, x+w-1, " ", st)
+	case changeset.StatusDeleted:
+		badgeSt := st.Background(a.theme.DelBG).Foreground(a.theme.DelFG).Bold(false)
+		cx = drawText(a.screen, cx, y, x+w-1, "DELETED", badgeSt)
+		cx = drawText(a.screen, cx, y, x+w-1, " ", st)
+	default:
+		cx = drawText(a.screen, cx, y, x+w-1, statusCodeSpace(e.Status), st.Foreground(a.statusColor(e.Status)))
+	}
 	path := formatEntryPath(e)
 	showStatBar := !e.Binary && (e.Added > 0 || e.Deleted > 0) && w >= 64
 	statsW := compactStatsWidth(e) + 1
@@ -668,23 +679,13 @@ func (a *App) unifiedGutterWidth(paneW int) int {
 	return gw
 }
 
-// drawCleanHunkHeaderText renders "@@ -a,b +c,d @@ context" in calm two-tone
-// slate/muted ink matching GitHub's diff hunk bar so code changes stand out.
+// drawCleanHunkHeaderText renders "@@ -a,b +c,d @@ context" in one calm
+// muted tone matching GitHub's diff hunk bar so code changes stand out.
 func (a *App) drawCleanHunkHeaderText(x, y, maxX int, hdr string, baseSt tcell.Style) int {
 	if x >= maxX || hdr == "" {
 		return x
 	}
-	if strings.HasPrefix(hdr, "@@") {
-		if closeIdx := strings.Index(hdr[2:], "@@"); closeIdx >= 0 {
-			endRange := 2 + closeIdx + 2
-			cx := drawText(a.screen, x, y, maxX, hdr[:endRange], baseSt.Foreground(a.theme.FooterFG))
-			if endRange < len(hdr) && cx < maxX {
-				cx = drawText(a.screen, cx, y, maxX, hdr[endRange:], baseSt.Foreground(a.theme.Muted))
-			}
-			return cx
-		}
-	}
-	return drawText(a.screen, x, y, maxX, hdr, baseSt.Foreground(a.theme.FooterFG))
+	return drawText(a.screen, x, y, maxX, hdr, baseSt.Foreground(a.theme.Muted))
 }
 
 func isAssemblyFile(filePath string) bool {

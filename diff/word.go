@@ -387,6 +387,11 @@ func unmatchedSpans(mid string, baseOffset int, tokens []token, matched []bool) 
 		local := changeset.Span{Start: sp.Start - baseOffset, End: sp.End - baseOffset}
 		trimmed, ok := trimSpanSpaces(mid, local)
 		if !ok {
+			// Keep multi-char pure-whitespace runs (e.g. gofmt alignment padding)
+			// even when the line also changes a code token, matching GitHub.
+			if sp.End-sp.Start >= 2 && isAllSpace(mid[local.Start:local.End]) {
+				out = append(out, sp)
+			}
 			continue
 		}
 		sp = changeset.Span{Start: trimmed.Start + baseOffset, End: trimmed.End + baseOffset}
