@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/analytically/gdiff/core/changeset"
@@ -822,10 +823,31 @@ func dropdownMaxVisible(topY, h int) int {
 	return maxVisible
 }
 
+const menuWheelMinInterval = 45 * time.Millisecond
+
+// allowMenuWheelStep coalesces multi-event terminal/trackpad wheel bursts (same direction
+// inside menuWheelMinInterval) into exactly one deterministic menu step. Direction
+// reversals always apply immediately.
+func (a *App) allowMenuWheelStep(delta int) bool {
+	if delta == 0 {
+		return false
+	}
+	now := a.currentNow()
+	if !a.lastMenuWheelAt.IsZero() && delta == a.lastMenuWheelDir && now.Sub(a.lastMenuWheelAt) < menuWheelMinInterval {
+		return false
+	}
+	a.lastMenuWheelAt = now
+	a.lastMenuWheelDir = delta
+	return true
+}
+
 func (a *App) scrollDropdownByWheel(box [4]int, items []menuItem, mx, my, delta int, cursor, scroll *int, followCursor *bool) bool {
 	bx, by, bw, bh := box[0], box[1], box[2], box[3]
 	if bw <= 0 || mx < bx || mx >= bx+bw || my < by || my >= by+bh || len(items) == 0 {
 		return false
+	}
+	if !a.allowMenuWheelStep(delta) {
+		return true
 	}
 	maxVis := dropdownMaxVisible(by, a.height)
 	maxScr := len(items) - maxVis

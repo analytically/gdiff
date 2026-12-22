@@ -2278,6 +2278,8 @@ func TestMenuWheelScrollingIsDeterministic(t *testing.T) {
 	sim.SetSize(120, 14) // small height forces Theme submenu to overflow and scroll
 
 	app := New(changeset.Options{Theme: "github-dark-default", Mode: changeset.ModeUnified})
+	now := time.Date(2026, 12, 22, 22, 0, 0, 0, time.UTC)
+	app.nowFn = func() time.Time { return now }
 	app.screen = sim
 	app.width, app.height = 120, 14
 	app.activeMenu = menuView
@@ -2296,11 +2298,18 @@ func TestMenuWheelScrollingIsDeterministic(t *testing.T) {
 	}
 
 	// Each WheelDown advances scroll by exactly +1 and does NOT jump cursor away.
+	// Multi-event bursts arriving within 45ms coalesce to 1 step so items are never skipped.
 	app.themeSubCursor = 12
 	for step := 1; step <= 3; step++ {
+		now = now.Add(60 * time.Millisecond)
+		app.handleMouse(tcell.NewEventMouse(mx, my, tcell.WheelDown, tcell.ModNone))
+		// Burst duplicate events within 5ms must NOT skip additional rows.
+		now = now.Add(2 * time.Millisecond)
+		app.handleMouse(tcell.NewEventMouse(mx, my, tcell.WheelDown, tcell.ModNone))
+		now = now.Add(2 * time.Millisecond)
 		app.handleMouse(tcell.NewEventMouse(mx, my, tcell.WheelDown, tcell.ModNone))
 		if app.themeSubScroll != step {
-			t.Fatalf("step %d: expected themeSubScroll=%d, got %d", step, step, app.themeSubScroll)
+			t.Fatalf("step %d: expected themeSubScroll=%d (burst coalesced), got %d", step, step, app.themeSubScroll)
 		}
 		if app.themeSubCursor != 12 {
 			t.Fatalf("step %d: wheel unexpectedly jumped themeSubCursor from 12 to %d", step, app.themeSubCursor)
@@ -2320,13 +2329,15 @@ func TestMenuWheelScrollingIsDeterministic(t *testing.T) {
 
 	// Scrolling past the bottom clamps at maxScr (never wraps).
 	for i := 0; i < len(subItems)+5; i++ {
+		now = now.Add(60 * time.Millisecond)
 		app.handleMouse(tcell.NewEventMouse(mx, my, tcell.WheelDown, tcell.ModNone))
 	}
 	if app.themeSubScroll != maxScr {
 		t.Fatalf("expected themeSubScroll clamped at %d, got %d", maxScr, app.themeSubScroll)
 	}
 
-	// WheelUp steps back by exactly -1.
+	// WheelUp reverses immediately (even < 45ms after WheelDown) and steps back by exactly -1.
+	now = now.Add(2 * time.Millisecond)
 	app.handleMouse(tcell.NewEventMouse(mx, my, tcell.WheelUp, tcell.ModNone))
 	if app.themeSubScroll != maxScr-1 {
 		t.Fatalf("expected WheelUp to step scroll to %d, got %d", maxScr-1, app.themeSubScroll)
@@ -2347,6 +2358,7 @@ func TestMenuWheelScrollingIsDeterministic(t *testing.T) {
 		lastNonSep--
 	}
 	for i := 0; i < len(app.ctxMenuItems)+5; i++ {
+		now = now.Add(60 * time.Millisecond)
 		app.handleMouse(tcell.NewEventMouse(cx, cy, tcell.WheelDown, tcell.ModNone))
 	}
 	if app.ctxMenuCursor != lastNonSep {

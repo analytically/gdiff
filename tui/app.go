@@ -158,6 +158,8 @@ type App struct {
 	menuCursor            int
 	menuScroll            int
 	menuFollowCursor      bool
+	lastMenuWheelAt       time.Time
+	lastMenuWheelDir      int
 	menuBox               [4]int
 	quitRequested         bool
 	themePreviewOrig      string
@@ -2225,12 +2227,12 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	if a.showPalette {
 		cmds := a.paletteCommands()
 		if btns&tcell.WheelUp != 0 {
-			if a.paletteIdx > 0 {
+			if a.allowMenuWheelStep(-1) && a.paletteIdx > 0 {
 				a.paletteIdx--
 				a.syncPaletteThemePreview()
 			}
 		} else if btns&tcell.WheelDown != 0 {
-			if a.paletteIdx < len(cmds)-1 {
+			if a.allowMenuWheelStep(1) && a.paletteIdx < len(cmds)-1 {
 				a.paletteIdx++
 				a.syncPaletteThemePreview()
 			}
