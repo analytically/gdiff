@@ -47,6 +47,8 @@ type textSelection struct {
 	lastClickY    int
 	clickCount    int
 	selectedWord  string
+	lastScrollY   int
+	inHeader      bool
 }
 
 func (s textSelection) normalized() (y0, x0, y1, x1 int) {
@@ -138,6 +140,8 @@ func (a *App) startSelectionAt(x, y int, now time.Time) bool {
 					lastClickY:    y,
 					clickCount:    2,
 					selectedWord:  selWord,
+					lastScrollY:   a.scrollY,
+					inHeader:      y < a.diffTopY(),
 				}
 				return true
 			}
@@ -165,6 +169,8 @@ func (a *App) startSelectionAt(x, y int, now time.Time) bool {
 			lastClickX:    x,
 			lastClickY:    y,
 			clickCount:    3,
+			lastScrollY:   a.scrollY,
+			inHeader:      y < a.diffTopY(),
 		}
 		return true
 	}
@@ -181,6 +187,8 @@ func (a *App) startSelectionAt(x, y int, now time.Time) bool {
 		lastClickX:    x,
 		lastClickY:    y,
 		clickCount:    1,
+		lastScrollY:   a.scrollY,
+		inHeader:      y < a.diffTopY(),
 	}
 	return true
 }
@@ -491,11 +499,21 @@ func (a *App) applySelectionHighlight() {
 	if !a.sel.active || len(a.codeRows) == 0 {
 		return
 	}
+	if !a.sel.inHeader && a.scrollY != a.sel.lastScrollY {
+		dy := a.scrollY - a.sel.lastScrollY
+		a.sel.anchorY -= dy
+		a.sel.headY -= dy
+		a.sel.lastScrollY = a.scrollY
+	}
 	y0, x0, y1, x1 := a.sel.normalized()
 	bg := a.theme.SidebarSel
 	fs, isFast := a.screen.(*fastScreen)
+	diffTop := a.diffTopY()
 	for _, r := range a.codeRows {
 		if r.side != a.sel.side || r.y < y0 || r.y > y1 {
+			continue
+		}
+		if !a.sel.inHeader && r.y < diffTop {
 			continue
 		}
 		sx := r.startX

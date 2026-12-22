@@ -251,3 +251,67 @@ func TestSelectionHighlightClampsToLineTextWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectionTracksDiffScroll(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	sim.SetSize(100, 20)
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		LineNumbers: true,
+	})
+	app.screen = sim
+	app.width, app.height = 100, 20
+	patch := []byte(`diff --git a/a.go b/a.go
+--- a/a.go
++++ b/a.go
+@@ -1,24 +1,24 @@
+ line1
+ line2
+ line3
+ line4
+ line5
+ line6
+ line7
+ line8
+ line9
+ line10
+ line11
+ line12
+ line13
+ line14
+ line15
+ line16
+ line17
+ line18
+ line19
+ line20
+ line21
+ line22
+ line23
+ line24
+`)
+	e := changeset.FileEntry{Index: 0, Path: "a.go", Status: changeset.StatusModified}
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, diff.ParseSingleFile(patch, e))
+	app.render()
+
+	// Select "line4" at scrollY=0.
+	r4 := app.codeRows[3]
+	app.sel = textSelection{
+		active:      true,
+		side:        selSideUnified,
+		anchorY:     r4.y,
+		anchorX:     r4.startX,
+		headY:       r4.y,
+		headX:       r4.startX + 4,
+		lastScrollY: 0,
+	}
+	app.scrollY = 2
+	app.render()
+	if app.sel.anchorY != r4.y-2 || app.sel.headY != r4.y-2 {
+		t.Fatalf("expected selection Y shifted by -2 to %d, got anchorY=%d headY=%d", r4.y-2, app.sel.anchorY, app.sel.headY)
+	}
+}
