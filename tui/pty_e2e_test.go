@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+
+	"github.com/analytically/gdiff/tui/pager"
 )
 
 func openLinuxPTY(rows, cols uint16) (master *os.File, slave *os.File, err error) {
@@ -153,7 +155,7 @@ func TestLivePTYEndToEnd(t *testing.T) {
 		deadline := time.Now().Add(timeout)
 		for time.Now().Before(deadline) {
 			mu.Lock()
-			found := strings.Contains(outBuf.String(), substr)
+			found := strings.Contains(string(pager.StripANSI(outBuf.Bytes())), substr)
 			mu.Unlock()
 			if found {
 				return true
@@ -213,15 +215,15 @@ func TestLivePTYEndToEnd(t *testing.T) {
 	send("\x1b")
 	time.Sleep(150 * time.Millisecond)
 
-	// Commits sidebar toggle ('L') loads real commit 'initial'.
-	send("L")
-	if !waitFor("Commits (", 3*time.Second) {
-		t.Fatalf("expected commits sidebar after pressing 'L' on live PTY")
+	// Commits sidebar toggle (Shift+Tab / Backtab) loads real commit 'initial'.
+	send("\x1b[Z")
+	if !waitFor("Commits", 3*time.Second) {
+		t.Fatalf("expected commits sidebar after pressing Shift+Tab on live PTY")
 	}
 	if !waitFor("initial", 3*time.Second) {
 		t.Fatalf("expected real commit subject 'initial' in commits sidebar")
 	}
-	send("L")
+	send("\x1b[Z")
 	time.Sleep(60 * time.Millisecond)
 
 	// Real PTY resize (120x30 -> 96x24 -> 130x32).

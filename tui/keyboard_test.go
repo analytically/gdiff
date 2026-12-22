@@ -207,3 +207,121 @@ func TestConsistentListNavigationKeys(t *testing.T) {
 		t.Fatalf("expected scrollX=0 when Wrap is enabled, got %d", app.scrollX)
 	}
 }
+
+func TestTabFocusInCommitsModeAndShiftTThemeReverse(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	app := New(changeset.Options{
+		Source:      changeset.SourceWorkingTree,
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		Theme:       "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(120, 24)
+	app.screen = sim
+	app.width, app.height = 120, 24
+	ctx := t.Context()
+
+	// Seed scrollable diff content.
+	lines := make([]changeset.DiffLine, 40)
+	for i := range lines {
+		lines[i] = changeset.DiffLine{Kind: changeset.LineAdd, NewNum: i + 1, Text: "line"}
+	}
+	e := changeset.FileEntry{Path: "a.go", Status: changeset.StatusModified, Added: 40}
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, changeset.FileDiff{Entry: e, Loaded: true, Hunks: []changeset.Hunk{{Header: "@@ -1,0 +1,40 @@", NewStart: 1, NewCount: 40, Lines: lines}}})
+
+	app.showCommitsSidebar = true
+	app.focusSidebar = true
+	app.commits = []git.CommitMeta{
+		{Hash: "aaa", Short: "aaa", Subject: "first"},
+		{Hash: "bbb", Short: "bbb", Subject: "second"},
+	}
+	app.commitsCursor = 0
+
+	// Tab switches focus to diff pane; Down scrolls diff instead of moving commits cursor.
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone))
+	if app.focusSidebar || app.statusMsg != "focus: diff" {
+		t.Fatalf("expected Tab to focus diff, got focusSidebar=%v status=%q", app.focusSidebar, app.statusMsg)
+	}
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
+	if app.commitsCursor != 0 || app.scrollY != 1 {
+		t.Fatalf("expected Down in diff focus to scroll diff (cursor=0, scrollY=1), got cursor=%d scrollY=%d",
+			app.commitsCursor, app.scrollY)
+	}
+
+	// Tab switches back to commits sidebar; Down moves commits cursor.
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone))
+	if !app.focusSidebar || app.statusMsg != "focus: commits" {
+		t.Fatalf("expected Tab to focus commits, got focusSidebar=%v status=%q", app.focusSidebar, app.statusMsg)
+	}
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
+	if app.commitsCursor != 1 {
+		t.Fatalf("expected Down in commits focus to move cursor to 1, got %d", app.commitsCursor)
+	}
+
+	// 't' cycles forward, 'T' (Shift+T) cycles back to original theme.
+	origTheme := app.opts.Theme
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyRune, 't', tcell.ModNone))
+	if app.opts.Theme == origTheme {
+		t.Fatalf("expected 't' to change theme from %q", origTheme)
+	}
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyRune, 'T', tcell.ModNone))
+	if app.opts.Theme != origTheme {
+		t.Fatalf("expected 'T' to cycle theme back to %q, got %q", origTheme, app.opts.Theme)
+	}
+}
+
+func TestMenuMnemonicsAltAndUnderline(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	app := New(changeset.Options{
+		Source:      changeset.SourceWorkingTree,
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		Theme:       "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(120, 24)
+	app.screen = sim
+	app.width, app.height = 120, 24
+	ctx := t.Context()
+
+	// Verify underlined mnemonic letters on the menu bar.
+	app.render()
+	for _, sp := range app.menuSpecs() {
+		if sp.id == menuHelp {
+			continue
+		}
+		r, _, st, _ := sim.GetContent(sp.left+1, 0)
+		_, _, attrs := st.Decompose()
+		if string(r) != sp.label[:1] || attrs&tcell.AttrUnderline == 0 {
+			t.Fatalf("expected menu %q mnemonic %q underlined at x=%d, got rune=%q attrs=%v",
+				sp.label, sp.label[:1], sp.left+1, r, attrs)
+		}
+	}
+
+	// Alt+V, Alt+N, Alt+A, Alt+T open and switch between menus cleanly.
+	cases := []struct {
+		r    rune
+		want menuID
+	}{
+		{'v', menuView},
+		{'n', menuNavigate},
+		{'a', menuAgent},
+		{'t', menuTheme},
+	}
+	for _, tc := range cases {
+		app.handleKey(ctx, tcell.NewEventKey(tcell.KeyRune, tc.r, tcell.ModAlt))
+		if app.activeMenu != tc.want {
+			t.Fatalf("expected Alt+%c to open menu %v, got %v", tc.r, tc.want, app.activeMenu)
+		}
+	}
+}

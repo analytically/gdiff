@@ -260,7 +260,7 @@ func TestOSC22MouseCursorShapesAcrossZonesAndFiniReset(t *testing.T) {
 	// 8) Hover permanent agent prompt input bar -> text I-beam.
 	promptInputY := app.height - 1 - app.commitPromptBarHeight() + 1
 	buf.Reset()
-	app.handleMouse(tcell.NewEventMouse(10, promptInputY, tcell.ButtonNone, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(50, promptInputY, tcell.ButtonNone, tcell.ModNone))
 	if got := buf.String(); got != "\x1b]22;text\x07" {
 		t.Fatalf("expected agent prompt bar hover to emit OSC 22 text, got %q", got)
 	}

@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/core/config"
@@ -56,7 +57,7 @@ func (a *App) diffTopY() int {
 }
 
 func (a *App) sidebarPanelH() int {
-	sub := topBodyY + 1 + a.commitPromptBarHeight()
+	sub := topBodyY + 1
 	if a.height <= sub {
 		return 1
 	}
@@ -81,6 +82,35 @@ var staticMenuSpecs = [5]menuSpec{
 	{id: menuAgent, label: "Agent"},
 	{id: menuTheme, label: "Theme"},
 	{id: menuHelp, label: "Help"},
+}
+
+func menuMnemonicFromKey(ev *tcell.EventKey) (menuID, bool) {
+	if ev.Key() != tcell.KeyRune || ev.Modifiers()&tcell.ModAlt == 0 {
+		return menuNone, false
+	}
+	switch unicode.ToLower(ev.Rune()) {
+	case 'v':
+		return menuView, true
+	case 'n':
+		return menuNavigate, true
+	case 'a':
+		return menuAgent, true
+	case 't':
+		return menuTheme, true
+	}
+	return menuNone, false
+}
+
+func (a *App) openMenu(id menuID) {
+	a.cancelThemePreview()
+	a.activeMenu = id
+	a.menuScroll = 0
+	if id == menuTheme {
+		a.menuCursor = a.activeThemeMenuIndex()
+		a.syncMenuThemePreview()
+		return
+	}
+	a.menuCursor = 0
 }
 
 func (a *App) menuSpecs() [5]menuSpec {
@@ -195,13 +225,16 @@ func (a *App) cycleTheme(delta int) {
 }
 
 func (a *App) activeThemeMenuIndex() int {
-	ids := theme.IDs()
+	items := a.menuItems(menuTheme)
 	cur := a.opts.Theme
 	if cur == "" {
 		cur = a.theme.Name
 	}
-	for i, id := range ids {
-		if id == cur || theme.Resolve(id).Name == a.theme.Name {
+	for i, it := range items {
+		if it.separator {
+			continue
+		}
+		if it.label == cur || theme.Resolve(it.label).Name == a.theme.Name {
 			return i
 		}
 	}
@@ -230,46 +263,9 @@ func (a *App) menuItems(id menuID) []menuItem {
 			cursor = "off"
 		}
 		return []menuItem{
-			// Layout
-			{label: "Auto layout", hint: "m", checked: boolPtr(isAuto), action: func(a *App) bool { a.setMode(changeset.ModeAuto); return false }},
-			{label: "Split view", hint: "2", checked: boolPtr(isSplit), action: func(a *App) bool { a.setMode(changeset.ModeSplit); return false }},
-			{label: "Unified view", hint: "1", checked: boolPtr(isUni), action: func(a *App) bool { a.setMode(changeset.ModeUnified); return false }},
-			{label: "Smart (unified new/del)", hint: "3", checked: boolPtr(isSmart), action: func(a *App) bool { a.setMode(changeset.ModeSmart); return false }},
-			{separator: true},
-			// Ignore diff mode
-			{label: "Ignore: " + a.effectiveIgnoreMode().Label(), hint: "W", action: func(a *App) bool {
-				a.toggleIgnoreWhitespace(a.runCtx)
-				return false
-			}},
-			{separator: true},
-			// Appearance
-			{label: "Italic comments", checked: &a.opts.ItalicComments, action: func(a *App) bool {
-				a.toggleItalicComments()
-				return false
-			}},
-			{label: "Show whitespaces", checked: &a.opts.ShowWhitespaces, action: func(a *App) bool {
-				a.opts.ShowWhitespaces = !a.opts.ShowWhitespaces
-				a.savePref(func(p *config.Preferences) { p.ShowWhitespaces = ptrBool(a.opts.ShowWhitespaces) })
-				return false
-			}},
-			{label: "Show line numbers", checked: &a.opts.LineNumbers, action: func(a *App) bool {
-				a.opts.LineNumbers = !a.opts.LineNumbers
-				a.savePref(func(p *config.Preferences) { p.LineNumbers = ptrBool(a.opts.LineNumbers) })
-				return false
-			}},
-			{label: "Blame gutter", hint: "B", checked: &a.opts.Blame, action: func(a *App) bool {
-				a.toggleBlame()
-				return false
-			}},
-			{label: "Soft-wrap", hint: "w", checked: &a.opts.Wrap, action: func(a *App) bool {
-				a.opts.Wrap = !a.opts.Wrap
-				a.savePref(func(p *config.Preferences) { p.Wrap = ptrBool(a.opts.Wrap) })
-				return false
-			}},
-			{label: "Hunk headers", checked: &a.opts.HunkHeaders, action: func(a *App) bool {
-				a.opts.HunkHeaders = !a.opts.HunkHeaders
-				a.savePref(func(p *config.Preferences) { p.HunkHeaders = ptrBool(a.opts.HunkHeaders) })
-				a.rebuildLayoutPreservingActiveFile(nil)
+			// Panes & Layout
+			{label: "Commits mode", hint: "S-Tab", checked: &a.showCommitsSidebar, action: func(a *App) bool {
+				a.toggleCommitsSidebar()
 				return false
 			}},
 			{label: "Files sidebar", hint: "s", checked: &a.showSidebar, action: func(a *App) bool {
@@ -281,29 +277,17 @@ func (a *App) menuItems(id menuID) []menuItem {
 				a.rebuildLayoutPreservingActiveFile(nil)
 				return false
 			}},
-			{label: "Commits sidebar", hint: "L", checked: &a.showCommitsSidebar, action: func(a *App) bool {
-				a.toggleCommitsSidebar()
-				return false
-			}},
-			{label: "Breadcrumbs: " + bc, action: func(a *App) bool {
-				a.cycleBreadcrumbs()
-				return false
-			}},
-			{label: "Cursor: " + cursor, action: func(a *App) bool {
-				switch a.opts.CursorLine {
-				case "row":
-					a.opts.CursorLine = "number"
-				case "number":
-					a.opts.CursorLine = "off"
-				default:
-					a.opts.CursorLine = "row"
-				}
-				a.savePref(func(p *config.Preferences) { p.CursorLine = a.opts.CursorLine })
-				return false
-			}},
+			{label: "Auto layout", hint: "m", checked: boolPtr(isAuto), action: func(a *App) bool { a.setMode(changeset.ModeAuto); return false }},
+			{label: "Unified view", hint: "1", checked: boolPtr(isUni), action: func(a *App) bool { a.setMode(changeset.ModeUnified); return false }},
+			{label: "Split view", hint: "2", checked: boolPtr(isSplit), action: func(a *App) bool { a.setMode(changeset.ModeSplit); return false }},
+			{label: "Smart (unified new/del)", hint: "3", checked: boolPtr(isSmart), action: func(a *App) bool { a.setMode(changeset.ModeSmart); return false }},
 			{separator: true},
-			// Content filters
-			{label: "Structural AST diff", hint: "T", checked: &a.opts.Structural, action: func(a *App) bool {
+			// Diff & Content Filters
+			{label: "Ignore: " + a.effectiveIgnoreMode().Label(), hint: "W", action: func(a *App) bool {
+				a.toggleIgnoreWhitespace(a.runCtx)
+				return false
+			}},
+			{label: "Structural AST diff", hint: "a", checked: &a.opts.Structural, action: func(a *App) bool {
 				a.toggleStructural()
 				return false
 			}},
@@ -327,7 +311,66 @@ func (a *App) menuItems(id menuID) []menuItem {
 				return false
 			}},
 			{separator: true},
+			// Display
+			{label: "Blame gutter", hint: "B", checked: &a.opts.Blame, action: func(a *App) bool {
+				a.toggleBlame()
+				return false
+			}},
+			{label: "Show line numbers", checked: &a.opts.LineNumbers, action: func(a *App) bool {
+				a.opts.LineNumbers = !a.opts.LineNumbers
+				a.savePref(func(p *config.Preferences) { p.LineNumbers = ptrBool(a.opts.LineNumbers) })
+				return false
+			}},
+			{label: "Hunk headers", checked: &a.opts.HunkHeaders, action: func(a *App) bool {
+				a.opts.HunkHeaders = !a.opts.HunkHeaders
+				a.savePref(func(p *config.Preferences) { p.HunkHeaders = ptrBool(a.opts.HunkHeaders) })
+				a.rebuildLayoutPreservingActiveFile(nil)
+				return false
+			}},
+			{label: "Soft-wrap", hint: "w", checked: &a.opts.Wrap, action: func(a *App) bool {
+				a.opts.Wrap = !a.opts.Wrap
+				a.savePref(func(p *config.Preferences) { p.Wrap = ptrBool(a.opts.Wrap) })
+				return false
+			}},
+			{label: "Show whitespaces", checked: &a.opts.ShowWhitespaces, action: func(a *App) bool {
+				a.opts.ShowWhitespaces = !a.opts.ShowWhitespaces
+				a.savePref(func(p *config.Preferences) { p.ShowWhitespaces = ptrBool(a.opts.ShowWhitespaces) })
+				return false
+			}},
+			{label: "Italic comments", checked: &a.opts.ItalicComments, action: func(a *App) bool {
+				a.toggleItalicComments()
+				return false
+			}},
+			{label: "Breadcrumbs: " + bc, action: func(a *App) bool {
+				a.cycleBreadcrumbs()
+				return false
+			}},
+			{label: "Cursor: " + cursor, action: func(a *App) bool {
+				switch a.opts.CursorLine {
+				case "row":
+					a.opts.CursorLine = "number"
+				case "number":
+					a.opts.CursorLine = "off"
+				default:
+					a.opts.CursorLine = "row"
+				}
+				a.savePref(func(p *config.Preferences) { p.CursorLine = a.opts.CursorLine })
+				return false
+			}},
+			{separator: true},
 			// Transparency
+			{label: "Transparent all", checked: &a.opts.TransparentBG, action: func(a *App) bool {
+				next := !a.opts.TransparentBG
+				a.opts.TransparentBG = next
+				a.opts.TransparentSidebar = next
+				a.opts.TransparentCode = next
+				a.savePref(func(p *config.Preferences) {
+					p.TransparentBG = ptrBool(next)
+					p.TransparentSidebar = ptrBool(next)
+					p.TransparentCode = ptrBool(next)
+				})
+				return false
+			}},
 			{label: "Transparent file list", checked: &a.opts.TransparentSidebar, action: func(a *App) bool {
 				a.opts.TransparentSidebar = !a.opts.TransparentSidebar
 				a.savePref(func(p *config.Preferences) { p.TransparentSidebar = ptrBool(a.opts.TransparentSidebar) })
@@ -338,11 +381,6 @@ func (a *App) menuItems(id menuID) []menuItem {
 				a.savePref(func(p *config.Preferences) { p.TransparentCode = ptrBool(a.opts.TransparentCode) })
 				return false
 			}},
-			{label: "Transparent all", checked: &a.opts.TransparentBG, action: func(a *App) bool {
-				a.opts.TransparentBG = !a.opts.TransparentBG
-				a.savePref(func(p *config.Preferences) { p.TransparentBG = ptrBool(a.opts.TransparentBG) })
-				return false
-			}},
 			{separator: true},
 			{label: reloadLabel, hint: "r", action: func(a *App) bool {
 				a.reloadActiveView(a.runCtx)
@@ -351,16 +389,16 @@ func (a *App) menuItems(id menuID) []menuItem {
 		}
 	case menuNavigate:
 		return []menuItem{
-			{label: "Next hunk", hint: "]", action: func(a *App) bool { a.jumpHunk(1); return false }},
-			{label: "Previous hunk", hint: "[", action: func(a *App) bool { a.jumpHunk(-1); return false }},
+			// Files, hunks & annotations
 			{label: "Next file", hint: ".", action: func(a *App) bool { a.jumpFile(1); return false }},
 			{label: "Previous file", hint: ",", action: func(a *App) bool { a.jumpFile(-1); return false }},
+			{label: "Next hunk", hint: "]", action: func(a *App) bool { a.jumpHunk(1); return false }},
+			{label: "Previous hunk", hint: "[", action: func(a *App) bool { a.jumpHunk(-1); return false }},
 			{label: "Next note", hint: "}", action: func(a *App) bool { a.jumpNote(1); return false }},
 			{label: "Previous note", hint: "{", action: func(a *App) bool { a.jumpNote(-1); return false }},
 			{label: "Next uncovered line", hint: "U", action: func(a *App) bool { a.jumpNextUncovered(); return false }},
 			{separator: true},
-			{label: "Search modified files", hint: "/", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeModified); return false }},
-			{label: "Search entire repo", hint: "→", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeRepo); return false }},
+			// Search & Filter
 			{label: "Filter file tree", hint: "f", action: func(a *App) bool {
 				if !a.showSidebar && a.width >= 60 {
 					a.showSidebar = true
@@ -371,9 +409,12 @@ func (a *App) menuItems(id menuID) []menuItem {
 				a.inputBuf = a.sidebarFilter
 				return false
 			}},
+			{label: "Search modified files", hint: "/", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeModified); return false }},
+			{label: "Search entire repo", hint: "→", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeRepo); return false }},
 			{separator: true},
-			{label: "Top of stream", hint: "g", action: func(a *App) bool { a.scrollY = 0; return false }},
-			{label: "Bottom of stream", hint: "G", action: func(a *App) bool { a.scrollY = a.totalStreamRows(); return false }},
+			// Scroll
+			{label: "Top", hint: "g", action: func(a *App) bool { a.scrollY = 0; return false }},
+			{label: "Bottom", hint: "G", action: func(a *App) bool { a.scrollY = a.totalStreamRows(); return false }},
 		}
 	case menuAgent:
 		return []menuItem{
@@ -407,29 +448,32 @@ func (a *App) menuItems(id menuID) []menuItem {
 		}
 	case menuTheme:
 		ids := theme.IDs()
-		items := make([]menuItem, 0, len(ids))
-		for _, tid := range ids {
-			id := tid
+		activeID := a.opts.Theme
+		if a.themePreviewActive && a.themePreviewOrig != "" {
+			activeID = a.themePreviewOrig
+		}
+		makeThemeItem := func(id string, isLight bool) menuItem {
 			th := theme.Resolve(id)
-			activeID := a.opts.Theme
-			if a.themePreviewActive && a.themePreviewOrig != "" {
-				activeID = a.themePreviewOrig
-			}
 			isCur := activeID == id || (!a.themePreviewActive && activeID == "" && a.theme.Name == th.Name)
-			hint := ""
+			hint := "dark"
+			if isLight {
+				hint = "light"
+			}
 			if id == theme.OmarchyThemeID {
 				hint = theme.OmarchyThemeName()
-				if th.Light {
+				if isLight {
 					if hint != "" {
 						hint += " · light"
 					} else {
 						hint = "light"
 					}
+				} else if hint != "" {
+					hint += " · dark"
+				} else {
+					hint = "dark"
 				}
-			} else if th.Light {
-				hint = "light"
 			}
-			items = append(items, menuItem{
+			return menuItem{
 				label:   id,
 				hint:    hint,
 				checked: boolPtr(isCur),
@@ -437,7 +481,29 @@ func (a *App) menuItems(id menuID) []menuItem {
 					a.applyTheme(id)
 					return false
 				},
-			})
+			}
+		}
+		var omarchyItems, darkItems, lightItems []menuItem
+		for _, id := range ids {
+			th := theme.Resolve(id)
+			it := makeThemeItem(id, th.Light)
+			switch {
+			case id == theme.OmarchyThemeID:
+				omarchyItems = append(omarchyItems, it)
+			case th.Light:
+				lightItems = append(lightItems, it)
+			default:
+				darkItems = append(darkItems, it)
+			}
+		}
+		items := make([]menuItem, 0, len(ids)+2)
+		items = append(items, omarchyItems...)
+		items = append(items, darkItems...)
+		if len(lightItems) > 0 {
+			if len(items) > 0 {
+				items = append(items, menuItem{separator: true})
+			}
+			items = append(items, lightItems...)
 		}
 		return items
 	case menuHelp:
@@ -486,7 +552,12 @@ func (a *App) drawMenuBar(w int) {
 				mst = activeSt
 			}
 			x = drawText(a.screen, x, 0, w-1, " ", mst)
-			x = drawText(a.screen, x, 0, w-1, sp.label, mst)
+			if sp.id != menuHelp && len(sp.label) > 0 {
+				x = drawText(a.screen, x, 0, w-1, sp.label[:1], mst.Underline(true))
+				x = drawText(a.screen, x, 0, w-1, sp.label[1:], mst)
+			} else {
+				x = drawText(a.screen, x, 0, w-1, sp.label, mst)
+			}
 			x = drawText(a.screen, x, 0, w-1, " ", mst)
 		}
 	} else {
@@ -552,16 +623,16 @@ func (a *App) drawMenuBar(w int) {
 			a.commitCopyHit = [2]int{copyStart - 1, x + 1}
 		}
 		a.marqueeGap = [2]int{}
+		a.mu.Lock()
+		a.marqueeStop = true
+		a.mu.Unlock()
 		if a.showCommitsSidebar && a.commitMeta != nil {
-			gapStart := x + 2
-			gapEnd := w - 1 - sumW - 2
-			gapW := gapEnd - gapStart
-			if gapW >= 12 {
-				if summary := a.commitMenuSummary(); summary != "" {
-					a.marqueeGap = [2]int{gapStart, gapEnd}
-					off := a.currentMarqueeOffset()
-					drawText(a.screen, gapStart, 0, gapEnd, marqueeSliceAt(summary, gapW, off), st.Foreground(a.theme.FooterFG))
-					a.ensureMarqueeLoop(!a.marqueePaused && textDisplayWidth(summary) > gapW)
+			if pfx, _, ok := splitConventionalSubject(a.commitMeta.Subject); ok {
+				tag := strings.TrimSuffix(pfx, ":")
+				tx := x + 1
+				limit := w - 1 - sumW - 1
+				if tx+textDisplayWidth(tag) <= limit {
+					x = drawText(a.screen, tx, 0, limit, tag, st.Foreground(a.theme.Accent).Bold(true))
 				}
 			}
 		}
@@ -572,11 +643,10 @@ func (a *App) drawMenuBar(w int) {
 			sx = drawText(a.screen, sx, 0, w-1, sumSuffix, mst)
 			if showTypes && len(a.fileTypeItems) > 0 {
 				sx = drawText(a.screen, sx, 0, w-1, " (", mst)
-				sepSt := st.Foreground(a.theme.Border)
 				cntSt := st.Foreground(a.theme.FG)
 				for i, it := range a.fileTypeItems {
 					if i > 0 {
-						sx = drawText(a.screen, sx, 0, w-1, " · ", sepSt)
+						sx = drawText(a.screen, sx, 0, w-1, ", ", mst)
 					}
 					sx = drawText(a.screen, sx, 0, w-1, it.ext, st.Foreground(a.fileTypeColor(it.ext)))
 					if it.count > 1 {
@@ -585,7 +655,7 @@ func (a *App) drawMenuBar(w int) {
 					}
 				}
 				if a.fileTypeOther > 0 {
-					sx = drawText(a.screen, sx, 0, w-1, " · +", mst)
+					sx = drawText(a.screen, sx, 0, w-1, ", +", mst)
 					sx = drawUint(a.screen, sx, 0, w-1, a.fileTypeOther, mst)
 				}
 				drawText(a.screen, sx, 0, w-1, ")", mst)
@@ -936,8 +1006,15 @@ func (a *App) paletteCommands() []paletteCmd {
 			return false
 		}},
 		{label: "View: Toggle transparent all", group: "View", action: func(a *App) bool {
-			a.opts.TransparentBG = !a.opts.TransparentBG
-			a.savePref(func(p *config.Preferences) { p.TransparentBG = ptrBool(a.opts.TransparentBG) })
+			next := !a.opts.TransparentBG
+			a.opts.TransparentBG = next
+			a.opts.TransparentSidebar = next
+			a.opts.TransparentCode = next
+			a.savePref(func(p *config.Preferences) {
+				p.TransparentBG = ptrBool(next)
+				p.TransparentSidebar = ptrBool(next)
+				p.TransparentCode = ptrBool(next)
+			})
 			return false
 		}},
 		{label: "Navigate: Search modified files (/)", group: "Nav", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeModified); return false }},

@@ -271,8 +271,7 @@ func TestSidebarClampAndTabFocus(t *testing.T) {
 	app.sidebarScroll = len(rows) - 1
 	app.sidebarCursor = len(rows) - 1
 	app.render()
-	bodyH := app.bodyH()
-	wantMax := len(rows) - bodyH
+	wantMax := len(rows) - app.sidebarPanelH()
 	if app.sidebarScroll != wantMax {
 		t.Fatalf("expected sidebarScroll clamped to %d, got %d", wantMax, app.sidebarScroll)
 	}

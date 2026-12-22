@@ -3,6 +3,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -111,6 +112,11 @@ type App struct {
 	focusSidebar        bool
 	sidebarCursor       int
 	sidebarScroll       int
+	sidebarCollapsed    bool
+	sidebarCustomW      int
+	prevSidebarW        int
+	lastSidebarClick    time.Time
+	draggingSidebar     bool
 	sidebarManualScroll bool
 	sidebarFilter       string
 	filterStartScrollY  int
@@ -160,6 +166,8 @@ type App struct {
 	inputBuf            string
 	searchQuery         string
 	statusMsg           string
+	statusMsgLast       string
+	statusMsgAt         time.Time
 	notes               []changeset.Note
 	highlights          []session.Highlight
 	cov                 *coverage.Profile
@@ -206,6 +214,8 @@ type App struct {
 	termCaps            termCaps
 	lastTitleLabel      string
 	lastTitleFiles      int
+	sysStats            sysStats
+	pendingReloadState  string
 	searchBox           [4]int
 	searchTabHits       [2]searchTabHit
 	searchRowHits       []searchRowHit
@@ -223,6 +233,7 @@ type App struct {
 	commitResolveQuery  string
 	commitResolveCancel context.CancelFunc
 	commitHits          []commitHit
+	unreadCommits       map[string]bool
 	commitCache         map[string]*cachedCommitReview
 	commitCacheOrder    []string
 	commitLoadCancel    context.CancelFunc
@@ -235,6 +246,11 @@ type App struct {
 	commitHdrCacheW     int
 	commitHdrCacheLines []string
 	commitHdrScroll     int
+	commitHdrCollapsed  bool
+	commitHdrCustomRows int
+	prevCommitHdrRows   int
+	lastCommitHdrClick  time.Time
+	draggingCommitHdr   bool
 	commitHdrBox        [4]int
 	savedReview         *savedReviewState
 	pendingDiffAnchor   diffScrollAnchor
@@ -337,10 +353,14 @@ func (a *App) Run(ctx context.Context) error {
 	if shouldUseFastScreen(screen) {
 		activeScreen = newFastScreen(screen, os.Stdout)
 	}
-	defer func() {
+	err = a.RunWithScreen(ctx, activeScreen, entries)
+	if errors.Is(err, errHotReload) {
+		statePath := a.pendingReloadState
 		activeScreen.Fini()
-	}()
-	return a.RunWithScreen(ctx, activeScreen, entries)
+		return execHotReload(statePath)
+	}
+	activeScreen.Fini()
+	return err
 }
 
 // RunWithScreen runs the viewer loop against an already-initialized tcell.Screen (used by Run and tests).
@@ -447,8 +467,12 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 			}
 		}
 	}()
+	a.startSysStatsPoller(runCtx)
+	a.startHotReloadWatcher(runCtx)
 
-	if a.opts.CommitsMode && !a.showCommitsSidebar && a.opts.RepoDir != "" &&
+	if rs := consumeReloadState(); rs != nil {
+		a.applyReloadState(rs)
+	} else if a.opts.CommitsMode && !a.showCommitsSidebar && a.opts.RepoDir != "" &&
 		a.opts.Source == changeset.SourceWorkingTree && len(a.opts.Pathspecs) == 0 {
 		a.setCommitsSidebar(true, false)
 	} else {
@@ -585,9 +609,28 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 				}
 
 			case *ageTickEvent:
-				if a.visibleAgesChanged(a.currentNow()) {
+				now := a.currentNow()
+				if a.statusMsg != "" && !a.statusMsgAt.IsZero() && now.Sub(a.statusMsgAt) >= 4*time.Second {
+					a.statusMsg = ""
+					a.statusMsgLast = ""
+					a.statusMsgAt = time.Time{}
 					dirty = true
 				}
+				if a.visibleAgesChanged(now) {
+					dirty = true
+				}
+
+			case *sysStatsEvent:
+				if e.stats != a.sysStats {
+					a.sysStats = e.stats
+					dirty = true
+				}
+
+			case *hotReloadEvent:
+				if statePath, werr := writeReloadState(a.captureReloadState()); werr == nil {
+					a.pendingReloadState = statePath
+				}
+				return errHotReload
 
 			case *omarchyThemeChangedEvent:
 				if a.opts.Theme != theme.OmarchyThemeID || a.themePreviewActive {
@@ -611,7 +654,7 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 					commitsOnly = true
 					break
 				}
-				wasDragging := a.marqueeDragActive || a.draggingScrollbar || a.sel.dragging
+				wasDragging := a.marqueeDragActive || a.draggingScrollbar || a.draggingCommitHdr || a.draggingSidebar || a.sel.dragging
 				a.handleMouse(e)
 				if a.quitRequested {
 					return nil
@@ -632,6 +675,14 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 			ev = a.screen.PollEvent()
 			if ev == nil {
 				return nil
+			}
+		}
+		if a.statusMsg != a.statusMsgLast {
+			a.statusMsgLast = a.statusMsg
+			if a.statusMsg != "" {
+				a.statusMsgAt = a.currentNow()
+			} else {
+				a.statusMsgAt = time.Time{}
 			}
 		}
 		if dirty {
@@ -1519,12 +1570,19 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 				}
 			}
 		case tcell.KeyRune:
+			if id, ok := menuMnemonicFromKey(ev); ok {
+				a.openMenu(id)
+				return false
+			}
 			if a.activeMenu == menuTheme && (ev.Rune() == 't' || ev.Rune() == 'T') && len(items) > 0 {
 				delta := 1
 				if ev.Rune() == 'T' {
 					delta = -1
 				}
 				next := (a.menuCursor + delta + len(items)) % len(items)
+				for tries := 0; tries < len(items) && items[next].separator; tries++ {
+					next = (next + delta + len(items)) % len(items)
+				}
 				a.menuCursor = next
 				a.applyTheme(items[next].label)
 			}
@@ -1554,6 +1612,11 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 	}
 
 	bodyH := a.bodyH()
+
+	if id, ok := menuMnemonicFromKey(ev); ok {
+		a.openMenu(id)
+		return false
+	}
 
 	switch ev.Key() {
 	case tcell.KeyCtrlC:
@@ -1588,12 +1651,21 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 			a.clearSidebarFilter(false)
 		}
 	case tcell.KeyTab:
-		if a.showSidebar {
+		if a.showSidebar || a.showCommitsSidebar {
 			a.focusSidebar = !a.focusSidebar
 			if a.focusSidebar {
-				a.syncSidebarToActive()
+				if !a.showCommitsSidebar {
+					a.syncSidebarToActive()
+					a.statusMsg = "focus: files"
+				} else {
+					a.statusMsg = "focus: commits"
+				}
+			} else {
+				a.statusMsg = "focus: diff"
 			}
 		}
+	case tcell.KeyBacktab:
+		a.toggleCommitsSidebar()
 	case tcell.KeyEnter:
 		if a.focusSidebar {
 			if a.showCommitsSidebar {
@@ -1605,21 +1677,25 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 			}
 		}
 	case tcell.KeyUp:
-		if a.showCommitsSidebar {
-			a.moveCommitsCursor(-1)
-			a.selectCommitWithDelay(a.commitsCursor, commitSelectDebounce)
-		} else if a.focusSidebar {
-			a.moveSidebar(-1)
+		if a.focusSidebar {
+			if a.showCommitsSidebar {
+				a.moveCommitsCursor(-1)
+				a.selectCommitWithDelay(a.commitsCursor, commitSelectDebounce)
+			} else {
+				a.moveSidebar(-1)
+			}
 		} else {
 			a.pendingDiffAnchor = diffScrollAnchor{}
 			a.scrollY--
 		}
 	case tcell.KeyDown:
-		if a.showCommitsSidebar {
-			a.moveCommitsCursor(1)
-			a.selectCommitWithDelay(a.commitsCursor, commitSelectDebounce)
-		} else if a.focusSidebar {
-			a.moveSidebar(1)
+		if a.focusSidebar {
+			if a.showCommitsSidebar {
+				a.moveCommitsCursor(1)
+				a.selectCommitWithDelay(a.commitsCursor, commitSelectDebounce)
+			} else {
+				a.moveSidebar(1)
+			}
 		} else {
 			a.pendingDiffAnchor = diffScrollAnchor{}
 			a.scrollY++
@@ -1809,12 +1885,12 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 			a.toggleIgnoreWhitespace(ctx)
 		case 'B':
 			a.toggleBlame()
-		case 'T':
+		case 'a':
 			a.toggleStructural()
 		case 't':
 			a.cycleTheme(1)
-		case 'L':
-			a.toggleCommitsSidebar()
+		case 'T':
+			a.cycleTheme(-1)
 		case 'f':
 			if !a.showSidebar && a.width >= 60 {
 				a.showSidebar = true
@@ -2139,6 +2215,113 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		a.activeMenu = menuNone
 		return
 	}
+	// Handle dragging the vertical sidebar border divider to resize the left list.
+	if a.draggingSidebar {
+		if btns&tcell.Button1 == 0 {
+			a.draggingSidebar = false
+		} else {
+			minW := 20
+			if a.showCommitsSidebar {
+				minW = 24
+			}
+			maxW := max(minW, a.width-30)
+			if mx < minW/2 {
+				if !a.sidebarCollapsed {
+					a.sidebarCollapsed = true
+					a.commitCardCache = nil
+					a.commitHdrCacheW = 0
+					a.rebuildLayoutPreservingActiveFile(nil)
+				}
+				return
+			}
+			desired := mx
+			if desired < minW {
+				desired = minW
+			}
+			if desired > maxW {
+				desired = maxW
+			}
+			if a.sidebarCollapsed || desired != a.sidebarCustomW {
+				a.sidebarCollapsed = false
+				a.sidebarCustomW = desired
+				a.commitCardCache = nil
+				a.commitHdrCacheW = 0
+				a.rebuildLayoutPreservingActiveFile(nil)
+			}
+		}
+		return
+	}
+	if btns&tcell.Button1 != 0 && (a.sidebarWidth() > 0 || a.sidebarCollapsed) {
+		_, borderX, _, _ := a.sidebarBounds(a.width)
+		if borderX >= 0 && mx == borderX && my >= topBodyY && my < a.height-1 {
+			a.commitPromptFocused = false
+			now := a.currentNow()
+			if !a.lastSidebarClick.IsZero() && now.Sub(a.lastSidebarClick) <= 400*time.Millisecond {
+				a.lastSidebarClick = time.Time{}
+				if a.sidebarCollapsed {
+					a.sidebarCollapsed = false
+					a.sidebarCustomW = a.prevSidebarW
+				} else {
+					a.prevSidebarW = a.sidebarWidth()
+					a.sidebarCollapsed = true
+				}
+				a.commitCardCache = nil
+				a.commitHdrCacheW = 0
+				a.rebuildLayoutPreservingActiveFile(nil)
+				return
+			}
+			a.lastSidebarClick = now
+			a.draggingSidebar = true
+			return
+		}
+	}
+	// Handle dragging the bottom border of the pinned commit comment/header card.
+	if a.draggingCommitHdr {
+		if btns&tcell.Button1 == 0 {
+			a.draggingCommitHdr = false
+		} else if a.commitMeta != nil && a.commitHdrBox[3] > 0 {
+			avail := a.height - topBodyY - 1 - a.commitPromptBarHeight()
+			hardMax := max(1, avail-8)
+			if allLen := len(a.commitHeaderLines(*a.commitMeta)); allLen > 0 && allLen < hardMax {
+				hardMax = allLen
+			}
+			desired := my - a.commitHdrBox[1] - 1
+			if desired <= 0 {
+				a.commitHdrCollapsed = true
+				a.clampScroll(a.bodyH())
+				return
+			}
+			if desired > hardMax {
+				desired = hardMax
+			}
+			a.commitHdrCollapsed = false
+			a.commitHdrCustomRows = desired
+			a.clampScroll(a.bodyH())
+		}
+		return
+	}
+	if btns&tcell.Button1 != 0 && a.showCommitsSidebar && a.commitMeta != nil && a.commitHdrBox[2] > 0 && a.commitHdrBox[3] > 0 {
+		bx, by, bw, bh := a.commitHdrBox[0], a.commitHdrBox[1], a.commitHdrBox[2], a.commitHdrBox[3]
+		if my == by+bh-1 && mx >= bx && mx < bx+bw {
+			a.commitPromptFocused = false
+			now := a.currentNow()
+			if !a.lastCommitHdrClick.IsZero() && now.Sub(a.lastCommitHdrClick) <= 400*time.Millisecond {
+				a.lastCommitHdrClick = time.Time{}
+				if a.commitHdrCollapsed {
+					a.commitHdrCollapsed = false
+					a.commitHdrCustomRows = a.prevCommitHdrRows
+				} else {
+					a.prevCommitHdrRows = a.commitHdrCustomRows
+					a.commitHdrCollapsed = true
+				}
+				a.clampScroll(a.bodyH())
+				return
+			}
+			a.lastCommitHdrClick = now
+			a.draggingCommitHdr = true
+			return
+		}
+	}
 	// Handle vertical scrollbar dragging (tracks mouse even if cursor drifts left off the scrollbar column).
 	bodyH := a.bodyH()
 	total := a.totalStreamRows()
@@ -2212,10 +2395,14 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		}
 		return
 	}
-	// Click permanent commit-mode prompt bar to focus typing.
+	// Click permanent commit-mode prompt bar to focus typing (aligned under right diff pane when sidebar is visible).
 	if promptH := a.commitPromptBarHeight(); promptH > 0 {
 		promptTop := a.height - 1 - promptH
-		if btns&tcell.Button1 != 0 && my >= promptTop && my < a.height-1 {
+		promptStartX := 0
+		if diffX > 0 && diffW >= 20 {
+			promptStartX = diffX
+		}
+		if btns&tcell.Button1 != 0 && mx >= promptStartX && my >= promptTop && my < a.height-1 {
 			a.commitPromptFocused = true
 			a.inputMode = inputNone
 			a.inputBuf = ""
@@ -2239,11 +2426,16 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		for _, fh := range a.fileActionHits {
 			if fh.y == my && mx >= fh.startX && mx < fh.endX {
 				if fh.fileIdx >= 0 && fh.fileIdx < len(a.slots) {
-					if fh.action == fileActCopy {
+					switch fh.action {
+					case fileActCopy:
 						p := a.slots[fh.fileIdx].entry.Path
 						_ = copyToClipboard(p)
 						a.statusMsg = "copied " + p
-					} else {
+					case fileActCollapse:
+						a.slots[fh.fileIdx].collapsed = !a.slots[fh.fileIdx].collapsed
+						a.layout.updateFile(a.slots, fh.fileIdx, a.currentSplit(), a.opts.HunkHeaders)
+						a.clampScroll(a.bodyH())
+					default:
 						a.toggleAllContextInFile(a.runCtx, fh.fileIdx)
 					}
 				}
@@ -2275,7 +2467,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			return
 		}
 	}
-	if btns&tcell.Button1 != 0 && inSidebar && my >= topBodyY && my < a.height-1-a.commitPromptBarHeight() {
+	if btns&tcell.Button1 != 0 && inSidebar && my >= topBodyY && my < a.height-1 {
 		if a.showCommitsSidebar {
 			for _, ch := range a.commitHits {
 				if my >= ch.startY && my < ch.endY {
@@ -2760,6 +2952,7 @@ type fileActionKind byte
 const (
 	fileActCopy fileActionKind = iota
 	fileActExpand
+	fileActCollapse
 )
 
 type fileActionHit struct {

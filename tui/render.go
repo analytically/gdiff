@@ -57,23 +57,36 @@ func (a *App) render() {
 	}
 
 	a.drawMenuBar(w)
-	if sidebarW > 0 {
-		panelH := h - topBodyY - 1 - promptH
-		if a.showCommitsSidebar {
-			a.drawCommitsSidebar(sidebarX, topBodyY, sidebarW, panelH)
-		} else {
-			a.drawSidebar(sidebarX, topBodyY, sidebarW, panelH)
+	if sidebarW > 0 || (a.sidebarCollapsed && borderX >= 0) {
+		panelH := h - topBodyY - 1
+		if sidebarW > 0 {
+			if a.showCommitsSidebar {
+				a.drawCommitsSidebar(sidebarX, topBodyY, sidebarW, panelH)
+			} else {
+				a.drawSidebar(sidebarX, topBodyY, sidebarW, panelH)
+			}
 		}
 		borderStyle := tcell.StyleDefault.Background(a.surface(a.theme.BG)).Foreground(a.theme.Border)
-		if a.focusSidebar {
+		if a.focusSidebar || a.draggingSidebar {
 			borderStyle = borderStyle.Foreground(a.theme.Accent)
 		}
-		for y := topBodyY; y < h-1-promptH; y++ {
+		if a.draggingSidebar {
+			borderStyle = borderStyle.Bold(true)
+		}
+		gripY := topBodyY + (panelH-promptH)/2
+		if pinH > 0 && gripY == topBodyY+pinH-1 {
+			gripY++
+		}
+		if gripY >= h-1-promptH {
+			gripY = h - 2 - promptH
+		}
+		for y := topBodyY; y < h-1; y++ {
 			st := borderStyle
-			if pinH > 0 && a.commitMeta != nil && y < topBodyY+pinH {
-				st = st.Foreground(a.theme.Accent)
+			ch := '│'
+			if y == gripY && panelH >= 5 && y < h-1 {
+				ch = '↔'
 			}
-			a.screen.SetContent(borderX, y, '│', nil, st)
+			a.screen.SetContent(borderX, y, ch, nil, st)
 		}
 	}
 	// Draw pinned commit header card after sidebar border so its flush '├' tee junction is preserved.
@@ -120,8 +133,26 @@ func (a *App) render() {
 }
 
 func (a *App) sidebarWidth() int {
-	if !a.showSidebar || a.width < 60 {
+	if !a.showSidebar || a.width < 60 || a.sidebarCollapsed {
 		return 0
+	}
+	if a.sidebarCustomW > 0 {
+		minW := 20
+		if a.showCommitsSidebar {
+			minW = 24
+		}
+		maxW := max(minW, a.width-30)
+		sw := a.sidebarCustomW
+		if sw < minW {
+			sw = minW
+		}
+		if sw > maxW {
+			sw = maxW
+		}
+		if sw > a.width-30 {
+			return 0
+		}
+		return sw
 	}
 	sw := a.width / 4
 	if a.showCommitsSidebar {
@@ -150,6 +181,9 @@ func (a *App) sidebarWidth() int {
 
 // sidebarBounds returns horizontal coordinates for the sidebar, divider, and diff pane.
 func (a *App) sidebarBounds(w int) (sidebarX, borderX, diffX, diffW int) {
+	if a.showSidebar && w >= 60 && a.sidebarCollapsed {
+		return 0, 0, 1, w - 1
+	}
 	sw := a.sidebarWidth()
 	if sw <= 0 {
 		return 0, -1, 0, w
@@ -183,6 +217,9 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 			fillRow(a.screen, x, y+r, w, baseSt)
 		}
 		msg := "No changes to review."
+		if a.showCommitsSidebar && (a.commitsLoading || a.commitResolving || a.commitLoadCancel != nil) {
+			msg = "Loading commit…"
+		}
 		drawText(a.screen, x+(w-len(msg))/2, y+h/2, x+w, msg, baseSt.Foreground(a.theme.Muted))
 		return
 	}
@@ -422,11 +459,23 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 }
 
 func (a *App) drawFileBar(x, y, w int, slot *fileSlot) {
-	st := tcell.StyleDefault.Background(a.theme.FileBarBG).Foreground(a.theme.FileBarFG).Bold(true)
+	st := tcell.StyleDefault.Background(a.surface(a.theme.FileBarBG)).Foreground(a.theme.FileBarFG)
 	fillRow(a.screen, x, y, w, st)
 	e := slot.entry
 	cx := x + 1
-	cx = drawText(a.screen, cx, y, x+w-1, "⌄ ", st.Foreground(a.theme.Muted).Bold(false))
+	chevStart := cx
+	chev := "⌄ "
+	if slot.collapsed {
+		chev = "› "
+	}
+	cx = drawText(a.screen, cx, y, x+w-1, chev, st.Foreground(a.theme.Muted).Bold(false))
+	a.fileActionHits = append(a.fileActionHits, fileActionHit{
+		y:       y,
+		startX:  chevStart - 1,
+		endX:    cx,
+		fileIdx: e.Index,
+		action:  fileActCollapse,
+	})
 	cx = drawText(a.screen, cx, y, x+w-1, statusCodeSpace(e.Status), st.Foreground(a.statusColor(e.Status)))
 	path := formatEntryPath(e)
 	showStatBar := !e.Binary && (e.Added > 0 || e.Deleted > 0) && w >= 64
@@ -440,7 +489,7 @@ func (a *App) drawFileBar(x, y, w int, slot *fileSlot) {
 		covW = len(covText) + 2
 	}
 	// Reserve room right next to filename for clickable Copy (⧉) and Expand-all (↕ / ×) buttons.
-	hasExpandable := fileHasExpandableGaps(slot)
+	hasExpandable := !slot.collapsed && fileHasExpandableGaps(slot)
 	btnReserve := 4 // "  ⧉ "
 	if hasExpandable {
 		btnReserve = 7 // "  ⧉  ↕ "
@@ -703,8 +752,6 @@ func (a *App) drawCollapsedGapBar(x, y, w int, split bool, sr streamRow) {
 
 	if split {
 		half := (w - 1) / 2
-		rightX := x + half + 1
-		rightW := w - half - 1
 		gutterW := 5
 		if !a.opts.LineNumbers {
 			gutterW = 3
@@ -712,52 +759,27 @@ func (a *App) drawCollapsedGapBar(x, y, w int, split bool, sr streamRow) {
 		if gutterW > half/2 {
 			gutterW = 3
 		}
-		drawBtn := func(bx int) {
-			fillRow(a.screen, bx, y, gutterW, btnSt)
-			gx := bx + (gutterW-1)/2
-			for _, r := range glyph {
-				a.screen.SetContent(gx, y, r, nil, btnSt)
-				break
-			}
+		fillRow(a.screen, x, y, gutterW, btnSt)
+		gx := x + (gutterW-1)/2
+		for _, r := range glyph {
+			a.screen.SetContent(gx, y, r, nil, btnSt)
+			break
 		}
-		drawBtn(x)
 		splitMsg := sr.message
-		leftCodeX := x + gutterW + 2
+		codeX := x + gutterW + 2
 		if !a.opts.LineNumbers {
-			leftCodeX = x + gutterW + 1
+			codeX = x + gutterW + 1
 		}
-		if leftCodeX < x+half {
-			nx := leftCodeX
+		if codeX < x+w {
+			nx := codeX
 			if splitMsg != "" {
-				nx = drawText(a.screen, nx, y, x+half, splitMsg, barSt)
+				nx = drawText(a.screen, nx, y, x+w, splitMsg, barSt)
 			}
-			if sr.hunkHeader != "" && nx+5 < x+half {
+			if sr.hunkHeader != "" && nx+5 < x+w {
 				if splitMsg != "" {
-					nx = drawText(a.screen, nx, y, x+half, "  ·  ", barSt.Foreground(a.theme.Border))
+					nx = drawText(a.screen, nx, y, x+w, "  ·  ", barSt.Foreground(a.theme.Border))
 				}
-				a.drawCleanHunkHeaderText(nx, y, x+half, expandTabs(sr.hunkHeader, a.opts.TabWidth), barSt)
-			}
-		}
-		a.screen.SetContent(x+half, y, '│', nil, tcell.StyleDefault.Background(a.surface(a.theme.HunkBG)).Foreground(a.theme.Border))
-		drawBtn(rightX)
-		covW := 0
-		if a.showCoverage && a.cov != nil {
-			covW = 1
-		}
-		rightCodeX := rightX + gutterW + covW + 2
-		if !a.opts.LineNumbers {
-			rightCodeX = rightX + gutterW + covW + 1
-		}
-		if rightCodeX < rightX+rightW {
-			nx := rightCodeX
-			if splitMsg != "" {
-				nx = drawText(a.screen, nx, y, rightX+rightW, splitMsg, barSt)
-			}
-			if sr.hunkHeader != "" && nx+5 < rightX+rightW {
-				if splitMsg != "" {
-					nx = drawText(a.screen, nx, y, rightX+rightW, "  ·  ", barSt.Foreground(a.theme.Border))
-				}
-				a.drawCleanHunkHeaderText(nx, y, rightX+rightW, expandTabs(sr.hunkHeader, a.opts.TabWidth), barSt)
+				a.drawCleanHunkHeaderText(nx, y, x+w, expandTabs(sr.hunkHeader, a.opts.TabWidth), barSt)
 			}
 		}
 		return
@@ -830,9 +852,9 @@ func (a *App) drawUnifiedLine(x, y, w int, filePath string, ln changeset.DiffLin
 	signFg := a.theme.Muted
 	switch ln.Kind {
 	case changeset.LineAdd:
-		signFg = a.theme.AddFG
+		signFg = a.theme.AddGutterFG
 	case changeset.LineDelete:
-		signFg = a.theme.DelFG
+		signFg = a.theme.DelGutterFG
 	}
 	side := sideForLine(ln.Kind)
 	num := lineNumForKind(ln)
@@ -1108,9 +1130,9 @@ func (a *App) drawSplitSide(x, y, w int, filePath string, kind changeset.LineKin
 	signFg := a.theme.Muted
 	switch kind {
 	case changeset.LineAdd:
-		signFg = a.theme.AddFG
+		signFg = a.theme.AddGutterFG
 	case changeset.LineDelete:
-		signFg = a.theme.DelFG
+		signFg = a.theme.DelGutterFG
 	}
 	side := "new"
 	if isOld {
@@ -1519,7 +1541,7 @@ func (a *App) composeStyleRun(base tcell.Style, byteIdx, limit int, syn []highli
 				if sp.Start <= byteIdx {
 					st = st.Background(ov.bg)
 					if ov.fg != tcell.ColorDefault {
-						st = st.Foreground(ov.fg).Bold(true)
+						st = st.Foreground(ov.fg)
 					}
 					if sp.End < segEnd {
 						segEnd = sp.End
@@ -1869,7 +1891,7 @@ func (a *App) drawBreadcrumbGoContext(x, y, maxX int, ctx string, base tcell.Sty
 }
 
 func (a *App) drawFooter(w, y int) {
-	st := tcell.StyleDefault.Background(a.theme.FooterBG).Foreground(a.theme.FooterFG)
+	st := tcell.StyleDefault.Background(a.surface(a.theme.FooterBG)).Foreground(a.theme.FooterFG)
 	fillRow(a.screen, 0, y, w, st)
 
 	cur := a.activeFileIdx()
@@ -1884,12 +1906,14 @@ func (a *App) drawFooter(w, y int) {
 	} else {
 		lx = drawText(a.screen, lx, y, w-1, "0/0", st.Foreground(a.theme.Muted))
 	}
-	lx = drawText(a.screen, lx, y, w-1, "  ", st)
-	lx = drawText(a.screen, lx, y, w-1, "+", addSt)
-	lx = drawUint(a.screen, lx, y, w-1, a.totalAdded, addSt)
-	lx = drawText(a.screen, lx, y, w-1, " ", st)
-	lx = drawText(a.screen, lx, y, w-1, "-", delSt)
-	lx = drawUint(a.screen, lx, y, w-1, a.totalDeleted, delSt)
+	if !a.showCommitsSidebar {
+		lx = drawText(a.screen, lx, y, w-1, "  ", st)
+		lx = drawText(a.screen, lx, y, w-1, "+", addSt)
+		lx = drawUint(a.screen, lx, y, w-1, a.totalAdded, addSt)
+		lx = drawText(a.screen, lx, y, w-1, " ", st)
+		lx = drawText(a.screen, lx, y, w-1, "-", delSt)
+		lx = drawUint(a.screen, lx, y, w-1, a.totalDeleted, delSt)
+	}
 
 	modeLabel := a.opts.Mode.String()
 	if a.opts.Mode == changeset.ModeAuto {
@@ -1944,7 +1968,7 @@ func (a *App) drawFooter(w, y int) {
 		lx = drawUint(a.screen, lx, y, w-1, len(a.slots), st)
 	}
 	if a.statusMsg != "" {
-		lx = drawText(a.screen, lx, y, w-1, " │ ", st)
+		lx = drawText(a.screen, lx, y, w-1, " · ", st.Foreground(a.theme.Muted))
 		lx = drawText(a.screen, lx, y, w-1, a.statusMsg, st)
 	}
 
@@ -1965,37 +1989,51 @@ func (a *App) drawFooter(w, y int) {
 		}
 	}
 
-	hintsW := 0
-	for i, h := range footerHints {
-		if i > 0 {
-			hintsW += 2
-		}
-		hintsW += len(h.key) + len(h.label)
+	rightLimit := w - 1
+	if w-lx-2 > sysStatsRowWidth {
+		statsX := w - 1 - sysStatsRowWidth
+		a.drawSysStatsRow(statsX, y, w-1, st)
+		rightLimit = statsX - 2
 	}
-	hintsW++ // trailing space
-	if hintsW < w-lx-2 {
-		hx := w - hintsW
+
+	availHints := rightLimit - lx - 2
+	if availHints > 0 {
 		keySt := st.Foreground(a.theme.FG).Bold(true)
 		lblSt := st.Foreground(a.theme.Muted)
+		// Fit as many hints from the left as possible so trailing hints yield cleanly to telemetry.
+		fitCount := 0
+		usedW := 0
 		for i, h := range footerHints {
+			hw := len(h.key) + len(h.label)
 			if i > 0 {
-				hx += 2
+				hw += 2
 			}
-			hx = drawText(a.screen, hx, y, w, h.key, keySt)
-			hx = drawText(a.screen, hx, y, w, h.label, lblSt)
+			if usedW+hw > availHints {
+				break
+			}
+			usedW += hw
+			fitCount++
+		}
+		if fitCount > 0 {
+			hx := rightLimit - usedW
+			for i := 0; i < fitCount; i++ {
+				h := footerHints[i]
+				if i > 0 {
+					hx += 2
+				}
+				hx = drawText(a.screen, hx, y, rightLimit, h.key, keySt)
+				hx = drawText(a.screen, hx, y, rightLimit, h.label, lblSt)
+			}
 		}
 	}
 }
 
-var footerHints = [8]struct {
+var footerHints = [5]struct {
 	key   string
 	label string
 }{
 	{"j k", " scroll"},
-	{"[ ]", " hunk"},
-	{", .", " file"},
-	{"f", " find"},
-	{"m", " mode"},
+	{"[ ]", " chunk"},
 	{"/", " search"},
 	{"?", " help"},
 	{"q", " quit"},
@@ -2105,14 +2143,14 @@ func (a *App) drawHelpOverlay(w, h int) {
 			{"m", "Flip split / unified"},
 			{"1  2  3", "Unified / split / smart"},
 			{"w", "Toggle line wrap"},
-			{"s  L", "Files / commits sidebar"},
+			{"s  S-Tab", "Files / commits sidebar"},
 			{"P", "Render markdown diffs"},
 			{"M  I", "Hide mermaid / Go imports"},
 			{"W  B", "Ignore space / blame"},
-			{"T", "Structural AST diff"},
+			{"a", "Structural AST diff"},
 			{"S  z", "Moved blocks / context"},
 			{"C  U", "Coverage / next uncovered"},
-			{"t", "Cycle theme"},
+			{"t  T", "Cycle theme next / prev"},
 		},
 	}
 	actions := helpSection{

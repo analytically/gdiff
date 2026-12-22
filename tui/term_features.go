@@ -17,6 +17,8 @@ const (
 	mouseCursorText     = "text"
 	mouseCursorGrab     = "grab"
 	mouseCursorGrabbing = "grabbing"
+	mouseCursorNSResize = "ns-resize"
+	mouseCursorEWResize = "ew-resize"
 )
 
 // termCaps records modern terminal protocol support detected from environment
@@ -199,6 +201,12 @@ func (a *App) cursorShapeAt(mx, my int, btns tcell.ButtonMask) string {
 	if a.marqueeDragActive && btns&tcell.Button1 != 0 {
 		return mouseCursorGrabbing
 	}
+	if a.draggingCommitHdr && btns&tcell.Button1 != 0 {
+		return mouseCursorNSResize
+	}
+	if a.draggingSidebar && btns&tcell.Button1 != 0 {
+		return mouseCursorEWResize
+	}
 	if a.sel.dragging && btns&tcell.Button1 != 0 {
 		return mouseCursorText
 	}
@@ -314,11 +322,22 @@ func (a *App) cursorShapeAt(mx, my int, btns tcell.ButtonMask) string {
 		return mouseCursorDefault
 	}
 
-	// Permanent 3-row agent prompt bar.
+	sw := a.sidebarWidth()
+	sidebarX, borderX, diffX, diffW := a.sidebarBounds(a.width)
+	if borderX >= 0 && mx == borderX && my >= topBodyY && my < a.height-1 {
+		return mouseCursorEWResize
+	}
+	inSidebar := sw > 0 && mx >= sidebarX && mx < sidebarX+sw
+
+	// Permanent 3-row agent prompt bar (aligned under right diff pane when sidebar is visible).
 	promptH := a.commitPromptBarHeight()
 	if promptH > 0 {
 		promptTop := a.height - 1 - promptH
-		if my >= promptTop && my < a.height-1 {
+		promptStartX := 0
+		if diffX > 0 && diffW >= 20 {
+			promptStartX = diffX
+		}
+		if mx >= promptStartX && my >= promptTop && my < a.height-1 {
 			if my == promptTop+1 {
 				return mouseCursorText
 			}
@@ -326,12 +345,8 @@ func (a *App) cursorShapeAt(mx, my int, btns tcell.ButtonMask) string {
 		}
 	}
 
-	sw := a.sidebarWidth()
-	sidebarX, _, diffX, diffW := a.sidebarBounds(a.width)
-	inSidebar := sw > 0 && mx >= sidebarX && mx < sidebarX+sw
-
 	// Left sidebar (commit cards in Commit Mode; file & directory rows in Diff Mode).
-	if inSidebar && my >= topBodyY && my < a.height-1-promptH {
+	if inSidebar && my >= topBodyY && my < a.height-1 {
 		if a.showCommitsSidebar {
 			for _, ch := range a.commitHits {
 				if my >= ch.startY && my < ch.endY {
@@ -348,6 +363,12 @@ func (a *App) cursorShapeAt(mx, my int, btns tcell.ButtonMask) string {
 	}
 
 	// Right diff pane.
+	if a.showCommitsSidebar && a.commitMeta != nil && a.commitHdrBox[2] > 0 && a.commitHdrBox[3] > 0 {
+		bx, by, bw, bh := a.commitHdrBox[0], a.commitHdrBox[1], a.commitHdrBox[2], a.commitHdrBox[3]
+		if my == by+bh-1 && mx >= bx && mx < bx+bw {
+			return mouseCursorNSResize
+		}
+	}
 	bodyH := a.bodyH()
 	diffTop := a.diffTopY()
 	diffEnd := diffTop + bodyH

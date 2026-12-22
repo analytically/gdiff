@@ -553,14 +553,14 @@ func TestClickableExpandArrowGaps(t *testing.T) {
 		t.Fatalf("expected clicking file header × button to collapse back, got:\n%s", colTop)
 	}
 
-	// Split mode renders expand arrows on BOTH left and right sides.
+	// Split mode renders a single spanning gap bar with one expand button per gap row.
 	app.opts.Mode = changeset.ModeAuto
 	sim.SetSize(140, 26)
 	app.width, app.height = 140, 26
 	app.render()
 	splitFrame := readSimScreen(sim, 140, 26)
-	if strings.Count(splitFrame, "⇡") < 2 || strings.Count(splitFrame, "⇣") < 2 {
-		t.Fatalf("expected expand buttons on both sides of split diff, got:\n%s", splitFrame)
+	if strings.Count(splitFrame, "⇡") != 1 || strings.Count(splitFrame, "⇣") != 1 {
+		t.Fatalf("expected one expand button per spanning gap row in split diff, got:\n%s", splitFrame)
 	}
 
 	// Pressing 'm' flips immediately from currently displayed split -> unified -> split.
@@ -758,12 +758,12 @@ func TestFileBarCopyAndExpandAllButtons(t *testing.T) {
 	if !strings.Contains(frame, "demo.go") || !strings.Contains(frame, "⧉") || !strings.Contains(frame, "↕") {
 		t.Fatalf("expected copy (⧉) and expand-all (↕) icons next to filename, got:\n%s", frame)
 	}
-	if len(app.fileActionHits) != 2 {
-		t.Fatalf("expected 2 file bar action hits, got %d: %+v", len(app.fileActionHits), app.fileActionHits)
+	if len(app.fileActionHits) != 3 {
+		t.Fatalf("expected 3 file bar action hits (collapse, copy, expand), got %d: %+v", len(app.fileActionHits), app.fileActionHits)
 	}
 
 	// Click expand-all button (↕) -> expands top, middle, AND bottom gaps in one click!
-	expHit := app.fileActionHits[1]
+	expHit := app.fileActionHits[2]
 	app.handleMouse(tcell.NewEventMouse(expHit.startX+1, expHit.y, tcell.Button1, tcell.ModNone))
 	app.render()
 	expFrame := readSimScreen(sim, 100, 26)
@@ -774,12 +774,30 @@ func TestFileBarCopyAndExpandAllButtons(t *testing.T) {
 	}
 
 	// Click collapse-all button (×) -> collapses all gaps back!
-	colHit := app.fileActionHits[1]
+	colHit := app.fileActionHits[2]
 	app.handleMouse(tcell.NewEventMouse(colHit.startX+1, colHit.y, tcell.Button1, tcell.ModNone))
 	app.render()
 	colFrame := readSimScreen(sim, 100, 26)
 	if strings.Contains(colFrame, "top 1") || strings.Contains(colFrame, "tail 7") {
 		t.Fatalf("expected all gaps collapsed after second click, got:\n%s", colFrame)
+	}
+
+	// Click leading chevron (⌄) -> collapses the file to header only and flips glyph to ›.
+	chevHit := app.fileActionHits[0]
+	app.handleMouse(tcell.NewEventMouse(chevHit.startX+1, chevHit.y, tcell.Button1, tcell.ModNone))
+	app.render()
+	if !app.slots[0].collapsed {
+		t.Fatalf("expected file to be collapsed after clicking chevron")
+	}
+	if !strings.Contains(readSimScreen(sim, 100, 26), "› M demo.go") {
+		t.Fatalf("expected collapsed chevron glyph '› M demo.go'")
+	}
+	// Click chevron again -> expands the file back.
+	chevHit = app.fileActionHits[0]
+	app.handleMouse(tcell.NewEventMouse(chevHit.startX+1, chevHit.y, tcell.Button1, tcell.ModNone))
+	app.render()
+	if app.slots[0].collapsed {
+		t.Fatalf("expected file to be expanded after second chevron click")
 	}
 }
 
@@ -1678,14 +1696,15 @@ func TestIgnoreModesShowWhitespacesAndBreadcrumbs(t *testing.T) {
 	if topRow := readSimRow(sim, topBodyY, 120); !strings.Contains(topRow, "M pkg › demo.go › func Run()") || !strings.Contains(topRow, "hunk 1/1") || !strings.Contains(topRow, "+1 -1") {
 		t.Fatalf("expected top breadcrumb row with status/path/context/hunk/stats at y=%d, got %q", topBodyY, topRow)
 	}
-	// Verify Go breadcrumb keyword 'func' uses semantic keyword color (RenFG), not flat HunkFG.
+	// Verify Go breadcrumb keyword 'func' uses semantic keyword color from paletteFromTheme, not flat HunkFG.
+	wantKW := paletteFromTheme(app.theme).Keyword
 	topText := readSimRow(sim, topBodyY, 120)
 	if idx := strings.Index(topText, "func Run()"); idx >= 0 {
 		col := len([]rune(topText[:idx]))
 		_, _, fSt, _ := sim.GetContent(col, topBodyY)
 		fg, _, _ := fSt.Decompose()
-		if fg != app.theme.RenFG {
-			t.Fatalf("expected breadcrumb 'func' keyword colored RenFG (%v), got %v", app.theme.RenFG, fg)
+		if fg != wantKW {
+			t.Fatalf("expected breadcrumb 'func' keyword colored %v, got %v", wantKW, fg)
 		}
 	}
 

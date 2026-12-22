@@ -38,10 +38,10 @@ func TestStructuralASTModeToggleAndRendering(t *testing.T) {
 	app.onPatchLoaded(0, diff.ParseSingleFile([]byte("diff --git a/fmt.go b/fmt.go\n--- a/fmt.go\n+++ b/fmt.go\n@@ -1,1 +1,1 @@\n-func A(){return 1}\n+func A() { return 1 }\n"), eFmt))
 	app.onPatchLoaded(1, diff.ParseSingleFile([]byte("diff --git a/sem.go b/sem.go\n--- a/sem.go\n+++ b/sem.go\n@@ -1,1 +1,1 @@\n-func Old(a int) int { return a }\n+func New(a int) int { return a }\n"), eSem))
 
-	// Toggle AST structural mode on via 'T'.
-	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyRune, 'T', tcell.ModNone))
+	// Toggle AST structural mode on via 'a'.
+	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyRune, 'a', tcell.ModNone))
 	if !app.opts.Structural {
-		t.Fatalf("expected 'T' to enable Structural AST mode")
+		t.Fatalf("expected 'a' to enable Structural AST mode")
 	}
 	prefs := config.LoadPreferencesFrom(filepath.Join(config.UserStateDir(), "gdiff", "preferences.json"))
 	if prefs.Structural == nil || !*prefs.Structural {
@@ -72,8 +72,8 @@ func TestStructuralASTModeToggleAndRendering(t *testing.T) {
 		t.Fatalf("expected semantic rename header for sem.go, got:\n%s", frame)
 	}
 
-	// Toggle back off with 'T' -> raw line diff returns cleanly.
-	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyRune, 'T', tcell.ModNone))
+	// Toggle back off with 'a' -> raw line diff returns cleanly.
+	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyRune, 'a', tcell.ModNone))
 	app.render()
 	raw := readSimScreen(sim, 110, 20)
 	if strings.Contains(raw, "no structural AST changes") {
