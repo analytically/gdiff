@@ -1697,36 +1697,8 @@ func (a *App) scrollCommitsBy(delta int) {
 	a.commitsManualScroll = true
 	a.commitsScroll += delta
 	remH := a.height - topBodyY - 2
-	maxCards := remH / commitCardHeight
-	if maxCards < 1 {
-		maxCards = 1
-	}
-	// Compute exact maxScroll so the final commit card (plus any preceding
-	// day-group / Remote headers) always fits cleanly above the footer.
-	maxScroll := len(vis) - 1
-	if len(vis) > 0 {
-		pDay := a.commits[vis[len(vis)-1]].Day
-		used := commitCardHeight
-		for p := len(vis) - 2; p >= 0; p-- {
-			mc := a.commits[vis[p]]
-			add := commitCardHeight
-			if mc.Day != "" && mc.Day != pDay {
-				add += 2
-			}
-			if mc.LocalOnly && !a.commits[vis[p+1]].LocalOnly {
-				add += 2
-			}
-			if used+add > remH {
-				break
-			}
-			used += add
-			maxScroll = p
-			pDay = mc.Day
-		}
-	}
-	if maxScroll < 0 {
-		maxScroll = 0
-	}
+	maxCards := max(1, remH/commitCardHeight)
+	maxScroll := a.commitsMaxScroll(vis, remH)
 	if a.commitsScroll > maxScroll {
 		a.commitsScroll = maxScroll
 	}
@@ -1982,6 +1954,35 @@ func formatCommitCardAge(age string) string {
 	return age + " ago"
 }
 
+func (a *App) commitsMaxScroll(vis []int, remH int) int {
+	if len(vis) == 0 {
+		return 0
+	}
+	maxScroll := len(vis) - 1
+	pDay := a.commits[vis[len(vis)-1]].Day
+	used := commitCardHeight
+	for p := len(vis) - 2; p >= 0; p-- {
+		mc := a.commits[vis[p]]
+		add := commitCardHeight
+		if mc.Day != "" && mc.Day != pDay {
+			add += 2
+		}
+		if mc.LocalOnly && !a.commits[vis[p+1]].LocalOnly {
+			add += 2
+		}
+		if used+add > remH {
+			break
+		}
+		used += add
+		maxScroll = p
+		pDay = mc.Day
+	}
+	if maxScroll < 0 {
+		return 0
+	}
+	return maxScroll
+}
+
 func (a *App) drawCommitsSidebar(x, y, w, h int) {
 	bg := a.sidebarSurface(a.theme.SidebarBG)
 	baseSt := tcell.StyleDefault.Background(bg).Foreground(a.theme.FG)
@@ -2070,36 +2071,8 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 	//   0-2: bold full subject word-wrapped
 	//   3:   "<Author> · <age>" (+ right-aligned short hash)
 	//   4:   subtle hairline divider
-	maxCards := remH / commitCardHeight
-	if maxCards < 1 {
-		maxCards = 1
-	}
-	// Compute exact maxScroll so the final commit card (plus any preceding
-	// day-group / Remote headers) always fits cleanly above the footer.
-	maxScroll := len(vis) - 1
-	if len(vis) > 0 {
-		pDay := a.commits[vis[len(vis)-1]].Day
-		used := commitCardHeight
-		for p := len(vis) - 2; p >= 0; p-- {
-			mc := a.commits[vis[p]]
-			add := commitCardHeight
-			if mc.Day != "" && mc.Day != pDay {
-				add += 2
-			}
-			if mc.LocalOnly && !a.commits[vis[p+1]].LocalOnly {
-				add += 2
-			}
-			if used+add > remH {
-				break
-			}
-			used += add
-			maxScroll = p
-			pDay = mc.Day
-		}
-	}
-	if maxScroll < 0 {
-		maxScroll = 0
-	}
+	maxScroll := a.commitsMaxScroll(vis, remH)
+	maxCards := max(1, remH/commitCardHeight)
 	curPos := slices.Index(vis, a.commitsCursor)
 	if curPos < 0 {
 		curPos = 0

@@ -336,7 +336,7 @@ func (a *App) scrollCommitHeaderAt(mx, my, delta int) bool {
 		return false
 	}
 	all := a.commitHeaderLines(*a.commitMeta)
-	maxRows := a.commitHeaderMaxBodyRows()
+	maxRows := a.commitHeaderVisibleRows(len(all))
 	if len(all) <= maxRows {
 		return false
 	}
