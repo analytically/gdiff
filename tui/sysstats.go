@@ -2,12 +2,12 @@ package tui
 
 import (
 	"context"
+	"github.com/gdamore/tcell/v2"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 	"time"
-	"github.com/gdamore/tcell/v2"
 )
 
 const (
