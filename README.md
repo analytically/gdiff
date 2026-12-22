@@ -22,7 +22,7 @@ Review massive diffs instantaneously with smooth scrolling and live file watchin
 curl -fsSL https://raw.githubusercontent.com/analytically/gdiff/main/install.sh | sh
 ```
 
-*(Downloads the latest release for Linux/macOS (`amd64`/`arm64`), verifies its SHA-256 checksum, and installs to `~/.local/bin`. Override with `GDIFF_VERSION=v1.0.0` or `GDIFF_INSTALL_DIR=/usr/local/bin`.)*
+*(Downloads the latest release for Linux/macOS (`amd64`/`arm64`), verifies its SHA-256 checksum, and installs to `~/.local/bin`. Override with `GDIFF_VERSION=v1.1.0` or `GDIFF_INSTALL_DIR=/usr/local/bin`.)*
 
 Or with Go:
 
@@ -114,14 +114,15 @@ git -c core.pager="gdiff pager" log -p -n 3
 
 - **Instant lazy diffs:** parallel `--name-status -z` / `--numstat -z` index, 4-worker visible-first patch loading, `O(log N)` prefix-sum stream layout, and scroll-anchor stability when patches above the viewport finish loading.
 - **Live file watching:** always-on background watching with automatic reload on edits, branch switches, and index updates (`vcs/watch/watcher_linux.go`, `vcs/watch/watcher_darwin.go`).
-- **Commits timeline mode (`Shift+Tab`):** left sidebar with uniform 5-line cards grouped by day with counts (`○─ Commits (N) today`), inline blue conventional-commit prefixes, unread tracking for incoming commits (auto-scrolls into view), local-only `↑` markers with a `remote` divider, adaptive author name/initials and relative ages (`23h ago`), compact diffstat bars (`+13k -10k`, hidden uniformly when narrow), drag-resizable sidebar divider (`↔`) and pinned commit header card (`↕`), conventional prefix tag in the top menu bar, LRU diff caching, and a permanent 3-row agent comment prompt bar.
+- **Commits timeline mode (`Shift+Tab`):** left sidebar with uniform 5-line cards grouped by day with counts (`○─ Commits (N) today`), inline blue conventional-commit prefixes, unread tracking for incoming commits (auto-scrolls into view), local-only `↑` markers with a `Remote` divider, adaptive author name/initials and relative ages (`23h ago`), compact diffstat bars (`+13k -10k`, hidden uniformly when narrow), drag-resizable and double-click-collapsible sidebar divider (`↔`) and pinned commit header card (`↕`), conventional prefix tag in the top menu bar, LRU diff caching, and a permanent 3-row agent comment prompt bar (sends directly to your Omarchy default agent with active model hint on `Enter`, `Shift+Enter` to pick a session).
 - **AST structural diffing (`a`):**
   - Built-in declaration diffing (`added`, `removed`, `modified`, `signature`, `renamed`) for `.go` files and path-level structural diffing for `.json`.
   - Optional `difft` (difftastic) backend for `.c`, `.h`, `.cc`, `.cpp`, `.cu`, `.cuh`, `.cl`, `.metal`, `.rs`, `.py`, `.js`, `.jsx`, `.ts`, `.tsx`, `.nix`, `.sh`, `.toml`, and `.yaml`, with OpenCL qualifier masking (preserving comments/literals and original output text), aligned ±2 context lines, enclosing kernel/function names, and `difft`'s exact AST token change spans rendered as word-diff pills.
   - Rolling-window moved-block detection (`↪`) toggled with **`S`**.
-- **Best-in-class syntax & inline word diffing:** fast native lexers for Go, C/C++/OpenCL/CUDA/Metal/GLSL, Markdown (with rendered headings, tables, links, and `<details>` blocks), and common languages (Chroma fallback), plus inline word-diff emphasis and visible whitespace markers (`→` tabs, `·` spaces) in both unwrapped and soft-wrapped lines.
+- **Best-in-class syntax & inline word diffing:** fast native lexers for Go (GitHub Dark Default palette: sky-blue exported selectors, purple declarations, default call sites), C/C++/OpenCL/CUDA/Metal/GLSL, Markdown (rendered headings, tables, links, `<details>` blocks, sky-blue inline code/bold, and mid-fence hunk detection), and common languages (Chroma fallback), plus inline word-diff emphasis (including atomic 2-char operators and `gofmt` alignment spaces), clickable file-bar collapse chevrons (`⌄`/`›`), and visible whitespace markers (`→` tabs, `·` spaces) in both unwrapped and soft-wrapped lines.
 - **Diff test coverage & blame overlays:** parses Go `coverprofile` and LCOV (auto-discovers `cover.out`, `coverage.out`, `coverage/lcov.info`, `lcov.info`), draws green/red gutter markers on added lines, toggles with **`C`**, jumps to next uncovered line with **`U`**, and loads git blame per visible file with **`B`**.
-- **66 built-in themes (65 contrast-calibrated + `mono`) + Omarchy live sync:** includes all 65 Hunk bundled themes (plus legacy aliases `graphite`, `midnight`, `paper`, `ember`, `zenburn`), `mono`, and virtual **`omarchy`** theme that reads `$XDG_STATE_HOME/omarchy/current/theme/colors.toml` and live-reloads when `theme.generation` changes. Features a scrollable **Theme** dropdown menu, live preview on arrow/wheel navigation (Esc reverts), `t`/`T` cycling, and a contrast-aware tint solver guaranteeing WCAG AA (`>= 4.5`) readability and crisp word-highlight separation (`>= 28`). Automatically keeps light themes opaque on dark terminals so dark ink is never painted over `ColorDefault`.
+- **66 built-in themes (65 contrast-calibrated + `mono`) + Omarchy live sync:** includes all 65 Hunk bundled themes (plus legacy aliases `graphite`, `midnight`, `paper`, `ember`, `zenburn`), `mono`, and virtual **`omarchy`** theme that reads `$XDG_STATE_HOME/omarchy/current/theme/colors.toml` and live-reloads when `theme.generation` changes. Features a scrollable **Theme** dropdown menu grouped by dark/light, live preview on arrow/wheel navigation (Esc reverts), `t`/`T` cycling, and a contrast-aware tint solver guaranteeing WCAG AA (`>= 4.5`) readability and crisp word-highlight separation (`>= 28`). Automatically keeps light themes opaque on dark terminals so dark ink is never painted over `ColorDefault`.
+- **In-place hot reload & footer telemetry:** running sessions automatically reload via `syscall.Exec` when the `gdiff` binary is replaced on disk (preserving view state), and the footer displays live 8-level btop-style sparklines for `CPU`, `GPU`, `MEM`, and `NET` alongside a gradient-colored `DSK` percentage.
 - **Commit review rounds & agent handoff:** stores review history in `<git-common-dir>/gdiff/reviews.json` keyed by `Change-Id` (or normalized subject) so counts survive `git rebase`. **`Send to agent`** modal (`o` / `p`) supports `←`/`→`/`Tab` mode switching (`commit`, `pointer`, `message`), clickable tabs/rows, scrolling, match highlighting, and dispatches to Omarchy, Claude, Codex, AGY, or Pi sessions.
 - **Modern terminal integration:** Ghostty/Kitty/WezTerm/foot support for DEC-2026 synchronized output, OSC 8 clickable hyperlinks, undercurl, window titles, progress bars, inline PNG previews, smooth IntelliJ-style momentum scrolling, and mouse drag text selection.
 
@@ -132,7 +133,7 @@ git -c core.pager="gdiff pager" log -p -n 3
 | `j` / `k`, `↑` / `↓` | Scroll line / step sidebar or commits cursor |
 | `d` / `u`, `Space`, `PgUp` / `PgDn` | Half / full page scroll |
 | `g` / `G`, `Home` / `End` | Top / bottom (respects focused sidebar/modal) |
-| `]` / `[` | Next / previous hunk |
+| `]` / `[` | Next / previous chunk |
 | `.` / `,` | Next / previous file |
 | `}` / `{` | Next / previous note |
 | `h` / `l`, `←` / `→` | Horizontal scroll (no-op in wrap mode) |
