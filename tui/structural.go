@@ -23,6 +23,7 @@ func (a *App) toggleStructural() {
 	a.opts.Structural = !a.opts.Structural
 	a.savePref(func(p *config.Preferences) { p.Structural = ptrBool(a.opts.Structural) })
 	a.stopMomentum()
+	a.clearSelection()
 	activeBefore := a.activeFileIdx()
 	for i := range a.slots {
 		a.applySlotFilters(&a.slots[i])
