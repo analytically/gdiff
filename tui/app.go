@@ -193,9 +193,10 @@ type App struct {
 	ctxMenuOpen         bool
 	ctxMenuX            int
 	ctxMenuY            int
-	ctxMenuItems        []menuItem
-	ctxMenuCursor       int
-	ctxMenuBox          [4]int
+	ctxMenuItems          []menuItem
+	ctxMenuCursor         int
+	ctxMenuBox            [4]int
+	presetEffortOverrides map[string]string
 	lastBlameClickTime  time.Time
 	lastBlameClickY     int
 	lastBlameClickAuth  string

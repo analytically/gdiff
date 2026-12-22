@@ -210,8 +210,24 @@ func (a *App) appendPresetMenuItems(items []menuItem, scope string, isCommit boo
 			label: preset.Label,
 			hint:  preset.Effort,
 			action: func(a *App) bool {
+				if ov, ok := a.presetEffortOverrides[preset.ID]; ok && ov != "" {
+					preset.Effort = ov
+				}
 				a.sendPresetToAgent(a.runCtx, preset, isCommit)
 				return false
+			},
+			onRightClick: func(a *App) string {
+				if a.presetEffortOverrides == nil {
+					a.presetEffortOverrides = make(map[string]string)
+				}
+				cur := preset.Effort
+				if ov, ok := a.presetEffortOverrides[preset.ID]; ok && ov != "" {
+					cur = ov
+				}
+				next := nextPresetEffort(cur)
+				a.presetEffortOverrides[preset.ID] = next
+				preset.Effort = next
+				return next
 			},
 		})
 	}
@@ -394,6 +410,15 @@ func (a *App) handleContextMenuMouse(ev *tcell.EventMouse) bool {
 		return false
 	}
 	if btns&tcell.Button2 != 0 || btns&tcell.Button3 != 0 {
+		if inside {
+			idx := my - (by + 1)
+			if idx >= 0 && idx < len(a.ctxMenuItems) && !a.ctxMenuItems[idx].separator && a.ctxMenuItems[idx].onRightClick != nil {
+				a.ctxMenuItems[idx].hint = a.ctxMenuItems[idx].onRightClick(a)
+				a.ctxMenuCursor = idx
+				return false
+			}
+			return false
+		}
 		a.openContextMenu(mx, my)
 		return false
 	}

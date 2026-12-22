@@ -97,4 +97,31 @@ func TestContextMenuShowsReviewPresetsByScope(t *testing.T) {
 	if !strings.Contains(commitJoined, "Re-review changes") || !strings.Contains(commitJoined, "Review for bugs") {
 		t.Fatalf("unexpected commit context menu preset items: %s", commitJoined)
 	}
+
+	// Right-clicking a preset row inside the open context menu cycles effort in place.
+	app.handleMouse(tcell.NewEventMouse(app.sidebarWidth()+10, 12, tcell.Button3, tcell.ModNone))
+	app.render()
+	bx, by, _, _ := app.ctxMenuBox[0], app.ctxMenuBox[1], app.ctxMenuBox[2], app.ctxMenuBox[3]
+	presetRow := -1
+	for i, it := range app.ctxMenuItems {
+		if it.label == "Review for bugs" {
+			presetRow = i
+			break
+		}
+	}
+	if presetRow < 0 {
+		t.Fatal("expected 'Review for bugs' preset in open context menu")
+	}
+	app.handleMouse(tcell.NewEventMouse(bx+2, by+1+presetRow, tcell.Button3, tcell.ModNone))
+	if !app.ctxMenuOpen || app.ctxMenuItems[presetRow].hint != "low" {
+		t.Fatalf("expected effort high->low with menu still open, open=%v hint=%q", app.ctxMenuOpen, app.ctxMenuItems[presetRow].hint)
+	}
+	app.handleMouse(tcell.NewEventMouse(bx+2, by+1+presetRow, tcell.Button3, tcell.ModNone))
+	if app.ctxMenuItems[presetRow].hint != "medium" {
+		t.Fatalf("expected effort low->medium, got %q", app.ctxMenuItems[presetRow].hint)
+	}
+	app.handleMouse(tcell.NewEventMouse(bx+2, by+1+presetRow, tcell.Button3, tcell.ModNone))
+	if app.ctxMenuItems[presetRow].hint != "high" {
+		t.Fatalf("expected effort medium->high, got %q", app.ctxMenuItems[presetRow].hint)
+	}
 }

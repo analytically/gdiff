@@ -31,11 +31,12 @@ type menuSpec struct {
 }
 
 type menuItem struct {
-	label     string
-	hint      string
-	checked   *bool
-	separator bool
-	action    func(*App) bool // returns true to quit
+	label        string
+	hint         string
+	checked      *bool
+	separator    bool
+	action       func(*App) bool // returns true to quit
+	onRightClick func(*App) string // optional: returns updated hint on right-click
 }
 
 const topBodyY = 2 // row 0 = menu bar, row 1 = hairline divider

@@ -9,11 +9,25 @@ import (
 	"github.com/analytically/gdiff/core/config"
 )
 
+func nextPresetEffort(cur string) string {
+	switch strings.ToLower(strings.TrimSpace(cur)) {
+	case "low":
+		return "medium"
+	case "medium":
+		return "high"
+	default:
+		return "low"
+	}
+}
+
 func (a *App) reviewPresetsForScope(scope string) []config.ReviewPreset {
 	cfg := config.Load(a.opts.RepoDir)
 	all := cfg.EffectiveReviewPresets()
 	out := make([]config.ReviewPreset, 0, len(all))
 	for _, p := range all {
+		if ov, ok := a.presetEffortOverrides[p.ID]; ok && ov != "" {
+			p.Effort = ov
+		}
 		ps := strings.ToLower(strings.TrimSpace(p.Scope))
 		if ps == "" || ps == "both" || ps == scope {
 			out = append(out, p)
