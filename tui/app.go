@@ -187,6 +187,8 @@ type App struct {
 	linkHits            []linkHit
 	fileActionHits      []fileActionHit
 	fileBarHits         []fileBarHit
+	ghRepoBaseChecked   bool
+	ghRepoBase          string
 	blameHits           []blameHit
 	ctxMenuOpen         bool
 	ctxMenuX            int
@@ -2485,8 +2487,14 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			return
 		}
 	}
-	// Allow drag-selecting text inside the pinned commit header card.
+	// Allow clicking links (e.g. #3134 issue refs) or drag-selecting text inside the pinned commit header card.
 	if btns&tcell.Button1 != 0 && mx >= diffX && mx < diffX+diffW && my >= topBodyY && my < diffTop {
+		for _, lh := range a.linkHits {
+			if lh.y == my && mx >= lh.startX && mx < lh.endX {
+				a.openLink(lh.url)
+				return
+			}
+		}
 		if a.startSelection(mx, my) {
 			return
 		}

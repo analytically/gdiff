@@ -532,6 +532,7 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 						drawTextEllipRight(a.screen, contentL, ry, subjEnd, head, st.Foreground(a.theme.HeaderFG).Bold(true))
 					}
 					a.recordCodeRow(ry, contentL, subjEnd-contentL, selSideUnified, head, 0)
+					a.registerIssueLinks(contentL, ry, subjEnd, head)
 				}
 			} else if subjEnd > x+6 {
 				sx := drawText(a.screen, x+2, ry, subjEnd, " ", st)
@@ -592,6 +593,7 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 			}
 			drawTextEllipRight(a.screen, contentL, ry, contentR, lines[i], st)
 			a.recordCodeRow(ry, contentL, contentR-contentL, selSideUnified, lines[i], 0)
+			a.registerIssueLinks(contentL, ry, contentR, lines[i])
 		}
 		drawn++
 	}

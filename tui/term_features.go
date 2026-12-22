@@ -373,6 +373,11 @@ func (a *App) cursorShapeAt(mx, my int, btns tcell.ButtonMask) string {
 	}
 
 	// Right diff pane.
+	for _, lh := range a.linkHits {
+		if lh.y == my && mx >= lh.startX && mx < lh.endX {
+			return mouseCursorPointer
+		}
+	}
 	if a.showCommitsSidebar && a.commitMeta != nil && a.commitHdrBox[2] > 0 && a.commitHdrBox[3] > 0 {
 		bx, by, bw, bh := a.commitHdrBox[0], a.commitHdrBox[1], a.commitHdrBox[2], a.commitHdrBox[3]
 		if my == by+bh-1 && mx >= bx && mx < bx+bw {
