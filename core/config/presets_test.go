@@ -26,8 +26,8 @@ func TestDefaultAndMergeReviewPresets(t *testing.T) {
 			}
 		case "tests":
 			hasTests = true
-			if p.Effort != "medium" {
-				t.Fatalf("expected tests preset effort=medium, got %+v", p)
+			if p.Effort != "high" {
+				t.Fatalf("expected tests preset effort=high, got %+v", p)
 			}
 		case "rereview":
 			hasReReview = true

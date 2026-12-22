@@ -37,8 +37,8 @@ func DefaultReviewPresets() []ReviewPreset {
 			ID:     "tests",
 			Label:  "Add missing tests",
 			Scope:  "both",
-			Effort: "medium",
-			Prompt: "Identify uncovered behavior and write focused unit tests for it.",
+			Effort: "high",
+			Prompt: "Identify uncovered behavior, add focused tests (preferably in existing test files), and report the measured coverage increment before and after.",
 		},
 		{
 			ID:     "rereview",
