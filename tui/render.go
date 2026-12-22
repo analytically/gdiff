@@ -2125,7 +2125,7 @@ func (a *App) drawHelpOverlay(w, h int) {
 			{"j k / ↑ ↓", "Scroll line"},
 			{"d u / Space", "Half / full page"},
 			{"g / G", "Top / bottom"},
-			{"[  ]", "Prev / next hunk"},
+			{"[  ]", "Prev / next chunk"},
 			{",  .", "Prev / next file"},
 			{"{  }", "Prev / next note"},
 			{"h l / ← →", "Horizontal scroll"},
@@ -2135,10 +2135,10 @@ func (a *App) drawHelpOverlay(w, h int) {
 	searchSec := helpSection{
 		title: "Search & Filter",
 		entries: []helpEntry{
-			{"/  Ctrl-F", "Ripgrep search"},
+			{"/  Ctrl-F", "Search (filter in sidebar)"},
 			{"Tab  ← →", "Modified / repo scope"},
 			{"n  N", "Next / prev match"},
-			{"f", "Live filter file tree"},
+			{"f", "Live filter sidebar"},
 			{"Ctrl-U / Esc", "Clear / close bar"},
 		},
 	}
@@ -2164,7 +2164,9 @@ func (a *App) drawHelpOverlay(w, h int) {
 			{"y  Y", "Copy path / review pack"},
 			{"o  p", "Send commit / pointer"},
 			{"c  i", "Agent bar / inline note"},
+			{"↵ / S-↵", "Send / pick agent (bar)"},
 			{"A  R", "Approve / copy rebase"},
+			{"Alt+V/N/A/T", "Open top menus"},
 			{":  F10", "Command palette / menu"},
 			{"r", "Refresh diff"},
 			{"?  Esc", "Close help"},
@@ -2284,9 +2286,9 @@ func (a *App) drawHelpOverlay(w, h int) {
 	}
 
 	if boxH > 6 {
-		mouseBar := "Mouse: drag scrollbar (Ctrl+drag fine) · click ⇡↕⇣ expand · ⧉ copy · click links"
+		mouseBar := "Mouse: right-click · ⌄ fold · dbl-click blame/↔/↕ · scrollbar (Ctrl+drag fine)"
 		if utf8.RuneCountInString(mouseBar) > boxW-4 {
-			mouseBar = "Mouse: drag scrollbar (Ctrl fine) · ⇡↕⇣ expand · ⧉ copy · links"
+			mouseBar = "Mouse: right-click · ⌄ fold · dbl-click blame · scrollbar (Ctrl+drag fine)"
 		}
 		drawText(a.screen, bx+2, by+boxH-2, bx+boxW-2, mouseBar, mutedSt)
 	}
