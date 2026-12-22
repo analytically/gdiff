@@ -207,7 +207,8 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 		}})
 	}
 	if loc := a.selectedLocationLabel(); loc != "" {
-		items = append(items, menuItem{label: fmt.Sprintf("Copy link to %s", loc), action: func(a *App) bool {
+		disp := ellipsizeLeft(loc, 30)
+		items = append(items, menuItem{label: fmt.Sprintf("Copy link to %s", disp), action: func(a *App) bool {
 			_ = copyToClipboard(loc)
 			a.statusMsg = "copied " + loc
 			return false
