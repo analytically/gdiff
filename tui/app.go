@@ -2351,6 +2351,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			a.draggingScrollbar = false
 		} else {
 			if maxScr > 0 && bodyH > 2 {
+				a.stopMomentum()
 				if ev.Modifiers()&(tcell.ModCtrl|tcell.ModShift) != 0 {
 					// Fine-scrub mode: Ctrl+drag (or Shift+drag where forwarded) scrolls by half-page steps per row.
 					dy := my - a.scrollbarLastY
@@ -2394,8 +2395,14 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	// Click vertical scrollbar thumb to start dragging, or track to jump and drag.
 	if btns&tcell.Button1 != 0 && mx == sbX && my >= diffTop && my < diffEnd && maxScr > 0 && bodyH > 2 {
 		a.commitPromptFocused = false
-		thumbPos, thumbH, _ := scrollbarMetrics(bodyH, total, a.scrollY)
+		a.stopMomentum()
+		_, thumbH, _ := scrollbarMetrics(bodyH, total, a.scrollY)
 		maxScroll := a.maxDiffScroll(bodyH)
+		clampedY := min(max(0, a.scrollY), maxScroll)
+		thumbPos := 0
+		if maxScroll > 0 && bodyH > thumbH {
+			thumbPos = (clampedY * (bodyH - thumbH)) / maxScroll
+		}
 		a.draggingScrollbar = true
 		a.scrollbarLastY = my
 		relY := my - diffTop

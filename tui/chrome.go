@@ -850,7 +850,8 @@ var lowerEighths = [8]rune{'█', '▇', '▆', '▅', '▄', '▃', '▂', '▁
 
 func (a *App) drawScrollbar(x, y, h int) {
 	total := a.totalStreamRows()
-	if h <= 2 || total <= h {
+	maxScroll := a.maxDiffScroll(h)
+	if h <= 2 || maxScroll <= 0 {
 		return
 	}
 	bg := a.codeSurface(a.theme.BG)
@@ -862,7 +863,6 @@ func (a *App) drawScrollbar(x, y, h int) {
 	thumbSt := tcell.StyleDefault.Background(bg).Foreground(thumbFG)
 
 	_, thumbH, _ := scrollbarMetrics(h, total, a.scrollY)
-	maxScroll := a.maxDiffScroll(h)
 	clampedY := min(max(0, a.scrollY), maxScroll)
 	// Use 8x sub-cell resolution for smooth thumb motion when BG is opaque.
 	if bg != tcell.ColorDefault && maxScroll > 0 && h > thumbH {

@@ -353,6 +353,16 @@ func (a *App) handleContextMenuMouse(ev *tcell.EventMouse) bool {
 		}
 		return false
 	}
+	if btns&tcell.WheelUp != 0 || btns&tcell.WheelDown != 0 {
+		if inside {
+			delta := 1
+			if btns&tcell.WheelUp != 0 {
+				delta = -1
+			}
+			a.stepContextMenuCursor(delta)
+		}
+		return false
+	}
 	if btns&tcell.Button2 != 0 || btns&tcell.Button3 != 0 {
 		a.openContextMenu(mx, my)
 		return false
