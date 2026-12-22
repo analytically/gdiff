@@ -244,6 +244,7 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 	a.linkHits = a.linkHits[:0]
 	a.fileActionHits = a.fileActionHits[:0]
 	a.fileBarHits = a.fileBarHits[:0]
+	a.blameHits = a.blameHits[:0]
 	a.codeRows = a.codeRows[:0]
 	pngPreviewShown := false
 	for drawn < h && streamRowIdx < a.layout.totalRows {

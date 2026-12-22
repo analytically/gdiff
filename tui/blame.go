@@ -220,6 +220,14 @@ func (a *App) drawBlameCell(x, y, maxX int, slot *fileSlot, ln changeset.DiffLin
 	authSt := baseSt.Foreground(a.blameAuthorColor(b.Hash))
 	author := truncateBlameAuthor(b.Author, 10)
 	drawText(a.screen, x, y, x+10, author, authSt)
+	if b.Author != "" {
+		a.blameHits = append(a.blameHits, blameHit{
+			y:      y,
+			startX: x,
+			endX:   x + 10,
+			author: b.Author,
+		})
+	}
 	age := b.Age
 	if b.Time > 0 && b.Author != "uncommitted" {
 		age = git.CompactAge(a.currentNow().Unix() - b.Time)

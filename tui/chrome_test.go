@@ -1987,3 +1987,52 @@ func containsAll(s string, subs ...string) bool {
 	}
 	return true
 }
+
+func TestMaxDiffScrollExcludesTrailingFileGap(t *testing.T) {
+	app := New(changeset.Options{
+		Mode:    changeset.ModeUnified,
+		FileGap: 1,
+	})
+	app.layout.totalRows = 40
+	if got := app.maxDiffScroll(10); got != 29 {
+		t.Fatalf("expected maxDiffScroll(10) = 29 (excluding trailing fileGap=1), got %d", got)
+	}
+}
+
+func TestDoubleClickBlameAuthorCopiesFullName(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	sim.SetSize(120, 24)
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		LineNumbers: true,
+		Blame:       true,
+	})
+	app.screen = sim
+	app.width, app.height = 120, 24
+	patch := []byte(`diff --git a/a.go b/a.go
+--- a/a.go
++++ b/a.go
+@@ -1,1 +1,1 @@
+-old
++new
+`)
+	e := changeset.FileEntry{Index: 0, Path: "a.go", Status: changeset.StatusModified, Added: 1, Deleted: 1}
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, diff.ParseSingleFile(patch, e))
+	app.slots[0].blame = map[int]changeset.BlameLine{
+		1: {Hash: "abcdef12", Author: "Alexandria Bartholomew", Age: "2d"},
+	}
+	app.render()
+	if len(app.blameHits) == 0 {
+		t.Fatalf("expected blameHits populated when blame is enabled")
+	}
+	bh := app.blameHits[0]
+	app.handleMouse(tcell.NewEventMouse(bh.startX+1, bh.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(bh.startX+1, bh.y, tcell.Button1, tcell.ModNone))
+	if app.statusMsg != "copied Alexandria Bartholomew" {
+		t.Fatalf("expected full author copied status, got %q", app.statusMsg)
+	}
+}

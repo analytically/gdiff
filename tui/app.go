@@ -187,6 +187,10 @@ type App struct {
 	linkHits            []linkHit
 	fileActionHits      []fileActionHit
 	fileBarHits         []fileBarHit
+	blameHits           []blameHit
+	lastBlameClickTime  time.Time
+	lastBlameClickY     int
+	lastBlameClickAuth  string
 	lastFileClickTime   time.Time
 	lastFileClickIdx    int
 	lastFileClickArea   byte
@@ -1220,7 +1224,11 @@ func (a *App) activeFileIdx() int {
 }
 
 func (a *App) maxDiffScroll(bodyH int) int {
-	maxScroll := a.totalStreamRows() - bodyH
+	trailGap := a.layout.fileGap
+	if trailGap < 0 {
+		trailGap = 1
+	}
+	maxScroll := a.totalStreamRows() - trailGap - bodyH
 	if len(a.layout.offsets) > 1 {
 		lastFileTop := a.streamCommitHeaderHeight() + a.layout.offsets[len(a.layout.offsets)-1]
 		if lastFileTop > maxScroll {
@@ -1230,7 +1238,7 @@ func (a *App) maxDiffScroll(bodyH int) int {
 	if a.opts.Wrap || len(a.notes) > 0 {
 		// Soft-wrapped lines and inline note cards can expand 1 stream row across
 		// many screen rows; allow scrolling down to the final stream row.
-		if lastRow := a.totalStreamRows() - 1; lastRow > maxScroll {
+		if lastRow := a.totalStreamRows() - 1 - trailGap; lastRow > maxScroll {
 			maxScroll = lastRow
 		}
 	}
@@ -2456,6 +2464,24 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 				return
 			}
 		}
+		for _, bh := range a.blameHits {
+			if bh.y == my && mx >= bh.startX && mx < bh.endX {
+				now := time.Now()
+				if !a.lastBlameClickTime.IsZero() &&
+					a.lastBlameClickY == my &&
+					a.lastBlameClickAuth == bh.author &&
+					now.Sub(a.lastBlameClickTime) <= doubleClickMaxGap {
+					a.lastBlameClickTime = time.Time{}
+					_ = copyToClipboard(bh.author)
+					a.statusMsg = "copied " + bh.author
+				} else {
+					a.lastBlameClickTime = now
+					a.lastBlameClickY = my
+					a.lastBlameClickAuth = bh.author
+				}
+				return
+			}
+		}
 		for _, gh := range a.gapHits {
 			if gh.y == my {
 				a.toggleSpecificGapAction(a.runCtx, gh.fileIdx, gh.hunkIdx, gh.action)
@@ -2954,6 +2980,13 @@ const (
 	fileActExpand
 	fileActCollapse
 )
+
+type blameHit struct {
+	y      int
+	startX int
+	endX   int
+	author string
+}
 
 type fileActionHit struct {
 	y       int
