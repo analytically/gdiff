@@ -1140,6 +1140,17 @@ func TestIncrementalGapExpandDownAndUp(t *testing.T) {
 	if len(app.gapHits) < 2 || app.gapHits[0].action != gapActDown || app.gapHits[1].action != gapActUp {
 		t.Fatalf("expected dual ⇣/⇡ middle gap buttons for 50-line gap, got %+v", app.gapHits)
 	}
+	// The large-gap ⇡ row also offers an inline ↕ (expand all) button beside @@.
+	var inlineAll gapHit
+	for _, gh := range app.gapHits {
+		if gh.action == gapActAll && gh.endX > gh.startX {
+			inlineAll = gh
+			break
+		}
+	}
+	if inlineAll.endX <= inlineAll.startX {
+		t.Fatalf("expected inline ↕ (gapActAll) button on large-gap ⇡ row, got %+v", app.gapHits)
+	}
 
 	// Click ⇣ -> expands 20 lines down (lines 2..21), 30 remaining (still dual buttons).
 	app.handleMouse(tcell.NewEventMouse(4, app.gapHits[0].y, tcell.Button1, tcell.ModNone))

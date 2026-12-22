@@ -2810,11 +2810,26 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 				return
 			}
 		}
-		for _, gh := range a.gapHits {
-			if gh.y == my {
-				a.toggleSpecificGapAction(a.runCtx, gh.fileIdx, gh.hunkIdx, gh.action)
-				return
+		var fallbackGap *gapHit
+		for i := range a.gapHits {
+			gh := &a.gapHits[i]
+			if gh.y != my {
+				continue
 			}
+			if gh.endX > gh.startX {
+				if mx >= gh.startX && mx < gh.endX {
+					a.toggleSpecificGapAction(a.runCtx, gh.fileIdx, gh.hunkIdx, gh.action)
+					return
+				}
+				continue
+			}
+			if fallbackGap == nil {
+				fallbackGap = gh
+			}
+		}
+		if fallbackGap != nil {
+			a.toggleSpecificGapAction(a.runCtx, fallbackGap.fileIdx, fallbackGap.hunkIdx, fallbackGap.action)
+			return
 		}
 		// Double-click a +/- gutter sign to select the entire contiguous addition/deletion block.
 		if a.selectSignBlockAt(mx, my, time.Now()) {
@@ -3471,6 +3486,8 @@ func (a *App) toggleAllContextInFile(ctx context.Context, fi int) {
 
 type gapHit struct {
 	y       int
+	startX  int
+	endX    int
 	fileIdx int
 	hunkIdx int
 	action  gapAction
