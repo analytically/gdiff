@@ -792,6 +792,11 @@ func TestFileBarCopyAndExpandAllButtons(t *testing.T) {
 	if !strings.Contains(readSimScreen(sim, 100, 26), "› M demo.go") {
 		t.Fatalf("expected collapsed chevron glyph '› M demo.go'")
 	}
+	for _, h := range app.fileActionHits {
+		if h.action == fileActExpand {
+			t.Fatalf("expected expand-all button hidden while file is collapsed, got %+v", app.fileActionHits)
+		}
+	}
 	// Click chevron again -> expands the file back.
 	chevHit = app.fileActionHits[0]
 	app.handleMouse(tcell.NewEventMouse(chevHit.startX+1, chevHit.y, tcell.Button1, tcell.ModNone))
@@ -1255,6 +1260,21 @@ func TestIndependentTransparentSidebarAndCode(t *testing.T) {
 	_, _, codeSt2, _ := sim.GetContent(80, 10)
 	if _, bg, _ := codeSt2.Decompose(); bg != tcell.ColorDefault {
 		t.Fatalf("expected transparent code BG (ColorDefault), got %v", bg)
+	}
+
+	// Command palette "View: Toggle transparent all" must sync all three flags together.
+	app.opts.TransparentBG = true
+	app.opts.TransparentSidebar = true
+	app.opts.TransparentCode = true
+	for _, item := range app.paletteCommands() {
+		if item.label == "View: Toggle transparent all" {
+			item.action(app)
+			break
+		}
+	}
+	if app.opts.TransparentBG || app.opts.TransparentSidebar || app.opts.TransparentCode {
+		t.Fatalf("expected command palette toggle to clear all transparency flags, got bg=%v sidebar=%v code=%v",
+			app.opts.TransparentBG, app.opts.TransparentSidebar, app.opts.TransparentCode)
 	}
 }
 

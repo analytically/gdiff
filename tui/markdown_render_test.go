@@ -481,4 +481,16 @@ func TestMarkdownMidFenceHunkRendersTrailingInlineCode(t *testing.T) {
 	if strings.Contains(got[3].text, "`") || !strings.Contains(got[3].text, "• Fixed nth for CTRL-R") {
 		t.Fatalf("expected rendered bullet + inline code on line 3, got %q", got[3].text)
 	}
+
+	// Negative case: a hunk opening a tagged fence (```go) with no closing marker
+	// must stay in code mode instead of treating the opening marker as a closer.
+	tagged := []string{
+		"```go",
+		"- not a bullet",
+		"x := `raw`",
+	}
+	gotTagged := renderMarkdownStream(tagged, pal, nil)
+	if strings.Contains(gotTagged[1].text, "•") || !strings.Contains(gotTagged[2].text, "`raw`") {
+		t.Fatalf("expected tagged opening fence to keep subsequent lines as raw code, got %+v", gotTagged)
+	}
 }
