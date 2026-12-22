@@ -123,6 +123,9 @@ func (a *App) render() {
 	if a.showSearchModal {
 		a.drawSearchModal(w, h)
 	}
+	if a.peekOpen {
+		a.drawFilePeekOverlay(w, h)
+	}
 	if a.showAgentPicker {
 		a.drawAgentPicker(w, h)
 	}

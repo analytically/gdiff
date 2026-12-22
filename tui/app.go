@@ -154,6 +154,14 @@ type App struct {
 	searchBackend         string
 	searchSeq             uint64
 	searchCancel          context.CancelFunc
+	peekOpen              bool
+	peekFile              string
+	peekLine              int
+	peekLines             []string
+	peekScroll            int
+	peekScrollX           int
+	peekBox               [4]int
+	peekCache             map[string][]string
 	activeMenu            menuID
 	menuCursor            int
 	menuScroll            int
@@ -1509,6 +1517,9 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 		return false
 	}
 
+	if a.peekOpen {
+		return a.handlePeekKey(ev)
+	}
 	if a.showSearchModal {
 		return a.handleSearchModalKey(ctx, ev)
 	}
@@ -2237,6 +2248,9 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		return
 	}
 	if a.handleAgentPickerMouse(a.runCtx, mx, my, btns) {
+		return
+	}
+	if a.handlePeekMouse(mx, my, btns) {
 		return
 	}
 	if a.handleSearchMouse(mx, my, btns) {

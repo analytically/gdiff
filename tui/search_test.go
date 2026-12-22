@@ -2,6 +2,8 @@ package tui
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -127,5 +129,87 @@ func TestSearchModalRenderAndJump(t *testing.T) {
 	app.handleMouse(tcell.NewEventMouse(0, 0, tcell.Button1, tcell.ModNone))
 	if app.showSearchModal {
 		t.Fatal("expected clicking outside modal to close it")
+	}
+}
+
+func TestSearchRepoPreviewAndFilePeekOverlay(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "pkg")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var content strings.Builder
+	for i := 1; i <= 30; i++ {
+		if i == 15 {
+			content.WriteString("func NeedleTarget() int { return 42 }\n")
+		} else {
+			content.WriteString("var filler = 1\n")
+		}
+	}
+	if err := os.WriteFile(filepath.Join(sub, "other.go"), []byte(content.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(130, 30)
+
+	app := New(changeset.Options{
+		RepoDir:     dir,
+		Mode:        changeset.ModeUnified,
+		LineNumbers: true,
+		Theme:       "tokyo-night",
+	})
+	app.screen = sim
+	app.width, app.height = 130, 30
+
+	// Path traversal must be rejected.
+	if _, err := app.loadRepoFileLines("../outside.go"); err == nil {
+		t.Fatal("expected loadRepoFileLines to reject path traversal")
+	}
+
+	// Open search modal in repo scope with a match not in the diff.
+	app.showSearchModal = true
+	app.searchScope = search.ScopeRepo
+	app.searchBuf = "NeedleTarget"
+	app.searchMatches = []search.Match{
+		{File: "pkg/other.go", Line: 15, Col: 6, Text: "func NeedleTarget() int { return 42 }", Modified: false},
+	}
+	app.render()
+	modalFrame := readSimScreen(sim, 130, 30)
+	if !strings.Contains(modalFrame, "pkg/other.go:15") || !strings.Contains(modalFrame, "filler") {
+		t.Fatalf("expected live preview pane with surrounding context inside search modal, got:\n%s", modalFrame)
+	}
+
+	// Enter opens the full read-only peek overlay centered on line 15.
+	app.handleSearchModalKey(context.Background(), tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
+	if app.showSearchModal || !app.peekOpen {
+		t.Fatalf("expected search modal closed and peek overlay opened, search=%v peek=%v", app.showSearchModal, app.peekOpen)
+	}
+	if app.peekLine != 15 || app.peekScroll == 0 {
+		t.Fatalf("expected peek centered near line 15, got line=%d scroll=%d", app.peekLine, app.peekScroll)
+	}
+	app.render()
+	peekFrame := readSimScreen(sim, 130, 30)
+	if !strings.Contains(peekFrame, "not in diff") || !strings.Contains(peekFrame, "NeedleTarget") || !strings.Contains(peekFrame, "$EDITOR") {
+		t.Fatalf("expected read-only peek overlay rendered, got:\n%s", peekFrame)
+	}
+
+	// 'y' copies path:line, wheel scrolls, 'q' closes back to diff.
+	app.handlePeekKey(tcell.NewEventKey(tcell.KeyRune, 'y', tcell.ModNone))
+	if app.statusMsg != "copied pkg/other.go:15" {
+		t.Fatalf("unexpected copy status: %q", app.statusMsg)
+	}
+	prevScroll := app.peekScroll
+	app.handlePeekMouse(app.peekBox[0]+4, app.peekBox[1]+5, tcell.WheelDown)
+	if app.peekScroll <= prevScroll {
+		t.Fatalf("expected wheel down to scroll peek overlay, prev=%d cur=%d", prevScroll, app.peekScroll)
+	}
+	app.handlePeekKey(tcell.NewEventKey(tcell.KeyRune, 'q', tcell.ModNone))
+	if app.peekOpen {
+		t.Fatal("expected 'q' to close peek overlay")
 	}
 }

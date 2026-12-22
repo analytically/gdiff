@@ -261,6 +261,9 @@ func (a *App) jumpToSearchMatch() {
 	}
 	ptr := fmt.Sprintf("%s:%d", m.File, m.Line)
 	_ = copyToClipboard(ptr)
+	if a.openFilePeek(m.File, m.Line) {
+		return
+	}
 	a.statusMsg = fmt.Sprintf("repo match %s (not in diff — copied)", ptr)
 }
 
@@ -355,8 +358,11 @@ func windowSnippet(snippet, query string, maxW int) string {
 }
 
 func (a *App) drawSearchModal(w, h int) {
+	showPreview := w >= 100 && len(a.searchMatches) > 0 && a.opts.RepoDir != ""
 	boxW := 116
-	if boxW > w-6 {
+	if showPreview {
+		boxW = min(w-4, 152)
+	} else if boxW > w-6 {
 		boxW = w - 6
 	}
 	if boxW < 40 {
@@ -380,6 +386,20 @@ func (a *App) drawSearchModal(w, h int) {
 	}
 	bx := (w - boxW) / 2
 	by := max(1, (h-boxH)/3)
+	listW := boxW
+	prevX, prevW := 0, 0
+	if showPreview {
+		listW = (boxW * 52) / 100
+		if listW < 44 {
+			listW = 44
+		}
+		prevX = bx + listW
+		prevW = bx + boxW - 1 - prevX
+		if prevW < 28 {
+			showPreview = false
+			listW = boxW
+		}
+	}
 
 	rows, fileCount := buildSearchDisplayRows(a.searchMatches)
 	// Map active match index to its display row (keeping its parent header visible).
@@ -474,7 +494,14 @@ func (a *App) drawSearchModal(w, h int) {
 		a.screen.SetContent(ix, by+2, '█', nil, bg.Foreground(a.theme.Accent))
 	}
 
-	// Grouped results.
+	// Grouped results (left pane when live preview is active).
+	listRight := bx + listW - 1
+	if showPreview {
+		listRight = prevX - 1
+		for r := 0; r < maxItems; r++ {
+			a.screen.SetContent(prevX-1, by+4+r, '│', nil, sepSt)
+		}
+	}
 	q := strings.TrimSpace(a.searchBuf)
 	for i := 0; i < maxItems; i++ {
 		ri := a.searchScroll + i
@@ -488,9 +515,9 @@ func (a *App) drawSearchModal(w, h int) {
 			hSt := bg
 			x := bx + 2
 			if dr.modified {
-				x = drawText(a.screen, x, ry, bx+boxW-2, "● ", hSt.Foreground(a.theme.AddFG))
+				x = drawText(a.screen, x, ry, listRight, "● ", hSt.Foreground(a.theme.AddFG))
 			} else {
-				x = drawText(a.screen, x, ry, bx+boxW-2, "  ", hSt)
+				x = drawText(a.screen, x, ry, listRight, "  ", hSt)
 			}
 			var hitTag string
 			if dr.hits == 1 {
@@ -498,9 +525,9 @@ func (a *App) drawSearchModal(w, h int) {
 			} else {
 				hitTag = fmt.Sprintf("%d hits", dr.hits)
 			}
-			maxPath := (bx + boxW - 2) - x - len(hitTag) - 2
+			maxPath := listRight - x - len(hitTag) - 2
 			drawText(a.screen, x, ry, x+maxPath, ellipsizeLeft(dr.file, maxPath), hSt.Foreground(a.theme.Accent).Bold(true))
-			drawText(a.screen, bx+boxW-2-len(hitTag), ry, bx+boxW-2, hitTag, hSt.Foreground(a.theme.Muted))
+			drawText(a.screen, listRight-len(hitTag), ry, listRight, hitTag, hSt.Foreground(a.theme.Muted))
 			continue
 		}
 
@@ -510,7 +537,7 @@ func (a *App) drawSearchModal(w, h int) {
 		st := bg
 		if selected {
 			st = tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.FG)
-			fillRow(a.screen, bx+1, ry, boxW-2, st)
+			fillRow(a.screen, bx+1, ry, listRight-(bx+1), st)
 			a.screen.SetContent(bx+1, ry, '▎', nil, st.Foreground(a.theme.Accent).Bold(true))
 		}
 		lnStr := fmt.Sprintf("%5d", m.Line)
@@ -518,28 +545,45 @@ func (a *App) drawSearchModal(w, h int) {
 		if selected {
 			lnSt = st.Foreground(a.theme.Accent).Bold(true)
 		}
-		x := drawText(a.screen, bx+3, ry, bx+boxW-2, lnStr+"  ", lnSt)
-		availW := (bx + boxW - 2) - x
+		x := drawText(a.screen, bx+3, ry, listRight, lnStr+"  ", lnSt)
+		availW := listRight - x
 		rawSnippet := strings.TrimSpace(m.Text)
 		snippet := windowSnippet(rawSnippet, q, availW)
 		if q != "" {
 			matches := findAllCaseInsensitive(snippet, q)
 			pos := 0
 			for _, sp := range matches {
-				if x >= bx+boxW-2 {
+				if x >= listRight {
 					break
 				}
 				if sp.Start > pos {
-					x = drawText(a.screen, x, ry, bx+boxW-2, snippet[pos:sp.Start], st)
+					x = drawText(a.screen, x, ry, listRight, snippet[pos:sp.Start], st)
 				}
-				x = drawText(a.screen, x, ry, bx+boxW-2, snippet[sp.Start:sp.End], st.Background(a.theme.SearchBG).Foreground(a.theme.SearchFG).Bold(true))
+				x = drawText(a.screen, x, ry, listRight, snippet[sp.Start:sp.End], st.Background(a.theme.SearchBG).Foreground(a.theme.SearchFG).Bold(true))
 				pos = sp.End
 			}
-			if pos < len(snippet) && x < bx+boxW-2 {
-				drawText(a.screen, x, ry, bx+boxW-2, snippet[pos:], st)
+			if pos < len(snippet) && x < listRight {
+				drawText(a.screen, x, ry, listRight, snippet[pos:], st)
 			}
 		} else {
-			drawText(a.screen, x, ry, bx+boxW-2, snippet, st)
+			drawText(a.screen, x, ry, listRight, snippet, st)
+		}
+	}
+	if showPreview && a.searchCursor >= 0 && a.searchCursor < len(a.searchMatches) {
+		pm := a.searchMatches[a.searchCursor]
+		hdrLbl := fmt.Sprintf("%s:%d", pm.File, pm.Line)
+		drawText(a.screen, prevX+1, by+4, prevX+prevW, ellipsizeLeft(hdrLbl, prevW-2), bg.Foreground(a.theme.Accent).Bold(true))
+		if maxItems > 1 {
+			if pLines, err := a.loadRepoFileLines(pm.File); err == nil {
+				pH := maxItems - 1
+				pStart := max(0, pm.Line-1-pH/2)
+				if maxP := max(0, len(pLines)-pH); pStart > maxP {
+					pStart = maxP
+				}
+				a.drawPeekCodeSlice(prevX, by+5, prevW, pH, pm.File, pLines, pm.Line, pStart, 0, bg)
+			} else {
+				drawText(a.screen, prevX+1, by+5, prevX+prevW, "(preview unavailable)", bg.Foreground(a.theme.Muted))
+			}
 		}
 	}
 	if len(rows) == 0 {
