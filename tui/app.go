@@ -188,6 +188,12 @@ type App struct {
 	fileActionHits      []fileActionHit
 	fileBarHits         []fileBarHit
 	blameHits           []blameHit
+	ctxMenuOpen         bool
+	ctxMenuX            int
+	ctxMenuY            int
+	ctxMenuItems        []menuItem
+	ctxMenuCursor       int
+	ctxMenuBox          [4]int
 	lastBlameClickTime  time.Time
 	lastBlameClickY     int
 	lastBlameClickAuth  string
@@ -1477,6 +1483,9 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 		return false
 	}
 
+	if a.ctxMenuOpen {
+		return a.handleContextMenuKey(ev)
+	}
 	if a.activeMenu != menuNone {
 		items := a.menuItems(a.activeMenu)
 		switch ev.Key() {
@@ -2088,6 +2097,14 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			a.nudgeMarquee(4)
 			return
 		}
+	}
+	if a.ctxMenuOpen {
+		a.handleContextMenuMouse(ev)
+		return
+	}
+	if btns&tcell.Button2 != 0 || btns&tcell.Button3 != 0 {
+		a.openContextMenu(mx, my)
+		return
 	}
 	// Route mouse wheel inside an open dropdown menu (and swallow wheel outside it)
 	// so scrolling with a menu open never moves the diff behind it.

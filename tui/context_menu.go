@@ -1,0 +1,375 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/analytically/gdiff/vcs/reviewlog"
+	"github.com/gdamore/tcell/v2"
+)
+
+func (a *App) closeContextMenu() {
+	a.ctxMenuOpen = false
+	a.ctxMenuItems = nil
+	a.ctxMenuBox = [4]int{}
+}
+
+func (a *App) openContextMenu(mx, my int) {
+	items := a.buildContextMenuItems(mx, my)
+	if len(items) == 0 {
+		return
+	}
+	a.activeMenu = menuNone
+	a.ctxMenuOpen = true
+	a.ctxMenuItems = items
+	a.ctxMenuX = mx
+	a.ctxMenuY = my
+	a.ctxMenuCursor = 0
+	for i, it := range items {
+		if !it.separator {
+			a.ctxMenuCursor = i
+			break
+		}
+	}
+}
+
+func (a *App) buildContextMenuItems(mx, my int) []menuItem {
+	sw := a.sidebarWidth()
+	inSidebar := sw > 0 && mx < sw
+
+	// 1. Commit sidebar card
+	if inSidebar && a.showCommitsSidebar {
+		for _, ch := range a.commitHits {
+			if my >= ch.startY && my < ch.endY && ch.idx >= 0 && ch.idx < len(a.commits) {
+				if ch.idx != a.commitsCursor {
+					a.selectCommit(ch.idx)
+				}
+				c := a.commits[ch.idx]
+				return []menuItem{
+					{label: "Copy SHA (" + c.Short + ")", action: func(a *App) bool {
+						_ = copyToClipboard(c.Hash)
+						a.statusMsg = "copied " + c.Short
+						return false
+					}},
+					{label: "Copy subject", action: func(a *App) bool {
+						_ = copyToClipboard(c.Subject)
+						a.statusMsg = "copied subject"
+						return false
+					}},
+					{separator: true},
+					{label: "Copy review pack", hint: "Y", action: func(a *App) bool {
+						a.copyCommitForAgent(a.runCtx)
+						return false
+					}},
+					{label: "Copy rebase cmd", hint: "R", action: func(a *App) bool {
+						if a.commitMeta != nil {
+							_ = copyToClipboard(a.commitMeta.RebaseCommand())
+							a.statusMsg = "copied rebase cmd"
+						}
+						return false
+					}},
+					{separator: true},
+					{label: "Send commit to agent", hint: "o", action: func(a *App) bool {
+						a.openAgentPicker(a.runCtx, sendKindCommit)
+						return false
+					}},
+					{label: "Approve commit", hint: "A", action: func(a *App) bool {
+						if a.commitMeta != nil && a.reviews != nil {
+							branch := reviewlog.CurrentBranch(a.runCtx, a.opts.RepoDir)
+							a.reviews.Approve(a.commitMeta.Hash, a.commitMeta.Short, a.commitMeta.Subject, a.commitMeta.Body, branch)
+							a.statusMsg = "approved " + a.commitMeta.Short
+						}
+						return false
+					}},
+				}
+			}
+		}
+	}
+
+	// 2. File header bar
+	for _, fbh := range a.fileBarHits {
+		if fbh.y == my && mx >= fbh.startX && mx < fbh.endX && fbh.fileIdx >= 0 && fbh.fileIdx < len(a.slots) {
+			idx := fbh.fileIdx
+			p := a.slots[idx].entry.Path
+			collapseLabel := "Collapse file"
+			if a.slots[idx].collapsed {
+				collapseLabel = "Expand file"
+			}
+			return []menuItem{
+				{label: "Copy path", action: func(a *App) bool {
+					_ = copyToClipboard(p)
+					a.statusMsg = "copied " + p
+					return false
+				}},
+				{label: collapseLabel, action: func(a *App) bool {
+					a.slots[idx].collapsed = !a.slots[idx].collapsed
+					a.layout.updateFile(a.slots, idx, a.currentSplit(), a.opts.HunkHeaders)
+					a.clampScroll(a.bodyH())
+					return false
+				}},
+				{label: "Expand/collapse context", action: func(a *App) bool {
+					a.toggleAllContextInFile(a.runCtx, idx)
+					return false
+				}},
+			}
+		}
+	}
+
+	// 3. Pinned commit header card
+	if a.commitMeta != nil && a.commitHdrBox[2] > 0 && a.commitHdrBox[3] > 0 {
+		bx, by, bw, bh := a.commitHdrBox[0], a.commitHdrBox[1], a.commitHdrBox[2], a.commitHdrBox[3]
+		if mx >= bx && mx < bx+bw && my >= by && my < by+bh {
+			m := *a.commitMeta
+			fullMsg := m.Subject
+			if strings.TrimSpace(m.Body) != "" {
+				fullMsg += "\n\n" + strings.TrimSpace(m.Body)
+			}
+			items := make([]menuItem, 0, 5)
+			if a.sel.active {
+				items = append(items, menuItem{label: "Copy selection", hint: "y", action: func(a *App) bool {
+					a.copySelection()
+					return false
+				}})
+			}
+			items = append(items,
+				menuItem{label: "Copy message", action: func(a *App) bool {
+					_ = copyToClipboard(fullMsg)
+					a.statusMsg = "copied commit message"
+					return false
+				}},
+				menuItem{label: "Copy SHA (" + m.Short + ")", action: func(a *App) bool {
+					_ = copyToClipboard(m.Hash)
+					a.statusMsg = "copied " + m.Short
+					return false
+				}},
+				menuItem{separator: true},
+				menuItem{label: "Send commit to agent", hint: "o", action: func(a *App) bool {
+					a.openAgentPicker(a.runCtx, sendKindCommit)
+					return false
+				}},
+			)
+			return items
+		}
+	}
+
+	// 4. Diff pane / selection
+	var items []menuItem
+	if a.sel.active {
+		items = append(items, menuItem{label: "Copy selection", hint: "y", action: func(a *App) bool {
+			a.copySelection()
+			return false
+		}})
+	}
+	if loc := a.selectedLocationLabel(); loc != "" {
+		items = append(items, menuItem{label: fmt.Sprintf("Copy %s", loc), action: func(a *App) bool {
+			_ = copyToClipboard(loc)
+			a.statusMsg = "copied " + loc
+			return false
+		}})
+	}
+	if len(items) > 0 {
+		items = append(items, menuItem{separator: true})
+	}
+	items = append(items,
+		menuItem{label: "Send pointer to agent", hint: "p", action: func(a *App) bool {
+			a.openAgentPicker(a.runCtx, sendKindPointer)
+			return false
+		}},
+		menuItem{label: "Add inline note", hint: "c", action: func(a *App) bool {
+			a.inputMode = inputNote
+			a.inputBuf = ""
+			return false
+		}},
+		menuItem{separator: true},
+		menuItem{label: "Toggle blame", hint: "B", checked: &a.opts.Blame, action: func(a *App) bool {
+			a.toggleBlame()
+			return false
+		}},
+	)
+	return items
+}
+
+func (a *App) drawContextMenu(w, h int) {
+	if !a.ctxMenuOpen || len(a.ctxMenuItems) == 0 {
+		return
+	}
+	maxLabel := 0
+	maxHint := 0
+	for _, it := range a.ctxMenuItems {
+		if it.separator {
+			continue
+		}
+		if lw := textDisplayWidth(it.label); lw > maxLabel {
+			maxLabel = lw
+		}
+		if hw := textDisplayWidth(it.hint); hw > maxHint {
+			maxHint = hw
+		}
+	}
+	menuW := 4 + maxLabel + 2 // "│ ✓ " + label + " │"
+	if maxHint > 0 {
+		menuW += 2 + maxHint
+	}
+	if menuW > w-2 {
+		menuW = w - 2
+	}
+	menuH := len(a.ctxMenuItems) + 2
+	if menuH > h-2 {
+		menuH = h - 2
+	}
+	x := a.ctxMenuX
+	y := a.ctxMenuY
+	if x+menuW > w {
+		x = w - menuW
+	}
+	if x < 0 {
+		x = 0
+	}
+	if y+menuH > h-1 {
+		y = h - 1 - menuH
+	}
+	if y < 1 {
+		y = 1
+	}
+	a.ctxMenuBox = [4]int{x, y, menuW, menuH}
+
+	bg := a.theme.HeaderBG
+	borderSt := tcell.StyleDefault.Background(bg).Foreground(a.theme.Border)
+	baseSt := tcell.StyleDefault.Background(bg).Foreground(a.theme.FG)
+	selSt := tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.HeaderFG)
+	hintSt := tcell.StyleDefault.Background(bg).Foreground(a.theme.Muted)
+
+	// Top border
+	a.screen.SetContent(x, y, '╭', nil, borderSt)
+	for c := 1; c < menuW-1; c++ {
+		a.screen.SetContent(x+c, y, '─', nil, borderSt)
+	}
+	a.screen.SetContent(x+menuW-1, y, '╮', nil, borderSt)
+
+	innerW := menuW - 2
+	for i, it := range a.ctxMenuItems {
+		ry := y + 1 + i
+		if ry >= y+menuH-1 {
+			break
+		}
+		if it.separator {
+			a.screen.SetContent(x, ry, '├', nil, borderSt)
+			for c := 1; c < menuW-1; c++ {
+				a.screen.SetContent(x+c, ry, '─', nil, borderSt)
+			}
+			a.screen.SetContent(x+menuW-1, ry, '┤', nil, borderSt)
+			continue
+		}
+		st := baseSt
+		hSt := hintSt
+		if i == a.ctxMenuCursor {
+			st = selSt
+			hSt = selSt.Foreground(a.theme.FooterFG)
+		}
+		fillRow(a.screen, x+1, ry, innerW, st)
+		a.screen.SetContent(x, ry, '│', nil, borderSt)
+		a.screen.SetContent(x+menuW-1, ry, '│', nil, borderSt)
+		check := "  "
+		if it.checked != nil && *it.checked {
+			check = "✓ "
+		}
+		cx := drawText(a.screen, x+2, ry, x+menuW-2, check, st)
+		rightLimit := x + menuW - 2
+		if it.hint != "" {
+			hw := textDisplayWidth(it.hint)
+			drawText(a.screen, x+menuW-2-hw, ry, x+menuW-1, it.hint, hSt)
+			rightLimit = x + menuW - 3 - hw
+		}
+		drawTextEllipRight(a.screen, cx, ry, rightLimit, it.label, st)
+	}
+
+	// Bottom border
+	by := y + menuH - 1
+	a.screen.SetContent(x, by, '╰', nil, borderSt)
+	for c := 1; c < menuW-1; c++ {
+		a.screen.SetContent(x+c, by, '─', nil, borderSt)
+	}
+	a.screen.SetContent(x+menuW-1, by, '╯', nil, borderSt)
+}
+
+func (a *App) stepContextMenuCursor(delta int) {
+	n := len(a.ctxMenuItems)
+	if n == 0 {
+		return
+	}
+	cur := a.ctxMenuCursor
+	for range n {
+		cur = (cur + delta + n) % n
+		if !a.ctxMenuItems[cur].separator {
+			a.ctxMenuCursor = cur
+			return
+		}
+	}
+}
+
+func (a *App) handleContextMenuKey(ev *tcell.EventKey) bool {
+	switch ev.Key() {
+	case tcell.KeyEscape, tcell.KeyCtrlC:
+		a.closeContextMenu()
+		return false
+	case tcell.KeyUp:
+		a.stepContextMenuCursor(-1)
+		return false
+	case tcell.KeyDown:
+		a.stepContextMenuCursor(1)
+		return false
+	case tcell.KeyEnter:
+		idx := a.ctxMenuCursor
+		items := a.ctxMenuItems
+		a.closeContextMenu()
+		if idx >= 0 && idx < len(items) && items[idx].action != nil {
+			return items[idx].action(a)
+		}
+		return false
+	case tcell.KeyRune:
+		switch ev.Rune() {
+		case 'k':
+			a.stepContextMenuCursor(-1)
+		case 'j':
+			a.stepContextMenuCursor(1)
+		}
+		return false
+	}
+	return false
+}
+
+func (a *App) handleContextMenuMouse(ev *tcell.EventMouse) bool {
+	mx, my := ev.Position()
+	btns := ev.Buttons()
+	bx, by, bw, bh := a.ctxMenuBox[0], a.ctxMenuBox[1], a.ctxMenuBox[2], a.ctxMenuBox[3]
+	inside := bw > 0 && mx >= bx && mx < bx+bw && my >= by && my < by+bh
+
+	if btns == tcell.ButtonNone {
+		if inside {
+			idx := my - (by + 1)
+			if idx >= 0 && idx < len(a.ctxMenuItems) && !a.ctxMenuItems[idx].separator {
+				a.ctxMenuCursor = idx
+			}
+		}
+		return false
+	}
+	if btns&tcell.Button2 != 0 || btns&tcell.Button3 != 0 {
+		a.openContextMenu(mx, my)
+		return false
+	}
+	if !inside {
+		a.closeContextMenu()
+		return false
+	}
+	if btns&tcell.Button1 != 0 {
+		idx := my - (by + 1)
+		if idx >= 0 && idx < len(a.ctxMenuItems) && !a.ctxMenuItems[idx].separator {
+			act := a.ctxMenuItems[idx].action
+			a.closeContextMenu()
+			if act != nil {
+				return act(a)
+			}
+		}
+	}
+	return false
+}

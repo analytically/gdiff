@@ -113,6 +113,9 @@ func (a *App) render() {
 	if a.activeMenu != menuNone {
 		a.drawMenuDropdown(w, h)
 	}
+	if a.ctxMenuOpen {
+		a.drawContextMenu(w, h)
+	}
 	if a.showSearchModal {
 		a.drawSearchModal(w, h)
 	}
