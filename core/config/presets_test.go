@@ -11,7 +11,7 @@ func TestDefaultAndMergeReviewPresets(t *testing.T) {
 	if len(defs) < 4 {
 		t.Fatalf("expected >= 4 default presets, got %d", len(defs))
 	}
-	hasBugs, hasExplain, hasTests, hasReReview := false, false, false, false
+	hasBugs, hasExplain, hasTests, hasPerf, hasReReview := false, false, false, false, false
 	for _, p := range defs {
 		switch p.ID {
 		case "bugs":
@@ -29,6 +29,11 @@ func TestDefaultAndMergeReviewPresets(t *testing.T) {
 			if p.Effort != "high" {
 				t.Fatalf("expected tests preset effort=high, got %+v", p)
 			}
+		case "perf":
+			hasPerf = true
+			if p.Effort != "high" {
+				t.Fatalf("expected perf preset effort=high, got %+v", p)
+			}
 		case "rereview":
 			hasReReview = true
 			if p.Scope != "commit" || !p.Fresh {
@@ -36,32 +41,32 @@ func TestDefaultAndMergeReviewPresets(t *testing.T) {
 			}
 		}
 	}
-	if !hasBugs || !hasExplain || !hasTests || !hasReReview {
+	if !hasBugs || !hasExplain || !hasTests || !hasPerf || !hasReReview {
 		t.Fatalf("missing default presets: %+v", defs)
 	}
 
 	// Override existing preset (keeping unspecified fields) and append a custom one.
 	merged := MergeReviewPresets(defs, []ReviewPreset{
 		{ID: "bugs", Model: "opus", Prompt: "Custom bug prompt."},
-		{ID: "perf", Label: "Perf check", Scope: "selection", Effort: "high", Prompt: "Find allocations."},
+		{ID: "allocs", Label: "Alloc check", Scope: "selection", Effort: "high", Prompt: "Find allocations."},
 	})
 	if len(merged) != len(defs)+1 {
 		t.Fatalf("expected %d merged presets, got %d", len(defs)+1, len(merged))
 	}
-	var bugs, perf ReviewPreset
+	var bugs, allocs ReviewPreset
 	for _, p := range merged {
 		if p.ID == "bugs" {
 			bugs = p
 		}
-		if p.ID == "perf" {
-			perf = p
+		if p.ID == "allocs" {
+			allocs = p
 		}
 	}
 	if bugs.Model != "opus" || bugs.Prompt != "Custom bug prompt." || bugs.Label != "Review for bugs" || bugs.Effort != "high" {
 		t.Fatalf("unexpected overridden bugs preset: %+v", bugs)
 	}
-	if perf.Label != "Perf check" || perf.Scope != "selection" {
-		t.Fatalf("unexpected appended perf preset: %+v", perf)
+	if allocs.Label != "Alloc check" || allocs.Scope != "selection" {
+		t.Fatalf("unexpected appended allocs preset: %+v", allocs)
 	}
 }
 

@@ -41,6 +41,13 @@ func DefaultReviewPresets() []ReviewPreset {
 			Prompt: "Identify uncovered behavior, add focused tests (preferably in existing test files), and report the measured coverage increment before and after.",
 		},
 		{
+			ID:     "perf",
+			Label:  "Improve performance",
+			Scope:  "both",
+			Effort: "high",
+			Prompt: "Identify measurable hot-path bottlenecks (allocations, redundant work, cache/memory pressure, blocking I/O, or unnecessary synchronization). Propose minimal changes and require before/after benchmark proof with zero correctness regression.",
+		},
+		{
 			ID:     "rereview",
 			Label:  "Re-review changes",
 			Scope:  "commit",
