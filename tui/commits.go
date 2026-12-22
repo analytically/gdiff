@@ -2061,11 +2061,35 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 		curPos = 0
 	}
 	if !a.commitsManualScroll {
-		if curPos >= a.commitsScroll+maxCards {
-			a.commitsScroll = curPos - maxCards + 1
-		}
 		if curPos < a.commitsScroll {
 			a.commitsScroll = curPos
+		}
+		// Measure actual rendered height from commitsScroll through curPos, including
+		// 2-row Remote dividers and day-group headers, so keyboard navigation never
+		// lets the selected card scroll off the bottom of the viewport.
+		spanRows := func(start int) int {
+			if start > curPos {
+				return 0
+			}
+			pDay := a.commits[vis[start]].Day
+			pLocal := a.commits[vis[start]].LocalOnly
+			rows := 0
+			for p := start; p <= curPos; p++ {
+				mc := a.commits[vis[p]]
+				if pLocal && !mc.LocalOnly {
+					rows += 2
+				}
+				pLocal = mc.LocalOnly
+				if mc.Day != "" && mc.Day != pDay {
+					rows += 2
+					pDay = mc.Day
+				}
+				rows += commitCardHeight
+			}
+			return rows
+		}
+		for a.commitsScroll < curPos && spanRows(a.commitsScroll) > remH {
+			a.commitsScroll++
 		}
 	}
 	if a.commitsScroll > maxScroll {

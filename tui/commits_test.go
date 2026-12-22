@@ -2255,3 +2255,38 @@ func TestAuthorColorDeterministic(t *testing.T) {
 		}
 	}
 }
+
+func TestCommitsListScrollsSelectedCardIntoViewWithDayHeaders(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	w, h := 120, 26 // small enough that 2-row day headers push the 4th card off-screen
+	sim.SetSize(w, h)
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		CommitsMode: true,
+		Theme:       "github-dark-default",
+	})
+	app.screen = sim
+	app.width, app.height = w, h
+	app.showCommitsSidebar = true
+	app.commits = []git.CommitMeta{
+		{Hash: "1111111", Short: "1111111", Day: "2026-12-22", Subject: "commit one", Author: "A", LocalOnly: true},
+		{Hash: "2222222", Short: "2222222", Day: "2026-12-21", Subject: "commit two", Author: "A"},
+		{Hash: "3333333", Short: "3333333", Day: "2026-12-20", Subject: "commit three", Author: "A"},
+		{Hash: "4444444", Short: "4444444", Day: "2026-12-19", Subject: "commit four target", Author: "A"},
+		{Hash: "5555555", Short: "5555555", Day: "2026-12-18", Subject: "commit five", Author: "A"},
+	}
+	app.commitsCursor = 3
+	app.commitsScroll = 0
+	app.commitsManualScroll = false
+	app.render()
+	if app.commitsScroll == 0 {
+		t.Fatalf("expected commitsScroll to advance past day/remote headers so cursor=3 stays visible")
+	}
+	if !strings.Contains(readSimScreen(sim, w, h), "commit four target") {
+		t.Fatalf("expected selected commit card to remain visible:\n%s", readSimScreen(sim, w, h))
+	}
+}
