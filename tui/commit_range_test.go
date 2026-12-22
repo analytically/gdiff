@@ -1,0 +1,69 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/vcs/git"
+	"github.com/gdamore/tcell/v2"
+)
+
+func TestCommitRangeShiftClickAndContextMenuSafety(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	sim.SetSize(120, 34)
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		CommitsMode: true,
+	})
+	app.screen = sim
+	app.width, app.height = 120, 34
+	app.showCommitsSidebar = true
+	app.commits = []git.CommitMeta{
+		{Hash: "aaaaaaa1", Short: "aaaaaaa", Subject: "c1", Author: "A", Day: "2026-12-22", LocalOnly: true},
+		{Hash: "bbbbbbb2", Short: "bbbbbbb", Subject: "c2", Author: "A", Day: "2026-12-22", LocalOnly: true},
+		{Hash: "ccccccc3", Short: "ccccccc", Subject: "c3", Author: "A", Day: "2026-12-22", LocalOnly: true},
+		{Hash: "ddddddd4", Short: "ddddddd", Subject: "c4", Author: "A", Day: "2026-12-22", LocalOnly: false},
+	}
+	app.commitsCursor = 0
+	app.commitsRangeAnchor = -1
+	app.render()
+
+	if len(app.commitHits) < 4 {
+		t.Fatalf("expected 4 commitHits, got %d", len(app.commitHits))
+	}
+	// Shift+Click card 2 selects range [0, 2] (3 local-only commits).
+	app.handleMouse(tcell.NewEventMouse(2, app.commitHits[2].startY, tcell.Button1, tcell.ModShift))
+	lo, hi := app.selectedCommitRange()
+	if lo != 0 || hi != 2 {
+		t.Fatalf("expected selected range [0, 2], got [%d, %d]", lo, hi)
+	}
+	// Right-click inside range shows Squash/Fixup/Copy range/Copy SHAs.
+	items := app.buildContextMenuItems(2, app.commitHits[1].startY)
+	var labels []string
+	for _, it := range items {
+		labels = append(labels, it.label)
+	}
+	joined := strings.Join(labels, " | ")
+	for _, want := range []string{"Squash 3 commits", "Fixup 3 commits", "Copy range", "Copy 3 SHAs"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected %q in multi-commit menu, got: %s", want, joined)
+		}
+	}
+
+	// Shift+Click card 3 includes pushed commit -> Squash & Fixup must be suppressed!
+	app.handleMouse(tcell.NewEventMouse(2, app.commitHits[3].startY, tcell.Button1, tcell.ModShift))
+	itemsPushed := app.buildContextMenuItems(2, app.commitHits[1].startY)
+	var labelsPushed []string
+	for _, it := range itemsPushed {
+		labelsPushed = append(labelsPushed, it.label)
+	}
+	joinedPushed := strings.Join(labelsPushed, " | ")
+	if strings.Contains(joinedPushed, "Squash") || strings.Contains(joinedPushed, "Fixup") {
+		t.Fatalf("expected Squash/Fixup hidden when pushed commit is in range, got: %s", joinedPushed)
+	}
+}

@@ -41,7 +41,44 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 	if inSidebar && a.showCommitsSidebar {
 		for _, ch := range a.commitHits {
 			if my >= ch.startY && my < ch.endY && ch.idx >= 0 && ch.idx < len(a.commits) {
+				selLo, selHi := a.selectedCommitRange()
+				if selHi > selLo && ch.idx >= selLo && ch.idx <= selHi {
+					count := selHi - selLo + 1
+					rangeSpec := a.commitRangeSpec(selLo, selHi)
+					var shas []string
+					for i := selLo; i <= selHi; i++ {
+						shas = append(shas, a.commits[i].Short)
+					}
+					var items []menuItem
+					if a.commitRangeAllLocal(selLo, selHi) {
+						items = append(items,
+							menuItem{label: fmt.Sprintf("Squash %d commits", count), action: func(a *App) bool {
+								a.squashOrFixupCommitRange(selLo, selHi, false)
+								return false
+							}},
+							menuItem{label: fmt.Sprintf("Fixup %d commits", count), action: func(a *App) bool {
+								a.squashOrFixupCommitRange(selLo, selHi, true)
+								return false
+							}},
+							menuItem{separator: true},
+						)
+					}
+					items = append(items,
+						menuItem{label: fmt.Sprintf("Copy range (%s)", rangeSpec), action: func(a *App) bool {
+							_ = copyToClipboard(rangeSpec)
+							a.statusMsg = "copied " + rangeSpec
+							return false
+						}},
+						menuItem{label: fmt.Sprintf("Copy %d SHAs", count), action: func(a *App) bool {
+							_ = copyToClipboard(strings.Join(shas, " "))
+							a.statusMsg = fmt.Sprintf("copied %d SHAs", count)
+							return false
+						}},
+					)
+					return items
+				}
 				if ch.idx != a.commitsCursor {
+					a.clearCommitRange()
 					a.selectCommit(ch.idx)
 				}
 				c := a.commits[ch.idx]

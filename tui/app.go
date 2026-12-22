@@ -240,7 +240,9 @@ type App struct {
 	searchRowHits       []searchRowHit
 	showCommitsSidebar  bool
 	commits             []git.CommitMeta
-	commitsCursor       int
+	commitsCursor         int
+	commitsRangeAnchor    int
+	lastRewriteHead       string
 	commitsScroll       int
 	commitsManualScroll bool
 	commitsLoading      bool
@@ -339,6 +341,7 @@ func New(opts changeset.Options) *App {
 		termCaps:          detectTermCaps(),
 		showSidebar:       opts.ShowSidebar,
 		showMoved:         opts.ShowMoved,
+		commitsRangeAnchor: -1,
 		layout:            layoutIndex{fileGap: opts.FileGap, hunkGap: opts.HunkGap, smart: opts.Mode == changeset.ModeSmart},
 		pathIndex:         make(map[string]int),
 		inFlight:          make(map[int]bool),
@@ -1727,8 +1730,16 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 	case tcell.KeyUp:
 		if a.focusSidebar {
 			if a.showCommitsSidebar {
-				a.moveCommitsCursor(-1)
-				a.selectCommitWithDelay(a.commitsCursor, commitSelectDebounce)
+				if ev.Modifiers()&tcell.ModShift != 0 {
+					if a.commitsRangeAnchor < 0 {
+						a.commitsRangeAnchor = a.commitsCursor
+					}
+					a.moveCommitsCursor(-1)
+				} else {
+					a.clearCommitRange()
+					a.moveCommitsCursor(-1)
+					a.selectCommitWithDelay(a.commitsCursor, commitSelectDebounce)
+				}
 			} else {
 				a.moveSidebar(-1)
 			}
@@ -1739,8 +1750,16 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 	case tcell.KeyDown:
 		if a.focusSidebar {
 			if a.showCommitsSidebar {
-				a.moveCommitsCursor(1)
-				a.selectCommitWithDelay(a.commitsCursor, commitSelectDebounce)
+				if ev.Modifiers()&tcell.ModShift != 0 {
+					if a.commitsRangeAnchor < 0 {
+						a.commitsRangeAnchor = a.commitsCursor
+					}
+					a.moveCommitsCursor(1)
+				} else {
+					a.clearCommitRange()
+					a.moveCommitsCursor(1)
+					a.selectCommitWithDelay(a.commitsCursor, commitSelectDebounce)
+				}
 			} else {
 				a.moveSidebar(1)
 			}
@@ -1807,6 +1826,7 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 		case 'j':
 			if a.focusSidebar {
 				if a.showCommitsSidebar {
+					a.clearCommitRange()
 					a.moveCommitsCursor(1)
 					a.selectCommitWithDelay(a.commitsCursor, commitSelectDebounce)
 				} else {
@@ -1819,6 +1839,7 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 		case 'k':
 			if a.focusSidebar {
 				if a.showCommitsSidebar {
+					a.clearCommitRange()
 					a.moveCommitsCursor(-1)
 					a.selectCommitWithDelay(a.commitsCursor, commitSelectDebounce)
 				} else {
@@ -2606,7 +2627,15 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 				if my >= ch.startY && my < ch.endY {
 					a.commitRestore = commitViewAnchor{}
 					a.pendingDiffAnchor = diffScrollAnchor{}
-					a.selectCommit(ch.idx)
+					if ev.Modifiers()&tcell.ModShift != 0 {
+						if a.commitsRangeAnchor < 0 {
+							a.commitsRangeAnchor = a.commitsCursor
+						}
+						a.commitsCursor = ch.idx
+					} else {
+						a.clearCommitRange()
+						a.selectCommit(ch.idx)
+					}
 					return
 				}
 			}

@@ -2242,7 +2242,8 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 			prevDay = c.Day
 		}
 
-		isSel := i == a.commitsCursor
+		selLo, selHi := a.selectedCommitRange()
+		isSel := i >= selLo && i <= selHi
 		cursorMatchesActive := a.commitMeta != nil && a.commitsCursor >= 0 && a.commitsCursor < len(a.commits) && a.commits[a.commitsCursor].Hash == a.commitMeta.Hash
 		isActive := cursorMatchesActive && a.commitMeta.Hash == c.Hash
 		isUnread := a.unreadCommits[c.Hash]
