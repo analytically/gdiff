@@ -2293,31 +2293,15 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			delta = -1
 		}
 		if a.activeMenu == menuView && a.themeSubOpen {
-			sx, sy, sw, sh := a.themeSubBox[0], a.themeSubBox[1], a.themeSubBox[2], a.themeSubBox[3]
-			if sw > 0 && mx >= sx && mx < sx+sw && my >= sy && my < sy+sh {
-				subItems := a.menuItems(menuTheme)
-				next := a.themeSubCursor + delta
-				for next >= 0 && next < len(subItems) && subItems[next].separator {
-					next += delta
-				}
-				if next >= 0 && next < len(subItems) {
-					a.themeSubCursor = next
-					a.syncMenuThemePreview()
-				}
+			subItems := a.menuItems(menuTheme)
+			if a.scrollDropdownByWheel(a.themeSubBox, subItems, mx, my, delta, &a.themeSubCursor, &a.themeSubScroll) {
+				a.syncMenuThemePreview()
 				return
 			}
 		}
 		items := a.menuItems(a.activeMenu)
-		bx, by, bw, bh := a.menuBox[0], a.menuBox[1], a.menuBox[2], a.menuBox[3]
-		if bw > 0 && mx >= bx && mx < bx+bw && my >= by && my < by+bh {
-			next := a.menuCursor + delta
-			for next >= 0 && next < len(items) && items[next].separator {
-				next += delta
-			}
-			if next >= 0 && next < len(items) {
-				a.menuCursor = next
-				a.syncMenuThemePreview()
-			}
+		if a.scrollDropdownByWheel(a.menuBox, items, mx, my, delta, &a.menuCursor, &a.menuScroll) && a.activeMenu == menuTheme {
+			a.syncMenuThemePreview()
 		}
 		return
 	}

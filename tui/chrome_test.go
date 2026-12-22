@@ -2250,3 +2250,78 @@ func TestScrollbarDragDoesNotHijackCommitHeaderOrSidebarOrMenuBar(t *testing.T) 
 		t.Fatal("expected scrollbar drag ended on release")
 	}
 }
+
+func TestMenuWheelScrollingIsDeterministic(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(120, 14) // small height forces Theme submenu to overflow and scroll
+
+	app := New(changeset.Options{Theme: "github-dark-default", Mode: changeset.ModeUnified})
+	app.screen = sim
+	app.width, app.height = 120, 14
+	app.activeMenu = menuView
+	app.themeSubOpen = true
+	app.themeSubCursor = 0
+	app.themeSubScroll = 0
+	app.render()
+
+	sx, sy, _, _ := app.themeSubBox[0], app.themeSubBox[1], app.themeSubBox[2], app.themeSubBox[3]
+	mx, my := sx+2, sy+2 // hovering second visible row
+	subItems := app.menuItems(menuTheme)
+	maxVis := dropdownMaxVisible(sy, app.height)
+	maxScr := len(subItems) - maxVis
+	if maxScr < 3 {
+		t.Fatalf("expected Theme submenu to overflow by >=3 rows, got len=%d maxVis=%d", len(subItems), maxVis)
+	}
+
+	// Each WheelDown advances scroll by exactly +1 and keeps cursor aligned with mouse row.
+	for step := 1; step <= 3; step++ {
+		app.handleMouse(tcell.NewEventMouse(mx, my, tcell.WheelDown, tcell.ModNone))
+		if app.themeSubScroll != step {
+			t.Fatalf("step %d: expected themeSubScroll=%d, got %d", step, step, app.themeSubScroll)
+		}
+		wantCursor := step + (my - (sy + 1))
+		if app.themeSubCursor != wantCursor {
+			t.Fatalf("step %d: expected themeSubCursor=%d, got %d", step, wantCursor, app.themeSubCursor)
+		}
+		// Mouse motion at the same spot must NOT fight or snap the cursor/scroll back.
+		app.handleMouse(tcell.NewEventMouse(mx, my, tcell.ButtonNone, tcell.ModNone))
+		app.render()
+		if app.themeSubScroll != step || app.themeSubCursor != wantCursor {
+			t.Fatalf("step %d after hover+render: scroll=%d cursor=%d, want %d/%d", step, app.themeSubScroll, app.themeSubCursor, step, wantCursor)
+		}
+	}
+
+	// Scrolling past the bottom clamps at maxScr (never wraps).
+	for i := 0; i < len(subItems)+5; i++ {
+		app.handleMouse(tcell.NewEventMouse(mx, my, tcell.WheelDown, tcell.ModNone))
+	}
+	if app.themeSubScroll != maxScr {
+		t.Fatalf("expected themeSubScroll clamped at %d, got %d", maxScr, app.themeSubScroll)
+	}
+
+	// WheelUp steps back by exactly -1.
+	app.handleMouse(tcell.NewEventMouse(mx, my, tcell.WheelUp, tcell.ModNone))
+	if app.themeSubScroll != maxScr-1 {
+		t.Fatalf("expected WheelUp to step scroll to %d, got %d", maxScr-1, app.themeSubScroll)
+	}
+
+	// Context menu wheel clamps at the bottom instead of wrapping back to row 0.
+	app.closeMenus()
+	app.openContextMenu(20, 4)
+	app.render()
+	cx, cy := app.ctxMenuBox[0]+2, app.ctxMenuBox[1]+1
+	lastNonSep := len(app.ctxMenuItems) - 1
+	for lastNonSep > 0 && app.ctxMenuItems[lastNonSep].separator {
+		lastNonSep--
+	}
+	for i := 0; i < len(app.ctxMenuItems)+5; i++ {
+		app.handleMouse(tcell.NewEventMouse(cx, cy, tcell.WheelDown, tcell.ModNone))
+	}
+	if app.ctxMenuCursor != lastNonSep {
+		t.Fatalf("expected context menu wheel clamped at %d, got %d", lastNonSep, app.ctxMenuCursor)
+	}
+}

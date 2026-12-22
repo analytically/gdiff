@@ -812,6 +812,53 @@ func (a *App) measureDropdownWidth(w int, items []menuItem) int {
 	return boxW
 }
 
+func dropdownMaxVisible(topY, h int) int {
+	maxVisible := h - topY - 3
+	if maxVisible < 3 {
+		maxVisible = 3
+	}
+	return maxVisible
+}
+
+func (a *App) scrollDropdownByWheel(box [4]int, items []menuItem, mx, my, delta int, cursor, scroll *int) bool {
+	bx, by, bw, bh := box[0], box[1], box[2], box[3]
+	if bw <= 0 || mx < bx || mx >= bx+bw || my < by || my >= by+bh || len(items) == 0 {
+		return false
+	}
+	maxVis := dropdownMaxVisible(by, a.height)
+	maxScr := len(items) - maxVis
+	if maxScr > 0 {
+		// Overflowing menu: scroll viewport deterministically by 1 row per tick and keep
+		// selection aligned with the row under the mouse so hover events never snap it back.
+		nextScr := *scroll + delta
+		if nextScr < 0 {
+			nextScr = 0
+		}
+		if nextScr > maxScr {
+			nextScr = maxScr
+		}
+		*scroll = nextScr
+		hoverIdx := nextScr + (my - (by + 1))
+		if hoverIdx >= nextScr && hoverIdx < nextScr+maxVis && hoverIdx >= 0 && hoverIdx < len(items) && !items[hoverIdx].separator {
+			*cursor = hoverIdx
+		} else if *cursor < nextScr {
+			*cursor = nextScr
+		} else if *cursor >= nextScr+maxVis {
+			*cursor = nextScr + maxVis - 1
+		}
+		return true
+	}
+	// Non-scrolling menu: step cursor by 1 non-separator item, clamping at ends (no wrap jump).
+	next := *cursor + delta
+	for next >= 0 && next < len(items) && items[next].separator {
+		next += delta
+	}
+	if next >= 0 && next < len(items) {
+		*cursor = next
+	}
+	return true
+}
+
 func (a *App) drawDropdownBox(w, h, anchorX, topY int, items []menuItem, cursor int, scroll *int) [4]int {
 	if len(items) == 0 {
 		return [4]int{}
@@ -833,10 +880,7 @@ func (a *App) drawDropdownBox(w, h, anchorX, topY int, items []menuItem, cursor 
 	if topY < 1 {
 		topY = 1
 	}
-	maxVisible := h - topY - 3
-	if maxVisible < 3 {
-		maxVisible = 3
-	}
+	maxVisible := dropdownMaxVisible(topY, h)
 	shown := len(items)
 	if shown > maxVisible {
 		shown = maxVisible

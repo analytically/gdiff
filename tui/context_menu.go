@@ -500,7 +500,14 @@ func (a *App) handleContextMenuMouse(ev *tcell.EventMouse) bool {
 			if btns&tcell.WheelUp != 0 {
 				delta = -1
 			}
-			a.stepContextMenuCursor(delta)
+			// Clamp wheel scrolling at menu ends instead of wrapping from bottom to top.
+			next := a.ctxMenuCursor + delta
+			for next >= 0 && next < len(a.ctxMenuItems) && a.ctxMenuItems[next].separator {
+				next += delta
+			}
+			if next >= 0 && next < len(a.ctxMenuItems) {
+				a.ctxMenuCursor = next
+			}
 		}
 		return false
 	}
