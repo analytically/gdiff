@@ -2644,6 +2644,10 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		if a.selectSignBlockAt(mx, my, time.Now()) {
 			return
 		}
+		// Click (or Ctrl/Shift+Click) a line number to select a line or line range like GitHub.
+		if a.selectLineNumberAt(mx, my, ev.Modifiers()&(tcell.ModCtrl|tcell.ModShift) != 0) {
+			return
+		}
 		// Start drag-selection on diff code text (gutters excluded; side-locked in split view).
 		if a.startSelection(mx, my) {
 			return

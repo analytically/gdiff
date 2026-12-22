@@ -363,3 +363,42 @@ func TestDoubleClickSignSelectsEntireBlock(t *testing.T) {
 		t.Fatalf("double-click '-' selected %q, want %q", got, "del1\ndel2")
 	}
 }
+
+func TestLineNumberClickAndRangeSelection(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	sim.SetSize(100, 24)
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		LineNumbers: true,
+	})
+	app.screen = sim
+	app.width, app.height = 100, 24
+	patch := []byte(`diff --git a/a.go b/a.go
+--- a/a.go
++++ b/a.go
+@@ -1,4 +1,4 @@
+ line1
+ line2
+ line3
+ line4
+`)
+	e := changeset.FileEntry{Index: 0, Path: "a.go", Status: changeset.StatusModified}
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, diff.ParseSingleFile(patch, e))
+	app.render()
+
+	r2, r4 := app.codeRows[1], app.codeRows[3]
+	numX := r2.startX - 4
+	app.handleMouse(tcell.NewEventMouse(numX, r2.y, tcell.Button1, tcell.ModNone))
+	if got := app.selectedText(); got != "line2" {
+		t.Fatalf("single line-num click selected %q, want %q", got, "line2")
+	}
+	// Ctrl+Click line 4 number selects line2..line4.
+	app.handleMouse(tcell.NewEventMouse(numX, r4.y, tcell.Button1, tcell.ModCtrl))
+	if got := app.selectedText(); got != "line2\nline3\nline4" {
+		t.Fatalf("Ctrl+Click line-num range selected %q, want %q", got, "line2\nline3\nline4")
+	}
+}

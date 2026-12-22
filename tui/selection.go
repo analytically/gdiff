@@ -93,6 +93,78 @@ func (a *App) findCodeRowAt(x, y int) (renderedCodeRow, bool) {
 	return renderedCodeRow{}, false
 }
 
+func (a *App) selectLineNumberAt(x, y int, extend bool) bool {
+	if !a.opts.LineNumbers {
+		return false
+	}
+	idx := -1
+	for i, r := range a.codeRows {
+		if r.y != y {
+			continue
+		}
+		numW := 10
+		if r.side != selSideUnified {
+			numW = 5
+		}
+		covW := 0
+		if a.showCoverage && a.cov != nil {
+			covW = 1
+		}
+		numEnd := r.startX - 2 - covW
+		numStart := numEnd - numW
+		if x >= numStart && x < numEnd {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return false
+	}
+	r := a.codeRows[idx]
+	if extend && a.sel.active && a.sel.side == r.side {
+		y0, _, y1, _ := a.sel.normalized()
+		if y < y0 {
+			y0 = y
+		} else {
+			y1 = y
+		}
+		topRow, botRow := r, r
+		for _, cr := range a.codeRows {
+			if cr.side != r.side {
+				continue
+			}
+			if cr.y == y0 {
+				topRow = cr
+			}
+			if cr.y == y1 {
+				botRow = cr
+			}
+		}
+		a.sel = textSelection{
+			active:      true,
+			side:        r.side,
+			anchorY:     topRow.y,
+			anchorX:     topRow.startX,
+			headY:       botRow.y,
+			headX:       botRow.endX - 1,
+			lastScrollY: a.scrollY,
+			inHeader:    false,
+		}
+		return true
+	}
+	a.sel = textSelection{
+		active:      true,
+		side:        r.side,
+		anchorY:     r.y,
+		anchorX:     r.startX,
+		headY:       r.y,
+		headX:       r.endX - 1,
+		lastScrollY: a.scrollY,
+		inHeader:    false,
+	}
+	return true
+}
+
 func (a *App) selectSignBlockAt(x, y int, now time.Time) bool {
 	idx := -1
 	for i, r := range a.codeRows {
