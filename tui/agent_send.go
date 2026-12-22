@@ -284,6 +284,12 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 		a.agentRespTitle = title
 		a.agentRespBody = ""
 		a.agentRespScroll = 0
+		if a.sel.active {
+			_, _, y1, _ := a.sel.normalized()
+			a.agentRespAnchorY = y1 + 1
+		} else {
+			a.agentRespAnchorY = a.diffTopY() + 1
+		}
 		a.agentRespCtx = agentRespContext{
 			target:  target,
 			payload: payload,

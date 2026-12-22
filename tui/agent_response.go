@@ -123,14 +123,52 @@ func (a *App) drawAgentResponseOverlay(w, h int) {
 	if !a.agentRespOpen || w < 28 || h < 10 {
 		return
 	}
-	boxW := min(max(48, w-8), 112)
-	boxH := min(max(12, h-6), 36)
-	bx := (w - boxW) / 2
-	by := (h - boxH) / 2
+	_, _, diffX, diffW := a.sidebarBounds(w)
+	boxW := max(40, diffW-2)
+	if boxW > w-2 {
+		boxW = w - 2
+	}
+	bx := diffX + 1
+	if bx+boxW > w {
+		bx = max(0, w-boxW)
+	}
 	innerW := boxW - 4
-	bodyH := boxH - 6 // header(2) + sep(1) + body + footer sep(1) + action bar(1) + bottom border(1)
-
 	lines := a.agentResponseStyledLines(innerW)
+
+	// Anchor inline directly below the explained line/selection inside the diff pane
+	// so the code stays visible right above the card.
+	diffTop := a.diffTopY()
+	promptH := a.commitPromptBarHeight()
+	diffBot := h - 1 - promptH
+	if diffBot <= diffTop+6 {
+		diffBot = h - 1
+	}
+	anchorY := a.agentRespAnchorY
+	if anchorY < diffTop {
+		anchorY = diffTop
+	}
+	if anchorY >= diffBot {
+		anchorY = diffBot - 1
+	}
+	availBelow := diffBot - anchorY
+	availAbove := anchorY - diffTop
+	wantH := min(max(8, len(lines)+6), min(20, diffBot-diffTop))
+	var by, boxH int
+	if availBelow >= 8 || availBelow >= availAbove {
+		by = anchorY
+		boxH = min(wantH, availBelow)
+	} else {
+		boxH = min(wantH, availAbove)
+		by = anchorY - boxH
+	}
+	if boxH < 7 {
+		boxH = min(7, h-2)
+		by = max(1, diffBot-boxH)
+	}
+	bodyH := boxH - 6 // header(2) + sep(1) + body + footer sep(1) + action bar(1) + bottom border(1)
+	if bodyH < 1 {
+		bodyH = 1
+	}
 	maxScroll := max(0, len(lines)-bodyH)
 	if a.agentRespScroll > maxScroll {
 		a.agentRespScroll = maxScroll

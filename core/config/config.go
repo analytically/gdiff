@@ -44,6 +44,7 @@ type Config struct {
 	AutoSplitMinWidth  *int                      `toml:"auto_split_min_width"`
 	ExcludeUntracked   *bool                     `toml:"exclude_untracked"`
 	DictationCmd       string                    `toml:"dictation_cmd"`
+	ModelVerbosity     string                    `toml:"model_verbosity"`
 	ReviewPresets      []ReviewPreset            `toml:"review_presets"`
 	VCS                VCSConfig                 `toml:"vcs"`
 	Feedback           FeedbackConfig            `toml:"feedback"`

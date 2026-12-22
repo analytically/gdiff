@@ -33,6 +33,7 @@ type Preferences struct {
 	Structural         *bool  `json:"structural,omitempty"`
 	ShowCoverage       *bool  `json:"showCoverage,omitempty"`
 	ShowMoved          *bool  `json:"showMoved,omitempty"`
+	ModelVerbosity     string `json:"modelVerbosity,omitempty"`
 }
 
 // PreferencesPath returns $XDG_STATE_HOME/gdiff/preferences.json.

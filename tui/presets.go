@@ -10,6 +10,29 @@ import (
 	"github.com/analytically/gdiff/core/config"
 )
 
+func (a *App) effectiveModelVerbosity() string {
+	switch strings.ToLower(strings.TrimSpace(a.modelVerbosity)) {
+	case "brief", "normal", "detailed":
+		return strings.ToLower(strings.TrimSpace(a.modelVerbosity))
+	}
+	cfg := config.Load(a.opts.RepoDir)
+	switch strings.ToLower(strings.TrimSpace(cfg.ModelVerbosity)) {
+	case "brief", "normal", "detailed":
+		return strings.ToLower(strings.TrimSpace(cfg.ModelVerbosity))
+	}
+	return "normal"
+}
+
+func (a *App) setModelVerbosity(v string) {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if v != "brief" && v != "normal" && v != "detailed" {
+		v = "normal"
+	}
+	a.modelVerbosity = v
+	a.savePref(func(p *config.Preferences) { p.ModelVerbosity = v })
+	a.statusMsg = "model verbosity: " + v
+}
+
 func nextPresetEffort(cur string) string {
 	switch strings.ToLower(strings.TrimSpace(cur)) {
 	case "low":
@@ -48,6 +71,9 @@ func (a *App) buildPresetPrompt(p config.ReviewPreset, isCommit bool) string {
 	if p.Effort != "" {
 		meta = append(meta, "effort: "+p.Effort)
 	}
+	if v := a.effectiveModelVerbosity(); v != "" && v != "normal" {
+		meta = append(meta, "verbosity: "+v)
+	}
 	if p.Fresh {
 		meta = append(meta, "fresh session")
 	}
@@ -55,6 +81,12 @@ func (a *App) buildPresetPrompt(p config.ReviewPreset, isCommit bool) string {
 		b.WriteString("\n\n[review routing: ")
 		b.WriteString(strings.Join(meta, " | "))
 		b.WriteByte(']')
+	}
+	switch a.effectiveModelVerbosity() {
+	case "brief":
+		b.WriteString("\nBe very concise (max 3–5 bullet points, no filler).")
+	case "detailed":
+		b.WriteString("\nBe thorough: explain reasoning, invariants, edge cases, and trade-offs.")
 	}
 
 	if a.opts.RepoDir != "" {

@@ -445,6 +445,19 @@ func (a *App) menuItems(id menuID) []menuItem {
 				return false
 			}},
 			{separator: true},
+			{label: "Verbosity: brief", checked: boolPtr(a.effectiveModelVerbosity() == "brief"), action: func(a *App) bool {
+				a.setModelVerbosity("brief")
+				return false
+			}},
+			{label: "Verbosity: normal", checked: boolPtr(a.effectiveModelVerbosity() == "normal"), action: func(a *App) bool {
+				a.setModelVerbosity("normal")
+				return false
+			}},
+			{label: "Verbosity: detailed", checked: boolPtr(a.effectiveModelVerbosity() == "detailed"), action: func(a *App) bool {
+				a.setModelVerbosity("detailed")
+				return false
+			}},
+			{separator: true},
 			{label: reloadLabel, hint: "r", action: func(a *App) bool { a.reloadActiveView(a.runCtx); return false }},
 		}
 	case menuTheme:

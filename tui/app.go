@@ -203,8 +203,10 @@ type App struct {
 	agentRespTitle        string
 	agentRespBody         string
 	agentRespScroll       int
+	agentRespAnchorY      int
 	agentRespBtns         []agentRespBtnHit
 	agentRespCtx          agentRespContext
+	modelVerbosity        string
 	lastBlameClickTime  time.Time
 	lastBlameClickY     int
 	lastBlameClickAuth  string
@@ -344,7 +346,8 @@ func New(opts changeset.Options) *App {
 		showSidebar:       opts.ShowSidebar,
 		showMoved:         opts.ShowMoved,
 		commitsRangeAnchor: -1,
-		layout:            layoutIndex{fileGap: opts.FileGap, hunkGap: opts.HunkGap, smart: opts.Mode == changeset.ModeSmart},
+		modelVerbosity:     config.LoadPreferences().ModelVerbosity,
+		layout:             layoutIndex{fileGap: opts.FileGap, hunkGap: opts.HunkGap, smart: opts.Mode == changeset.ModeSmart},
 		pathIndex:         make(map[string]int),
 		inFlight:          make(map[int]bool),
 		dirtyInFlight:     make(map[int]bool),
