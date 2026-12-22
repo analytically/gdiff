@@ -117,6 +117,9 @@ func (a *App) render() {
 	if a.ctxMenuOpen {
 		a.drawContextMenu(w, h)
 	}
+	if a.agentRespOpen {
+		a.drawAgentResponseOverlay(w, h)
+	}
 	if a.showSearchModal {
 		a.drawSearchModal(w, h)
 	}

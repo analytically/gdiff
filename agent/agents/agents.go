@@ -460,6 +460,64 @@ func BuildSendCommand(target Session, payload string) ([]string, bool, error) {
 	}
 }
 
+// SendOptions supplies optional model/effort overrides for providers that accept them.
+type SendOptions struct {
+	Model  string
+	Effort string
+}
+
+// BuildSendCommandWithOptions returns the argv, whether stdout/stderr should be
+// captured (e.g. headless agy --print), and any validation error.
+func BuildSendCommandWithOptions(target Session, payload string, opts SendOptions) (argv []string, capture bool, err error) {
+	if target.Provider == ProviderAGY {
+		if strings.TrimSpace(payload) == "" {
+			return nil, false, fmt.Errorf("payload cannot be empty")
+		}
+		if err := validateAgentID(target.ID); err != nil {
+			return nil, false, fmt.Errorf("agy session requires a valid id")
+		}
+		argv = []string{"agy", "--conversation", target.ID}
+		if m := strings.TrimSpace(opts.Model); m != "" && !strings.HasPrefix(m, "-") {
+			argv = append(argv, "--model", m)
+		}
+		if ef := strings.TrimSpace(opts.Effort); ef != "" && !strings.HasPrefix(ef, "-") {
+			argv = append(argv, "--effort", ef)
+		}
+		argv = append(argv, "--prompt", payload)
+		return argv, true, nil
+	}
+	argv, wait, err := BuildSendCommand(target, payload)
+	return argv, wait, err
+}
+
+// SendCapturing runs target with opts and returns its combined stdout/stderr output.
+func SendCapturing(ctx context.Context, target Session, payload string, opts SendOptions) (string, error) {
+	argv, _, err := BuildSendCommandWithOptions(target, payload, opts)
+	if err != nil {
+		return "", err
+	}
+	bin, err := exec.LookPath(argv[0])
+	if err != nil {
+		return "", fmt.Errorf("%s not found on PATH", argv[0])
+	}
+	cmd := exec.CommandContext(ctx, bin, argv[1:]...)
+	if isExistingDir(target.CWD) {
+		cmd.Dir = target.CWD
+	}
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	err = cmd.Run()
+	text := strings.TrimSpace(out.String())
+	if err != nil {
+		if text != "" {
+			return text, fmt.Errorf("%s: %w", argv[0], err)
+		}
+		return "", fmt.Errorf("%s: %w", argv[0], err)
+	}
+	return text, nil
+}
+
 // Send dispatches payload to target via its documented CLI command.
 func Send(ctx context.Context, target Session, payload string) (string, error) {
 	argv, wait, err := BuildSendCommand(target, payload)

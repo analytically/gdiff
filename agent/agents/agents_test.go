@@ -104,6 +104,23 @@ func TestBuildSendCommand(t *testing.T) {
 	}
 }
 
+func TestBuildSendCommandWithOptions(t *testing.T) {
+	argv, capture, err := BuildSendCommandWithOptions(Session{Provider: ProviderAGY, ID: "a-1"}, "explain", SendOptions{
+		Model:  "Gemini Helium (High)",
+		Effort: "high",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !capture {
+		t.Fatal("expected agy --prompt to request captured output instead of dropping stdout")
+	}
+	want := []string{"agy", "--conversation", "a-1", "--model", "Gemini Helium (High)", "--effort", "high", "--prompt", "explain"}
+	if !reflect.DeepEqual(argv, want) {
+		t.Fatalf("got %v, want %v", argv, want)
+	}
+}
+
 func TestWalkJSONLDiscoversNewestPast100OldFilesAndUTF8Truncation(t *testing.T) {
 	t.Setenv("ANTIGRAVITY_LS_ADDRESS", "")
 	t.Setenv("ANTIGRAVITY_CSRF_TOKEN", "")

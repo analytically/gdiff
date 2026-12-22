@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/analytically/gdiff/agent/agents"
 	"github.com/analytically/gdiff/core/changeset"
@@ -271,6 +272,37 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 		return
 	}
 	a.showAgentPicker = false
+	sendOpts := a.agentSendOpts
+	a.agentSendOpts = agents.SendOptions{}
+	if target.Provider == agents.ProviderAGY && a.screen != nil && a.runCtx != nil {
+		title := string(target.Provider)
+		if sendOpts.Effort != "" {
+			title += " (" + sendOpts.Effort + ")"
+		}
+		a.agentRespOpen = true
+		a.agentRespLoading = true
+		a.agentRespTitle = title
+		a.agentRespBody = ""
+		a.agentRespScroll = 0
+		a.commitPromptBuf = ""
+		a.commitPromptFocused = false
+		a.clearSelection()
+		a.statusMsg = "asking " + string(target.Provider) + "…"
+		runCtx := a.runCtx
+		screen := a.screen
+		a.wg.Add(1)
+		go func() {
+			defer a.wg.Done()
+			out, sendErr := agents.SendCapturing(runCtx, target, payload, sendOpts)
+			_ = screen.PostEvent(&agentResponseEvent{
+				when:  time.Now(),
+				title: title,
+				body:  out,
+				err:   sendErr,
+			})
+		}()
+		return
+	}
 	msg, err := agents.Send(ctx, target, payload)
 	if err != nil {
 		// Copy to clipboard so the user never loses the payload if a CLI isn't ready.

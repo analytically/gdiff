@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/analytically/gdiff/agent/agents"
 	"github.com/analytically/gdiff/core/config"
 )
 
@@ -81,6 +82,10 @@ func (a *App) sendPresetToAgent(ctx context.Context, p config.ReviewPreset, isCo
 	kind := sendKindMessage
 	if isCommit {
 		kind = sendKindCommit
+	}
+	a.agentSendOpts = agents.SendOptions{
+		Model:  p.Model,
+		Effort: p.Effort,
 	}
 	a.sendDirectOrPick(ctx, kind, msg)
 }

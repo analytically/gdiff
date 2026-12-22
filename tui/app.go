@@ -197,6 +197,12 @@ type App struct {
 	ctxMenuCursor         int
 	ctxMenuBox            [4]int
 	presetEffortOverrides map[string]string
+	agentSendOpts         agents.SendOptions
+	agentRespOpen         bool
+	agentRespLoading      bool
+	agentRespTitle        string
+	agentRespBody         string
+	agentRespScroll       int
 	lastBlameClickTime  time.Time
 	lastBlameClickY     int
 	lastBlameClickAuth  string
@@ -644,6 +650,25 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 					a.pendingReloadState = statePath
 				}
 				return errHotReload
+
+			case *agentResponseEvent:
+				a.agentRespLoading = false
+				a.agentRespTitle = e.title
+				if e.err != nil {
+					if e.body != "" {
+						a.agentRespBody = e.body + "\n\n(error: " + e.err.Error() + ")"
+					} else {
+						a.agentRespBody = "Error: " + e.err.Error()
+					}
+					a.statusMsg = "agent error: " + e.err.Error()
+				} else if strings.TrimSpace(e.body) == "" {
+					a.agentRespBody = "(empty response)"
+					a.statusMsg = "agent returned empty response"
+				} else {
+					a.agentRespBody = e.body
+					a.statusMsg = e.title + " replied"
+				}
+				dirty = true
 
 			case *omarchyThemeChangedEvent:
 				if (a.opts.Theme != theme.OmarchyThemeID && a.opts.Theme != theme.SystemThemeID) || a.themePreviewActive {
@@ -1492,6 +1517,9 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 		return false
 	}
 
+	if a.agentRespOpen {
+		return a.handleAgentResponseKey(ev)
+	}
 	if a.ctxMenuOpen {
 		return a.handleContextMenuKey(ev)
 	}
@@ -2106,6 +2134,14 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			a.nudgeMarquee(4)
 			return
 		}
+	}
+	if a.agentRespOpen {
+		if btns&tcell.WheelUp != 0 {
+			a.agentRespScroll = max(0, a.agentRespScroll-3)
+		} else if btns&tcell.WheelDown != 0 {
+			a.agentRespScroll += 3
+		}
+		return
 	}
 	if a.ctxMenuOpen {
 		a.handleContextMenuMouse(ev)
