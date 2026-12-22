@@ -269,6 +269,16 @@ func (a *App) cursorShapeAt(mx, my int, btns tcell.ButtonMask) string {
 		}
 		return mouseCursorDefault
 	}
+	if a.ctxMenuOpen {
+		bx, by, bw, bh := a.ctxMenuBox[0], a.ctxMenuBox[1], a.ctxMenuBox[2], a.ctxMenuBox[3]
+		if bw > 0 && mx >= bx && mx < bx+bw && my >= by+1 && my < by+bh-1 {
+			idx := my - (by + 1)
+			if idx >= 0 && idx < len(a.ctxMenuItems) && !a.ctxMenuItems[idx].separator && a.ctxMenuItems[idx].action != nil {
+				return mouseCursorPointer
+			}
+		}
+		return mouseCursorDefault
+	}
 	if a.activeMenu != menuNone {
 		if my == 0 {
 			for _, sp := range a.menuSpecs() {
