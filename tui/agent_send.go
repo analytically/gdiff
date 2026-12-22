@@ -301,14 +301,23 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 		a.commitPromptFocused = false
 		a.clearSelection()
 		a.statusMsg = "asking " + string(target.Provider) + "…"
-		runCtx := a.runCtx
+		a.cancelAgentResponse()
+		reqCtx, cancel := context.WithCancel(a.runCtx)
+		a.agentRespCancel = cancel
+		gen := a.agentRespGen
+		a.agentRespLoading = true
 		screen := a.screen
 		a.wg.Add(1)
 		go func() {
 			defer a.wg.Done()
-			out, sendErr := agents.SendCapturing(runCtx, target, payload, sendOpts)
+			defer cancel()
+			out, sendErr := agents.SendCapturing(reqCtx, target, payload, sendOpts)
+			if reqCtx.Err() != nil {
+				return
+			}
 			_ = screen.PostEvent(&agentResponseEvent{
 				when:  time.Now(),
+				gen:   gen,
 				title: title,
 				body:  out,
 				err:   sendErr,

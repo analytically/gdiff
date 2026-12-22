@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 
 type agentResponseEvent struct {
 	when   time.Time
+	gen    uint64
 	title  string
 	body   string
 	append bool
@@ -33,11 +35,29 @@ type agentRespContext struct {
 	title   string
 }
 
-func (a *App) closeAgentResponse() {
-	a.agentRespOpen = false
+func (a *App) cancelAgentResponse() {
+	if a.agentRespCancel != nil {
+		a.agentRespCancel()
+		a.agentRespCancel = nil
+	}
+	a.agentRespGen++
 	a.agentRespLoading = false
+}
+
+func (a *App) closeAgentResponse() {
+	wasLoading := a.agentRespLoading
+	title := a.agentRespTitle
+	a.cancelAgentResponse()
+	a.agentRespOpen = false
 	a.agentRespScroll = 0
 	a.agentRespBtns = nil
+	if wasLoading {
+		if title != "" {
+			a.statusMsg = "interrupted " + title
+		} else {
+			a.statusMsg = "interrupted agent request"
+		}
+	}
 }
 
 func (a *App) triggerAgentFollowUp(followUpPrompt string, appendResp bool) {
@@ -51,6 +71,10 @@ func (a *App) triggerAgentFollowUp(followUpPrompt string, appendResp bool) {
 	if a.agentRespCtx.payload != "" {
 		payload += "\n\nOriginal context:\n" + a.agentRespCtx.payload
 	}
+	a.cancelAgentResponse()
+	reqCtx, cancel := context.WithCancel(a.runCtx)
+	a.agentRespCancel = cancel
+	gen := a.agentRespGen
 	a.agentRespLoading = true
 	a.agentRespScroll = 0
 	title := a.agentRespCtx.title
@@ -59,15 +83,19 @@ func (a *App) triggerAgentFollowUp(followUpPrompt string, appendResp bool) {
 	}
 	a.agentRespTitle = title
 	a.statusMsg = "asking " + string(a.agentRespCtx.target.Provider) + "…"
-	runCtx := a.runCtx
 	screen := a.screen
 	ctxCopy := a.agentRespCtx
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
-		out, sendErr := agents.SendCapturing(runCtx, ctxCopy.target, payload, ctxCopy.opts)
+		defer cancel()
+		out, sendErr := agents.SendCapturing(reqCtx, ctxCopy.target, payload, ctxCopy.opts)
+		if reqCtx.Err() != nil {
+			return
+		}
 		_ = screen.PostEvent(&agentResponseEvent{
 			when:   time.Now(),
+			gen:    gen,
 			title:  title,
 			body:   out,
 			append: appendResp,

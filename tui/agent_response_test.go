@@ -83,3 +83,29 @@ func TestAgentResponseWheelPassthroughAndAnchorTracking(t *testing.T) {
 		t.Fatalf("expected agentRespAnchorY shifted 10->7 after scrollY=+3, got %d", app.agentRespAnchorY)
 	}
 }
+
+func TestSingleCtrlCInterruptsRunningAgentResponse(t *testing.T) {
+	app := New(changeset.Options{
+		Mode:  changeset.ModeUnified,
+		Theme: "github-dark-default",
+	})
+	canceled := false
+	app.agentRespOpen = true
+	app.agentRespLoading = true
+	app.agentRespTitle = "agy (low)"
+	app.agentRespGen = 3
+	app.agentRespCancel = func() { canceled = true }
+
+	if quit := app.handleKey(t.Context(), tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModNone)); quit {
+		t.Fatal("single Ctrl-C while agent response is loading should interrupt, not quit")
+	}
+	if !canceled || app.agentRespOpen || app.agentRespLoading {
+		t.Fatalf("expected request canceled and overlay closed, canceled=%v open=%v loading=%v", canceled, app.agentRespOpen, app.agentRespLoading)
+	}
+	if app.statusMsg != "interrupted agy (low)" {
+		t.Fatalf("expected interrupted status message, got %q", app.statusMsg)
+	}
+	if app.agentRespGen != 4 {
+		t.Fatalf("expected generation bumped 3->4 to drop stale events, got %d", app.agentRespGen)
+	}
+}

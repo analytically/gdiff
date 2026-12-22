@@ -213,6 +213,8 @@ type App struct {
 	agentSendOpts         agents.SendOptions
 	agentRespOpen         bool
 	agentRespLoading      bool
+	agentRespGen          uint64
+	agentRespCancel       context.CancelFunc
 	agentRespTitle        string
 	agentRespBody         string
 	agentRespScroll       int
@@ -692,6 +694,10 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 				dirty = true
 
 			case *agentResponseEvent:
+				if e.gen != a.agentRespGen {
+					break
+				}
+				a.agentRespCancel = nil
 				a.agentRespLoading = false
 				a.agentRespTitle = e.title
 				if e.err != nil {
