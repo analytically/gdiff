@@ -58,6 +58,79 @@ type cachedCommitCard struct {
 	shortHash   string
 }
 
+type commitStatsLoadedEvent struct {
+	when  time.Time
+	seq   uint64
+	stats map[string][2]int
+}
+
+func (e *commitStatsLoadedEvent) When() time.Time { return e.when }
+
+func (a *App) handleCommitStatsLoaded(e *commitStatsLoadedEvent) {
+	if e.seq != 0 && e.seq != a.commitsListSeq {
+		return
+	}
+	if len(e.stats) == 0 {
+		return
+	}
+	updated := false
+	a.mu.Lock()
+	for i := range a.commits {
+		if st, ok := e.stats[a.commits[i].Hash]; ok {
+			if a.commits[i].Added != st[0] || a.commits[i].Deleted != st[1] {
+				a.commits[i].Added = st[0]
+				a.commits[i].Deleted = st[1]
+				updated = true
+			}
+		}
+	}
+	a.mu.Unlock()
+	if updated {
+		a.commitCardCache = nil
+	}
+}
+
+func (a *App) streamMissingCommitStats(ctx context.Context, screen tcell.Screen, repo string, seq uint64, missing []string) {
+	if len(missing) == 0 || ctx.Err() != nil {
+		return
+	}
+	cache := git.LoadCommitStatsCache(repo)
+	if cache == nil {
+		cache = make(map[string][2]int, len(missing))
+	}
+	dirtyCache := false
+	for start := 0; start < len(missing); {
+		if ctx.Err() != nil {
+			break
+		}
+		chunkSize := 100
+		if start == 0 {
+			chunkSize = 30 // Populate visible screen's +/- bars almost immediately.
+		}
+		end := start + chunkSize
+		if end > len(missing) {
+			end = len(missing)
+		}
+		batch, err := git.LoadCommitStatsBatch(ctx, repo, missing[start:end])
+		start = end
+		if ctx.Err() != nil || err != nil || len(batch) == 0 {
+			continue
+		}
+		for h, st := range batch {
+			cache[h] = st
+			dirtyCache = true
+		}
+		_ = screen.PostEvent(&commitStatsLoadedEvent{
+			when:  time.Now(),
+			seq:   seq,
+			stats: batch,
+		})
+	}
+	if dirtyCache {
+		_ = git.SaveCommitStatsCache(repo, cache)
+	}
+}
+
 type commitsLoadedEvent struct {
 	when       time.Time
 	seq        uint64
@@ -462,7 +535,7 @@ func (a *App) jumpToCommitQuery(ctx context.Context, query string) {
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
-		list, err := git.LoadRecentCommits(rctx, repo, limit)
+		list, missing, err := git.LoadRecentCommitsFast(rctx, repo, limit)
 		if rctx.Err() != nil {
 			return
 		}
@@ -483,6 +556,15 @@ func (a *App) jumpToCommitQuery(ctx context.Context, query string) {
 					anchor = meta.Hash
 				}
 			}
+			_ = screen.PostEvent(&commitsLoadedEvent{
+				when:       time.Now(),
+				seq:        seq,
+				anchorHash: anchor,
+				keepScroll: false,
+				commits:    list,
+			})
+			a.streamMissingCommitStats(rctx, screen, repo, seq, missing)
+			return
 		}
 		_ = screen.PostEvent(&commitsLoadedEvent{
 			when:       time.Now(),
@@ -1564,7 +1646,7 @@ func (a *App) loadRecentCommitsOpts(anchorHash string, keepScroll bool, limit in
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
-		list, err := git.LoadRecentCommits(ctx, repo, limit)
+		list, missing, err := git.LoadRecentCommitsFast(ctx, repo, limit)
 		if ctx.Err() != nil {
 			return
 		}
@@ -1576,6 +1658,9 @@ func (a *App) loadRecentCommitsOpts(anchorHash string, keepScroll bool, limit in
 			commits:    list,
 			err:        err,
 		})
+		if err == nil && len(missing) > 0 {
+			a.streamMissingCommitStats(ctx, screen, repo, seq, missing)
+		}
 	}()
 }
 

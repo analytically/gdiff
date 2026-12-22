@@ -637,6 +637,10 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 				a.handleCommitsLoaded(e)
 				dirty = true
 
+			case *commitStatsLoadedEvent:
+				a.handleCommitStatsLoaded(e)
+				dirty = true
+
 			case *commitDiffLoadedEvent:
 				if !a.showCommitsSidebar {
 					break
