@@ -665,11 +665,12 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 					break
 				}
 				wasDragging := a.marqueeDragActive || a.draggingScrollbar || a.draggingCommitHdr || a.draggingSidebar || a.sel.dragging
+				prevCtxCursor := a.ctxMenuCursor
 				a.handleMouse(e)
 				if a.quitRequested {
 					return nil
 				}
-				if e.Buttons() != tcell.ButtonNone || wasDragging {
+				if e.Buttons() != tcell.ButtonNone || wasDragging || (a.ctxMenuOpen && a.ctxMenuCursor != prevCtxCursor) {
 					dirty = true
 				}
 
