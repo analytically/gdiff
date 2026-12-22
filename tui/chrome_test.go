@@ -1997,6 +1997,11 @@ func TestMaxDiffScrollExcludesTrailingFileGap(t *testing.T) {
 	if got := app.maxDiffScroll(10); got != 29 {
 		t.Fatalf("expected maxDiffScroll(10) = 29 (excluding trailing fileGap=1), got %d", got)
 	}
+	// Multi-file diff whose last file is shorter than bodyH must NOT add trailing empty rows.
+	app.layout.offsets = []int{0, 35}
+	if got := app.maxDiffScroll(10); got != 29 {
+		t.Fatalf("expected multi-file maxDiffScroll(10) = 29 (not lastFileTop=35), got %d", got)
+	}
 }
 
 func TestDoubleClickBlameAuthorCopiesFullName(t *testing.T) {

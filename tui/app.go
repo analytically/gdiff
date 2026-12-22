@@ -1229,12 +1229,6 @@ func (a *App) maxDiffScroll(bodyH int) int {
 		trailGap = 1
 	}
 	maxScroll := a.totalStreamRows() - trailGap - bodyH
-	if len(a.layout.offsets) > 1 {
-		lastFileTop := a.streamCommitHeaderHeight() + a.layout.offsets[len(a.layout.offsets)-1]
-		if lastFileTop > maxScroll {
-			maxScroll = lastFileTop
-		}
-	}
 	if a.opts.Wrap || len(a.notes) > 0 {
 		// Soft-wrapped lines and inline note cards can expand 1 stream row across
 		// many screen rows; allow scrolling down to the final stream row.
