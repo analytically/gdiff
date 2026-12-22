@@ -28,8 +28,9 @@ func LoadRecentCommits(ctx context.Context, repoDir string, limit int) ([]Commit
 	}
 	const recSep = "\x1e"
 	const fieldSep = "\x1f"
-	format := "%H" + fieldSep + "%h" + fieldSep + "%P" + fieldSep + "%D" + fieldSep + "%an" + fieldSep + "%ae" + fieldSep + "%cr" + fieldSep + "%cs" + fieldSep + "%ct" + fieldSep + "%s" + fieldSep + "%b" + recSep
-	cmd := exec.CommandContext(ctx, "git", "log", fmt.Sprintf("-n%d", limit), "--decorate=short", "--format="+format)
+	const statSep = "\x1d"
+	format := recSep + "%H" + fieldSep + "%h" + fieldSep + "%P" + fieldSep + "%D" + fieldSep + "%an" + fieldSep + "%ae" + fieldSep + "%cr" + fieldSep + "%cs" + fieldSep + "%ct" + fieldSep + "%s" + fieldSep + "%b" + statSep
+	cmd := exec.CommandContext(ctx, "git", "log", fmt.Sprintf("-n%d", limit), "--decorate=short", "--shortstat", "--format="+format)
 	cmd.Dir = repoDir
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
 	var stdout, stderr bytes.Buffer
@@ -41,18 +42,22 @@ func LoadRecentCommits(ctx context.Context, repoDir string, limit int) ([]Commit
 		}
 		return nil, err
 	}
+	localSet := loadLocalOnlyCommitSet(ctx, repoDir)
 	var out []CommitMeta
 	for _, rec := range strings.Split(stdout.String(), recSep) {
 		rec = strings.TrimLeft(rec, "\r\n")
 		if strings.TrimSpace(rec) == "" {
 			continue
 		}
-		parts := strings.SplitN(rec, fieldSep, 11)
+		metaPart, statPart, _ := strings.Cut(rec, statSep)
+		parts := strings.SplitN(metaPart, fieldSep, 11)
 		if len(parts) < 11 {
 			continue
 		}
+		added, deleted := parseShortStat(statPart)
 		day := formatCommitDay(strings.TrimSpace(parts[7]))
 		ts, _ := strconv.ParseInt(strings.TrimSpace(parts[8]), 10, 64)
+		_, localOnly := localSet[parts[0]]
 		out = append(out, CommitMeta{
 			Hash:      parts[0],
 			Short:     parts[1],
@@ -65,9 +70,52 @@ func LoadRecentCommits(ctx context.Context, repoDir string, limit int) ([]Commit
 			Day:       day,
 			Subject:   strings.TrimSpace(parts[9]),
 			Body:      strings.TrimSpace(parts[10]),
+			Added:     added,
+			Deleted:   deleted,
+			LocalOnly: localOnly,
 		})
 	}
 	return out, nil
+}
+
+// loadLocalOnlyCommitSet returns commits reachable from HEAD but not from the
+// configured upstream tracking branch (@{u}). Returns nil when no upstream exists.
+func loadLocalOnlyCommitSet(ctx context.Context, repoDir string) map[string]struct{} {
+	cmd := exec.CommandContext(ctx, "git", "rev-list", "@{u}..HEAD")
+	cmd.Dir = repoDir
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	lines := strings.Fields(string(out))
+	if len(lines) == 0 {
+		return nil
+	}
+	set := make(map[string]struct{}, len(lines))
+	for _, h := range lines {
+		set[h] = struct{}{}
+	}
+	return set
+}
+
+func parseShortStat(s string) (added, deleted int) {
+	for _, part := range strings.Split(s, ",") {
+		fields := strings.Fields(part)
+		if len(fields) < 2 {
+			continue
+		}
+		n, err := strconv.Atoi(fields[0])
+		if err != nil {
+			continue
+		}
+		if strings.HasPrefix(fields[1], "insertion") {
+			added += n
+		} else if strings.HasPrefix(fields[1], "deletion") {
+			deleted += n
+		}
+	}
+	return added, deleted
 }
 
 func formatCommitDay(iso string) string {

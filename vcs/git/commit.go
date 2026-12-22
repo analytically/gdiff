@@ -28,6 +28,9 @@ type CommitMeta struct {
 	Day       string `json:"day,omitempty"`
 	Subject   string `json:"subject"`
 	Body      string `json:"body,omitempty"`
+	Added     int    `json:"added,omitempty"`
+	Deleted   int    `json:"deleted,omitempty"`
+	LocalOnly bool   `json:"local_only,omitempty"`
 }
 
 // RebaseCommand returns the safe, explicit autosquash rebase command for this commit.
