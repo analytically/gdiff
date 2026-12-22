@@ -2276,8 +2276,8 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		}
 		return
 	}
-	// Click top menu bar labels.
-	if btns&tcell.Button1 != 0 && my == 0 {
+	// Click top menu bar labels (ignore while an active drag is in progress).
+	if btns&tcell.Button1 != 0 && my == 0 && !a.draggingScrollbar && !a.draggingCommitHdr && !a.draggingSidebar && !a.sel.dragging {
 		for _, sp := range a.menuSpecs() {
 			if mx >= sp.left && mx < sp.left+sp.width {
 				a.cancelThemePreview()
@@ -2448,30 +2448,6 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		}
 		return
 	}
-	if btns&tcell.Button1 != 0 && (a.sidebarWidth() > 0 || a.sidebarCollapsed) {
-		_, borderX, _, _ := a.sidebarBounds(a.width)
-		if borderX >= 0 && mx == borderX && my >= topBodyY && my < a.height-1 {
-			a.commitPromptFocused = false
-			now := a.currentNow()
-			if !a.lastSidebarClick.IsZero() && now.Sub(a.lastSidebarClick) <= 400*time.Millisecond {
-				a.lastSidebarClick = time.Time{}
-				if a.sidebarCollapsed {
-					a.sidebarCollapsed = false
-					a.sidebarCustomW = a.prevSidebarW
-				} else {
-					a.prevSidebarW = a.sidebarWidth()
-					a.sidebarCollapsed = true
-				}
-				a.commitCardCache = nil
-				a.commitHdrCacheW = 0
-				a.rebuildLayoutPreservingActiveFile(nil)
-				return
-			}
-			a.lastSidebarClick = now
-			a.draggingSidebar = true
-			return
-		}
-	}
 	// Handle dragging the bottom border of the pinned commit comment/header card.
 	if a.draggingCommitHdr {
 		if btns&tcell.Button1 == 0 {
@@ -2497,29 +2473,8 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		}
 		return
 	}
-	if btns&tcell.Button1 != 0 && a.showCommitsSidebar && a.commitMeta != nil && a.commitHdrBox[2] > 0 && a.commitHdrBox[3] > 0 {
-		bx, by, bw, bh := a.commitHdrBox[0], a.commitHdrBox[1], a.commitHdrBox[2], a.commitHdrBox[3]
-		if my == by+bh-1 && mx >= bx && mx < bx+bw {
-			a.commitPromptFocused = false
-			now := a.currentNow()
-			if !a.lastCommitHdrClick.IsZero() && now.Sub(a.lastCommitHdrClick) <= 400*time.Millisecond {
-				a.lastCommitHdrClick = time.Time{}
-				if a.commitHdrCollapsed {
-					a.commitHdrCollapsed = false
-					a.commitHdrCustomRows = a.prevCommitHdrRows
-				} else {
-					a.prevCommitHdrRows = a.commitHdrCustomRows
-					a.commitHdrCollapsed = true
-				}
-				a.clampScroll(a.bodyH())
-				return
-			}
-			a.lastCommitHdrClick = now
-			a.draggingCommitHdr = true
-			return
-		}
-	}
-	// Handle vertical scrollbar dragging (tracks mouse even if cursor drifts left off the scrollbar column).
+	// Handle vertical scrollbar dragging (tracks mouse even if cursor drifts left off the scrollbar column
+	// or above/below the diff body onto the commit header border).
 	bodyH := a.bodyH()
 	total := a.totalStreamRows()
 	maxScr := a.maxDiffScroll(bodyH)
@@ -2566,6 +2521,54 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			a.updateSelection(mx, my)
 		}
 		return
+	}
+	// Start dragging the vertical sidebar border divider (only when no other drag is active).
+	if btns&tcell.Button1 != 0 && (a.sidebarWidth() > 0 || a.sidebarCollapsed) {
+		_, borderX, _, _ := a.sidebarBounds(a.width)
+		if borderX >= 0 && mx == borderX && my >= topBodyY && my < a.height-1 {
+			a.commitPromptFocused = false
+			now := a.currentNow()
+			if !a.lastSidebarClick.IsZero() && now.Sub(a.lastSidebarClick) <= 400*time.Millisecond {
+				a.lastSidebarClick = time.Time{}
+				if a.sidebarCollapsed {
+					a.sidebarCollapsed = false
+					a.sidebarCustomW = a.prevSidebarW
+				} else {
+					a.prevSidebarW = a.sidebarWidth()
+					a.sidebarCollapsed = true
+				}
+				a.commitCardCache = nil
+				a.commitHdrCacheW = 0
+				a.rebuildLayoutPreservingActiveFile(nil)
+				return
+			}
+			a.lastSidebarClick = now
+			a.draggingSidebar = true
+			return
+		}
+	}
+	// Start dragging the bottom border of the pinned commit comment/header card (only when no other drag is active).
+	if btns&tcell.Button1 != 0 && a.showCommitsSidebar && a.commitMeta != nil && a.commitHdrBox[2] > 0 && a.commitHdrBox[3] > 0 {
+		bx, by, bw, bh := a.commitHdrBox[0], a.commitHdrBox[1], a.commitHdrBox[2], a.commitHdrBox[3]
+		if my == by+bh-1 && mx >= bx && mx < bx+bw {
+			a.commitPromptFocused = false
+			now := a.currentNow()
+			if !a.lastCommitHdrClick.IsZero() && now.Sub(a.lastCommitHdrClick) <= 400*time.Millisecond {
+				a.lastCommitHdrClick = time.Time{}
+				if a.commitHdrCollapsed {
+					a.commitHdrCollapsed = false
+					a.commitHdrCustomRows = a.prevCommitHdrRows
+				} else {
+					a.prevCommitHdrRows = a.commitHdrCustomRows
+					a.commitHdrCollapsed = true
+				}
+				a.clampScroll(a.bodyH())
+				return
+			}
+			a.lastCommitHdrClick = now
+			a.draggingCommitHdr = true
+			return
+		}
 	}
 	diffTop := a.diffTopY()
 	diffEnd := diffTop + bodyH

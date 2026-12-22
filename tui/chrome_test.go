@@ -2174,3 +2174,79 @@ func TestMenuBarModePillsHoverAndRadioIndicators(t *testing.T) {
 		t.Fatalf("expected both ● and ○ radio glyphs in View menu (filled=%v empty=%v)", foundFilled, foundEmpty)
 	}
 }
+
+func TestScrollbarDragDoesNotHijackCommitHeaderOrSidebarOrMenuBar(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(120, 24)
+
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		LineNumbers: true,
+		CommitsMode: true,
+		ShowSidebar: true,
+	})
+	app.screen = sim
+	app.width, app.height = 120, 24
+	app.showCommitsSidebar = true
+	app.commits = []git.CommitMeta{
+		{Hash: "abcdef123456", Short: "abcdef1", Subject: "feat: long diff", Body: "line 1\nline 2\nline 3\nline 4", Author: "A", Day: "2026-12-22"},
+	}
+	app.commitsCursor = 0
+	app.commitMeta = &app.commits[0]
+
+	var b strings.Builder
+	b.WriteString("diff --git a/big.go b/big.go\n--- a/big.go\n+++ b/big.go\n@@ -1,1 +1,60 @@\n")
+	for i := 1; i <= 60; i++ {
+		b.WriteString("+line\n")
+	}
+	e := changeset.FileEntry{Index: 0, Path: "big.go", Status: changeset.StatusModified, Added: 60}
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, diff.ParseSingleFile([]byte(b.String()), e))
+	app.scrollY = 20
+	app.render()
+
+	_, by, _, bh := app.commitHdrBox[0], app.commitHdrBox[1], app.commitHdrBox[2], app.commitHdrBox[3]
+	if bh == 0 {
+		t.Fatal("expected commitHdrBox rendered")
+	}
+	hdrBorderY := by + bh - 1
+	_, borderX, _, _ := app.sidebarBounds(app.width)
+	sbX := app.width - 1
+
+	// Start dragging the vertical scrollbar thumb inside the diff body.
+	app.handleMouse(tcell.NewEventMouse(sbX, app.diffTopY()+4, tcell.Button1, tcell.ModNone))
+	if !app.draggingScrollbar {
+		t.Fatal("expected scrollbar drag started")
+	}
+
+	// Drag onto the pinned commit header's bottom border — must NOT start draggingCommitHdr.
+	app.handleMouse(tcell.NewEventMouse(sbX, hdrBorderY, tcell.Button1, tcell.ModNone))
+	if app.draggingCommitHdr || !app.draggingScrollbar || app.commitHdrCustomRows != 0 {
+		t.Fatalf("scrollbar drag hijacked by commit header border: draggingCommitHdr=%v draggingScrollbar=%v customRows=%d",
+			app.draggingCommitHdr, app.draggingScrollbar, app.commitHdrCustomRows)
+	}
+
+	// Drag left onto the sidebar divider — must NOT start draggingSidebar.
+	app.handleMouse(tcell.NewEventMouse(borderX, hdrBorderY, tcell.Button1, tcell.ModNone))
+	if app.draggingSidebar || !app.draggingScrollbar {
+		t.Fatalf("scrollbar drag hijacked by sidebar divider: draggingSidebar=%v draggingScrollbar=%v",
+			app.draggingSidebar, app.draggingScrollbar)
+	}
+
+	// Drag up to row 0 (top menu bar) — must NOT open a menu and should clamp scrollY to 0.
+	sp := app.menuSpecs()[0]
+	app.handleMouse(tcell.NewEventMouse(sp.left+1, 0, tcell.Button1, tcell.ModNone))
+	if app.activeMenu != menuNone || app.scrollY != 0 {
+		t.Fatalf("expected activeMenu=none and scrollY=0 at row 0 drag, got menu=%v scrollY=%d", app.activeMenu, app.scrollY)
+	}
+
+	// Release ends scrollbar drag cleanly.
+	app.handleMouse(tcell.NewEventMouse(sbX, 0, tcell.ButtonNone, tcell.ModNone))
+	if app.draggingScrollbar {
+		t.Fatal("expected scrollbar drag ended on release")
+	}
+}
