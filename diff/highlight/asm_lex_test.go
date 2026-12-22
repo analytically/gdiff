@@ -142,3 +142,115 @@ func TestAssemblyHighlightingPlan9X86AndARM64(t *testing.T) {
 		})
 	}
 }
+
+func TestPTXHighlight(t *testing.T) {
+	pal := Palette{
+		FG:      tcell.NewRGBColor(200, 200, 200),
+		Muted:   tcell.NewRGBColor(100, 100, 100),
+		Accent:  tcell.NewRGBColor(255, 160, 0),
+		Keyword: tcell.NewRGBColor(190, 120, 255),
+		Type:    tcell.NewRGBColor(0, 200, 220),
+		Func:    tcell.NewRGBColor(80, 160, 255),
+		String:  tcell.NewRGBColor(120, 220, 120),
+		Number:  tcell.NewRGBColor(255, 190, 80),
+		Comment: tcell.NewRGBColor(110, 120, 140),
+		Error:   tcell.NewRGBColor(255, 0, 0),
+	}
+	h := New("tokyo-night")
+	h.SetPalette(pal)
+
+	colorAt := func(line string, substr string, spans []Span) (tcell.Color, bool) {
+		idx := strings.Index(line, substr)
+		if idx < 0 {
+			t.Fatalf("substring %q not in %q", substr, line)
+		}
+		for _, sp := range spans {
+			if sp.Start <= idx && idx < sp.End {
+				return sp.FG, true
+			}
+		}
+		return 0, false
+	}
+
+	tests := []struct {
+		name  string
+		file  string
+		line  string
+		wants map[string]tcell.Color
+	}{
+		{
+			name: "dotted opcode registers and immediate",
+			file: "kernel.ptx",
+			line: "\tshr.s32\t\t%r4, %r39, 8;",
+			wants: map[string]tcell.Color{
+				"shr":  pal.Keyword,
+				".s32": pal.Accent,
+				"%r4":  pal.Type,
+				"%r39": pal.Type,
+				"8":    pal.Number,
+				";":    pal.Muted,
+			},
+		},
+		{
+			name: "predicated branch with PTX label",
+			file: "kernel.ptx",
+			line: "\t@%p4 bra\t$L__BB122_18;",
+			wants: map[string]tcell.Color{
+				"@":            pal.Keyword,
+				"%p4":          pal.Type,
+				"bra":          pal.Keyword,
+				"$L__BB122_18": pal.Func,
+				";":            pal.Muted,
+			},
+		},
+		{
+			name: "negated predicate and hex float literal",
+			file: "kernel.ptx",
+			line: "\t@!%p6 selp.f32\t%f1, 0fBF800000, 0f3F800000, %p6;",
+			wants: map[string]tcell.Color{
+				"@!":         pal.Keyword,
+				"%p6":        pal.Type,
+				"selp":       pal.Keyword,
+				".f32":       pal.Accent,
+				"%f1":        pal.Type,
+				"0fBF800000": pal.Number,
+				"0f3F800000": pal.Number,
+			},
+		},
+		{
+			name: "directive with type and register count",
+			file: "kernel.ptx",
+			line: "\t.reg .u32 \t%r<42>;",
+			wants: map[string]tcell.Color{
+				".reg": pal.Keyword,
+				".u32": pal.Type,
+				"%r":   pal.Type,
+				"42":   pal.Number,
+			},
+		},
+		{
+			name: "multi-segment PTX opcode",
+			file: "kernel.ptx",
+			line: "\tcvta.to.global.u64 %rd20, %rd15;",
+			wants: map[string]tcell.Color{
+				"cvta":           pal.Keyword,
+				".to.global.u64": pal.Accent,
+				"%rd20":          pal.Type,
+				"%rd15":          pal.Type,
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			spans := h.Line(tc.file, tc.line)
+			for tok, wantFG := range tc.wants {
+				gotFG, ok := colorAt(tc.line, tok, spans)
+				if !ok || gotFG != wantFG {
+					t.Fatalf("token %q in %q: got color=%v (ok=%v), want %v (spans=%+v)",
+						tok, tc.line, gotFG, ok, wantFG, spans)
+				}
+			}
+		})
+	}
+}

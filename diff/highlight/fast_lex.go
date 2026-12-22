@@ -16,6 +16,7 @@ const (
 	langRust
 	langC
 	langAsm
+	langPTX
 )
 
 func detectFastLang(ext string) fastLang {
@@ -41,6 +42,8 @@ func detectFastLang(ext string) fastLang {
 		return langC
 	case ".s", ".asm", ".nasm":
 		return langAsm
+	case ".ptx", ".sass":
+		return langPTX
 	default:
 		return langNone
 	}
@@ -105,6 +108,9 @@ func highlightFastLine(lang fastLang, text string, pal Palette) []Span {
 	}
 	if lang == langAsm {
 		return highlightAsmLine(text, pal)
+	}
+	if lang == langPTX {
+		return highlightPTXLine(text, pal)
 	}
 	var spans []Span
 	startIdx := 0

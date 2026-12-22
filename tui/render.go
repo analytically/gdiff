@@ -711,7 +711,7 @@ func (a *App) drawCleanHunkHeaderText(x, y, maxX int, hdr string, baseSt tcell.S
 
 func isAssemblyFile(filePath string) bool {
 	switch fileExtLower(filePath) {
-	case ".s", ".asm", ".nasm":
+	case ".s", ".asm", ".nasm", ".ptx", ".sass":
 		return true
 	}
 	return false
