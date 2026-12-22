@@ -501,6 +501,58 @@ func (fs *fastScreen) PutStrStyled(x, y int, str string, st tcell.Style) {
 	hasURL := fs.activeURL != "" || len(fs.backURLs) > 0
 	rowBase := y * fs.w
 	cx := x
+	// Fast path when no combining runes or hyperlinks are active (99%+ of diff frames).
+	if !hasComb && !hasURL {
+		for i := 0; i < len(str) && cx < fs.w; {
+			b := str[i]
+			if b < utf8.RuneSelf {
+				if cx >= 0 {
+					idx := rowBase + cx
+					if back[idx].width != 1 {
+						fs.prepareCellWrite(cx, idx, 1)
+					}
+					ch := rune(b)
+					if b < 0x20 || b == 0x7f {
+						ch = ' '
+					}
+					back[idx] = fastCell{ch: ch, width: 1, styleID: sid}
+				}
+				cx++
+				i++
+				continue
+			}
+			r, size := utf8.DecodeRuneInString(str[i:])
+			rw := 1
+			if r == utf8.RuneError && size == 1 {
+				r = ' '
+			} else {
+				r = sanitizeCellRune(r)
+				if r >= utf8.RuneSelf {
+					rw = uniseg.StringWidth(str[i : i+size])
+				}
+			}
+			if rw < 1 {
+				rw = 1
+			}
+			if rw > 2 {
+				rw = 2
+			}
+			if cx+rw > fs.w {
+				break
+			}
+			if cx >= 0 {
+				idx := rowBase + cx
+				fs.prepareCellWrite(cx, idx, uint8(rw))
+				back[idx] = fastCell{ch: r, width: uint8(rw), styleID: sid}
+				if rw == 2 && cx+1 < fs.w {
+					back[idx+1] = fastCell{ch: 0, width: 0, styleID: sid}
+				}
+			}
+			cx += rw
+			i += size
+		}
+		return
+	}
 	for i := 0; i < len(str) && cx < fs.w; {
 		b := str[i]
 		if b < utf8.RuneSelf {

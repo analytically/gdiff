@@ -601,14 +601,14 @@ func (a *App) drawMenuBar(w int) {
 		// Compact clickable segmented mode switcher (Diff | Commits | AST).
 		if w >= 96 {
 			x = drawText(a.screen, x, 0, w-1, " │ ", st.Foreground(a.theme.Border))
-			pills := []struct {
+			pills := [3]struct {
 				id     string
 				label  string
 				active bool
 			}{
-				{"diff", "Diff", !a.showCommitsSidebar},
-				{"commits", "Commits", a.showCommitsSidebar},
-				{"ast", "AST", a.opts.Structural},
+				{"diff", " Diff ", !a.showCommitsSidebar},
+				{"commits", " Commits ", a.showCommitsSidebar},
+				{"ast", " AST ", a.opts.Structural},
 			}
 			for i, p := range pills {
 				if i > 0 {
@@ -622,7 +622,7 @@ func (a *App) drawMenuBar(w int) {
 					}
 				}
 				startX := x
-				x = drawText(a.screen, x, 0, w-1, " "+p.label+" ", pst)
+				x = drawText(a.screen, x, 0, w-1, p.label, pst)
 				a.modePillHits = append(a.modePillHits, modePillHit{
 					id:     p.id,
 					startX: startX,

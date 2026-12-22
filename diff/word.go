@@ -127,8 +127,10 @@ func computeWordDiff(oldText, newText string, isProse bool) (oldSpans, newSpans 
 		return []changeset.Span{{Start: prefix, End: oldEnd}}, []changeset.Span{{Start: prefix, End: newEnd}}
 	}
 
-	ot := tokenize(oldMid, prefix)
-	nt := tokenize(newMid, prefix)
+	var stackOT [32]token
+	var stackNT [32]token
+	ot := tokenizeInto(oldMid, prefix, stackOT[:0])
+	nt := tokenizeInto(newMid, prefix, stackNT[:0])
 	if len(ot) > maxWordDiffTokens || len(nt) > maxWordDiffTokens {
 		var os, ns []changeset.Span
 		if sp, ok := trimSpanSpaces(oldText, changeset.Span{Start: prefix, End: oldEnd}); ok {
@@ -262,8 +264,7 @@ func isAllSpace(s string) bool {
 	return true
 }
 
-func tokenize(s string, baseOffset int) []token {
-	var tokens []token
+func tokenizeInto(s string, baseOffset int, tokens []token) []token {
 	i := 0
 	for i < len(s) {
 		r, size := utf8.DecodeRuneInString(s[i:])
@@ -374,6 +375,9 @@ func unmatchedSpans(mid string, baseOffset int, tokens []token, matched []bool) 
 		if len(spans) > 0 && spans[len(spans)-1].End == tok.start {
 			spans[len(spans)-1].End = tok.end
 		} else {
+			if spans == nil {
+				spans = make([]changeset.Span, 0, 4)
+			}
 			spans = append(spans, changeset.Span{Start: tok.start, End: tok.end})
 		}
 	}

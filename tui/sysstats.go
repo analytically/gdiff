@@ -394,18 +394,28 @@ func (a *App) drawSysStatMeter(x, y, maxW int, rowSt tcell.Style, lbl string, ok
 	return cx
 }
 
+var pctLabels = func() [101]string {
+	var tbl [101]string
+	for i := range tbl {
+		s := strconv.Itoa(i) + "%"
+		for len(s) < 4 {
+			s = " " + s
+		}
+		tbl[i] = s
+	}
+	return tbl
+}()
+
 func (a *App) drawSysStatPct(x, y, maxW int, rowSt tcell.Style, lbl string, ok bool, pct int) int {
 	lblSt := rowSt.Foreground(a.theme.Muted)
-	cx := drawText(a.screen, x, y, maxW, lbl+" ", lblSt)
-	val := "--%"
+	cx := drawText(a.screen, x, y, maxW, lbl, lblSt)
+	cx = drawText(a.screen, cx, y, maxW, " ", lblSt)
+	val := " --%"
 	valSt := rowSt.Foreground(a.theme.Muted)
 	if ok {
 		pct = clampPct(pct)
-		val = strconv.Itoa(pct) + "%"
+		val = pctLabels[pct]
 		valSt = rowSt.Foreground(btopGradientColor(pct))
-	}
-	for len(val) < 4 {
-		val = " " + val
 	}
 	return drawText(a.screen, cx, y, maxW, val, valSt)
 }
