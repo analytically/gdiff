@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/analytically/gdiff/core/config"
 	"github.com/analytically/gdiff/vcs/reviewlog"
 	"github.com/gdamore/tcell/v2"
 )
@@ -34,6 +35,74 @@ func (a *App) openContextMenu(mx, my int) {
 }
 
 func (a *App) buildContextMenuItems(mx, my int) []menuItem {
+	// 0. Search modal match row
+	if a.showSearchModal {
+		if len(a.searchMatches) == 0 || a.searchCursor < 0 || a.searchCursor >= len(a.searchMatches) {
+			return nil
+		}
+		m := a.searchMatches[a.searchCursor]
+		ptr := fmt.Sprintf("%s:%d", m.File, m.Line)
+		disp := ellipsizeLeft(ptr, 30)
+		_, inDiff := a.pathIndex[m.File]
+		primaryLbl := "Jump to match"
+		if !inDiff {
+			primaryLbl = "Peek file"
+		}
+		items := []menuItem{
+			{label: primaryLbl, hint: "↵", action: func(a *App) bool {
+				a.jumpToSearchMatch()
+				return false
+			}},
+		}
+		if inDiff && a.opts.RepoDir != "" {
+			items = append(items, menuItem{label: "Peek file (read-only)", action: func(a *App) bool {
+				a.closeSearchModal()
+				a.openFilePeek(m.File, m.Line)
+				return false
+			}})
+		}
+		items = append(items,
+			menuItem{separator: true},
+			menuItem{label: fmt.Sprintf("Copy link to %s", disp), action: func(a *App) bool {
+				_ = copyToClipboard(ptr)
+				a.statusMsg = "copied " + ptr
+				return false
+			}},
+			menuItem{label: "Copy line text", action: func(a *App) bool {
+				_ = copyToClipboard(strings.TrimSpace(m.Text))
+				a.statusMsg = "copied line text"
+				return false
+			}},
+			menuItem{label: "Copy path", action: func(a *App) bool {
+				_ = copyToClipboard(m.File)
+				a.statusMsg = "copied " + m.File
+				return false
+			}},
+			menuItem{separator: true},
+			menuItem{label: "Explain this", hint: "low", action: func(a *App) bool {
+				preset := config.ReviewPreset{
+					ID:     "explain",
+					Label:  "Explain this",
+					Effort: "low",
+					Inline: true,
+					Prompt: "Explain concisely what this code does, why it matters, and any subtle risks.",
+				}
+				extra := fmt.Sprintf("Location: %s\n```\n%s\n```", ptr, strings.TrimSpace(m.Text))
+				a.closeSearchModal()
+				a.sendPresetWithContext(a.runCtx, preset, "selection", extra)
+				return false
+			}},
+			menuItem{label: "Send pointer to agent…", hint: "p", action: func(a *App) bool {
+				_ = copyToClipboard(ptr)
+				a.closeSearchModal()
+				a.agentMessage = fmt.Sprintf("`%s`", ptr)
+				a.openAgentPicker(a.runCtx, sendKindPointer)
+				return false
+			}},
+		)
+		return items
+	}
+
 	sw := a.sidebarWidth()
 	inSidebar := sw > 0 && mx < sw
 

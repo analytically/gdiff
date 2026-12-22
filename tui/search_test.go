@@ -219,4 +219,31 @@ func TestSearchRepoPreviewAndFilePeekOverlay(t *testing.T) {
 	if !app.showSearchModal || app.inputMode == inputFilter {
 		t.Fatalf("expected '/' with sidebar focused to open search modal, search=%v inputMode=%v", app.showSearchModal, app.inputMode)
 	}
+
+	// Right-clicking a search match row opens a context menu on top of Search.
+	app.searchMatches = []search.Match{
+		{File: "pkg/other.go", Line: 15, Col: 6, Text: "func NeedleTarget() int { return 42 }", Modified: false},
+	}
+	app.render()
+	if len(app.searchRowHits) == 0 {
+		t.Fatal("expected searchRowHits populated")
+	}
+	row := app.searchRowHits[0]
+	app.handleMouse(tcell.NewEventMouse(app.searchBox[0]+6, row.y, tcell.Button3, tcell.ModNone))
+	if !app.ctxMenuOpen {
+		t.Fatal("expected right-click on search row to open context menu")
+	}
+	app.render()
+	ctxFrame := readSimScreen(sim, 130, 30)
+	for _, want := range []string{"Peek file", "Copy link to pkg/other.go:15", "Explain this", "Send pointer to agent…"} {
+		if !strings.Contains(ctxFrame, want) {
+			t.Fatalf("expected %q in search context menu, got:\n%s", want, ctxFrame)
+		}
+	}
+	// Clicking Enter on "Peek file" closes Search and opens the read-only peek overlay.
+	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
+	if app.showSearchModal || app.ctxMenuOpen || !app.peekOpen {
+		t.Fatalf("expected Peek file to close search+ctxMenu and open peek, search=%v ctx=%v peek=%v",
+			app.showSearchModal, app.ctxMenuOpen, app.peekOpen)
+	}
 }

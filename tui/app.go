@@ -1517,6 +1517,9 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 		return false
 	}
 
+	if a.ctxMenuOpen {
+		return a.handleContextMenuKey(ev)
+	}
 	if a.peekOpen {
 		return a.handlePeekKey(ev)
 	}
@@ -1598,9 +1601,6 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 
 	if a.agentRespOpen {
 		return a.handleAgentResponseKey(ev)
-	}
-	if a.ctxMenuOpen {
-		return a.handleContextMenuKey(ev)
 	}
 	if a.activeMenu != menuNone {
 		// Cascading Theme submenu open beside View: route keyboard events to it first.
@@ -2244,6 +2244,10 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	if a.handleAgentPickerMouse(a.runCtx, mx, my, btns) {
 		return
 	}
+	if a.ctxMenuOpen {
+		a.handleContextMenuMouse(ev)
+		return
+	}
 	if a.handlePeekMouse(mx, my, btns) {
 		return
 	}
@@ -2317,10 +2321,6 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		if a.handleAgentResponseMouse(ev) {
 			return
 		}
-	}
-	if a.ctxMenuOpen {
-		a.handleContextMenuMouse(ev)
-		return
 	}
 	if btns&tcell.Button2 != 0 || btns&tcell.Button3 != 0 {
 		a.openContextMenu(mx, my)

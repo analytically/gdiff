@@ -48,6 +48,16 @@ func (a *App) handleSearchMouse(mx, my int, btns tcell.ButtonMask) bool {
 		}
 		return true
 	}
+	if btns&tcell.Button2 != 0 || btns&tcell.Button3 != 0 {
+		for _, rh := range a.searchRowHits {
+			if rh.y == my && rh.matchIdx >= 0 && rh.matchIdx < len(a.searchMatches) {
+				a.searchCursor = rh.matchIdx
+				break
+			}
+		}
+		a.openContextMenu(mx, my)
+		return true
+	}
 	if btns&tcell.Button1 == 0 {
 		return true
 	}
@@ -94,6 +104,7 @@ func (a *App) closeSearchModal() {
 		a.searchCancel()
 		a.searchCancel = nil
 	}
+	a.closeContextMenu()
 	a.showSearchModal = false
 }
 

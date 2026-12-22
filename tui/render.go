@@ -114,9 +114,6 @@ func (a *App) render() {
 	if a.activeMenu != menuNone {
 		a.drawMenuDropdown(w, h)
 	}
-	if a.ctxMenuOpen {
-		a.drawContextMenu(w, h)
-	}
 	if a.agentRespOpen {
 		a.drawAgentResponseOverlay(w, h)
 	}
@@ -125,6 +122,9 @@ func (a *App) render() {
 	}
 	if a.peekOpen {
 		a.drawFilePeekOverlay(w, h)
+	}
+	if a.ctxMenuOpen {
+		a.drawContextMenu(w, h)
 	}
 	if a.showAgentPicker {
 		a.drawAgentPicker(w, h)
