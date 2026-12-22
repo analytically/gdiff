@@ -42,12 +42,20 @@ func (a *App) ensureOmarchyWatch() {
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
+		sigCh, stopSig := notifyThemeReloadSignal()
+		defer stopSig()
 		t := time.NewTicker(1200 * time.Millisecond)
 		defer t.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
+			case <-sigCh:
+				cur := theme.OmarchyGeneration()
+				if cur != "" {
+					lastGen = cur
+				}
+				_ = screen.PostEvent(&omarchyThemeChangedEvent{when: time.Now(), gen: cur + ":sig"})
 			case <-t.C:
 				cur := theme.OmarchyGeneration()
 				if cur != "" && cur != lastGen {

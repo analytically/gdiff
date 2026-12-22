@@ -43,6 +43,7 @@ type Config struct {
 	ScrollOff          *int                      `toml:"scroll_off"`
 	AutoSplitMinWidth  *int                      `toml:"auto_split_min_width"`
 	ExcludeUntracked   *bool                     `toml:"exclude_untracked"`
+	DictationCmd       string                    `toml:"dictation_cmd"`
 	VCS                VCSConfig                 `toml:"vcs"`
 	Feedback           FeedbackConfig            `toml:"feedback"`
 	Extensions         ExtensionsConfig          `toml:"extensions"`

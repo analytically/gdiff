@@ -159,3 +159,19 @@ base = "nord"
 		t.Fatal("expected parse error notice on malformed config.toml, got none")
 	}
 }
+
+func TestConfigDictationCmd(t *testing.T) {
+	cfgHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	dir := filepath.Join(cfgHome, "gdiff")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("dictation_cmd = \"omarchy dictation\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Load("")
+	if cfg.DictationCmd != "omarchy dictation" {
+		t.Fatalf("DictationCmd = %q, want %q", cfg.DictationCmd, "omarchy dictation")
+	}
+}
