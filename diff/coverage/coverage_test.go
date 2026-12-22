@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestGoCoverprofileAndDiffCoverage(t *testing.T) {
@@ -123,5 +124,48 @@ github.com/example/app/svc2/handler.go:5.1,6.2 1 0
 	}
 	if got, ok := AutoDiscover(symRepo); ok {
 		t.Fatalf("AutoDiscover followed escaping symlink: %q", got)
+	}
+}
+
+func TestAutoDiscoverRustLLVMCovAndStaleness(t *testing.T) {
+	dir := t.TempDir()
+	lcovDir := filepath.Join(dir, "target", "llvm-cov")
+	if err := os.MkdirAll(lcovDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lcovPath := filepath.Join(lcovDir, "lcov.info")
+	body := "SF:src/lib.rs\nDA:1,1\nDA:2,0\nend_of_record\n"
+	if err := os.WriteFile(lcovPath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := AutoDiscover(dir)
+	if !ok || got != lcovPath {
+		t.Fatalf("AutoDiscover = (%q, %v), want (%q, true)", got, ok, lcovPath)
+	}
+	prof, err := LoadFile(got, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srcFile := filepath.Join(dir, "src", "lib.rs")
+	if err := os.MkdirAll(filepath.Dir(srcFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(srcFile, []byte("fn a() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Backdate lcov.info so src/lib.rs is newer.
+	past := time.Now().Add(-1 * time.Minute)
+	if err := os.Chtimes(lcovPath, past, past); err != nil {
+		t.Fatal(err)
+	}
+	prof.ModTime = past
+	if !prof.IsFileStale(srcFile) {
+		t.Fatal("expected src/lib.rs newer than lcov.info to be stale")
+	}
+	if err := os.Chtimes(srcFile, past, past); err != nil {
+		t.Fatal(err)
+	}
+	if prof.IsFileStale(srcFile) {
+		t.Fatal("expected src/lib.rs matching lcov.info mtime not to be stale")
 	}
 }

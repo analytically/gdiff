@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/diff/coverage"
@@ -64,7 +65,12 @@ func (a *App) formatFileCovBadge(slot *fileSlot) (text string, fg tcell.Color) {
 	} else if pct < 100 {
 		fg = a.theme.WarnFG
 	}
-	return fmt.Sprintf("cov %d/%d (%d%%)", c, tot, pct), fg
+	badge := fmt.Sprintf("cov %d/%d (%d%%)", c, tot, pct)
+	if a.opts.RepoDir != "" && a.cov.IsFileStale(filepath.Join(a.opts.RepoDir, filepath.FromSlash(slot.entry.Path))) {
+		badge += " stale"
+		fg = a.theme.WarnFG
+	}
+	return badge, fg
 }
 
 func (a *App) jumpNextUncovered() {

@@ -20,6 +20,7 @@ import (
 	"github.com/analytically/gdiff/diff"
 	"github.com/analytically/gdiff/diff/coverage"
 	"github.com/analytically/gdiff/diff/highlight"
+	"github.com/analytically/gdiff/diff/proofs"
 	"github.com/analytically/gdiff/diff/search"
 	"github.com/analytically/gdiff/vcs/git"
 	"github.com/analytically/gdiff/vcs/reviewlog"
@@ -172,6 +173,7 @@ type App struct {
 	highlights            []session.Highlight
 	cov                   *coverage.Profile
 	showCoverage          bool
+	proofs                *proofs.Manifest
 	movedLines            map[diff.MovedLineKey]bool
 	movedBlocks           []diff.MovedBlock
 	showMoved             bool
@@ -423,6 +425,19 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 				if a.opts.ShowCoverage != nil {
 					a.showCoverage = *a.opts.ShowCoverage
 				}
+			}
+		}
+	}
+	if !a.opts.NoProofs {
+		proofsPath := a.opts.ProofsPath
+		if proofsPath == "" {
+			if p, ok := proofs.AutoDiscover(a.opts.RepoDir); ok {
+				proofsPath = p
+			}
+		}
+		if proofsPath != "" {
+			if mf, err := proofs.LoadFile(proofsPath); err == nil {
+				a.proofs = mf
 			}
 		}
 	}

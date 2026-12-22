@@ -167,6 +167,16 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 				}},
 			}
 			items = a.appendPresetMenuItemsWithContext(items, "file", "File: "+p)
+			if uncov, ok := a.uncoveredMenuItem(p, a.fileAddedLines(&a.slots[idx]), "file"); ok {
+				items = append(items, menuItem{separator: true}, uncov)
+			}
+			if a.proofs != nil {
+				sum := a.proofs.FileSummary(p, a.fileAddedLines(&a.slots[idx]), a.commitHash)
+				if pItems := a.proofMenuItems(sum.Items, "file"); len(pItems) > 0 {
+					items = append(items, menuItem{separator: true})
+					items = append(items, pItems...)
+				}
+			}
 			return items
 		}
 	}
@@ -231,6 +241,32 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 		items = append(items, menuItem{separator: true})
 	}
 	items = a.appendPresetMenuItems(items, "selection", false)
+	if fp, fromLn, toLn, ok := a.selectedFileLineSpan(); ok {
+		var spanLines []int
+		for ln := fromLn; ln <= toLn && ln-fromLn < 500; ln++ {
+			spanLines = append(spanLines, ln)
+		}
+		var dynamic []menuItem
+		if uncov, ok := a.uncoveredMenuItem(fp, spanLines, "selection"); ok {
+			dynamic = append(dynamic, uncov)
+		}
+		if a.proofs != nil {
+			var added []int
+			for i := range a.slots {
+				if a.slots[i].entry.Path == fp {
+					added = a.fileAddedLines(&a.slots[i])
+					break
+				}
+			}
+			if pItems := a.proofMenuItems(a.proofs.ItemsForLineRange(fp, fromLn, toLn, added, a.commitHash), "selection"); len(pItems) > 0 {
+				dynamic = append(dynamic, pItems...)
+			}
+		}
+		if len(dynamic) > 0 {
+			items = append(items, menuItem{separator: true})
+			items = append(items, dynamic...)
+		}
+	}
 	items = append(items,
 		menuItem{separator: true},
 		menuItem{label: "Send pointer to agent", hint: "p", action: func(a *App) bool {

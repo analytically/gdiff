@@ -288,6 +288,8 @@ type Options struct {
 	CoveragePath       string
 	NoCoverage         bool
 	ShowCoverage       *bool
+	ProofsPath         string
+	NoProofs           bool
 	HideMermaid        bool
 	HideGoImports      bool
 	RenderMarkdown     bool

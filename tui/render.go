@@ -502,9 +502,15 @@ func (a *App) drawFileBar(x, y, w int, slot *fileSlot) {
 		statsW += 6 // " " + 5 GitHub diffstat blocks
 	}
 	covText, covFG := a.formatFileCovBadge(slot)
+	proofText, proofFG := a.formatFileProofBadge(slot)
+	badgeText := ""
 	covW := 0
 	if covText != "" {
-		covW = len(covText) + 2
+		badgeText = covText
+		covW = textDisplayWidth(covText) + 2
+	}
+	if proofText != "" {
+		covW += textDisplayWidth(proofText) + 2
 	}
 	// Reserve room right next to filename for clickable Copy (⧉) and Expand-all (↕ / ×) buttons.
 	hasExpandable := !slot.collapsed && fileHasExpandableGaps(slot)
@@ -566,8 +572,17 @@ func (a *App) drawFileBar(x, y, w int, slot *fileSlot) {
 			fileIdx: e.Index,
 		})
 	}
-	if covText != "" && (x+w-1-statsW-covW) > cx {
-		drawText(a.screen, x+w-1-statsW-covW, y, x+w-1-statsW, covText, st.Foreground(covFG))
+	if (badgeText != "" || proofText != "") && (x+w-1-statsW-covW) > cx {
+		bx := x + w - 1 - statsW - covW
+		if proofText != "" {
+			bx = drawText(a.screen, bx, y, x+w-1-statsW, proofText, st.Foreground(proofFG))
+			if badgeText != "" {
+				bx += 2
+			}
+		}
+		if badgeText != "" {
+			drawText(a.screen, bx, y, x+w-1-statsW, badgeText, st.Foreground(covFG))
+		}
 	}
 	if slot.diff != nil && slot.diff.Binary && slot.diff.HasSizes {
 		label, fg := formatBinaryDeltaBadge(slot.diff, a.theme)

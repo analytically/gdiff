@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // State classifies one source line's execution status in a coverage profile.
@@ -32,6 +33,7 @@ type Profile struct {
 	Path      string
 	Format    string // "go" or "lcov"
 	Files     map[string][]Range
+	ModTime   time.Time
 	moduleDir string
 }
 
@@ -51,6 +53,9 @@ func AutoDiscover(repoDir string) (string, bool) {
 	candidates := []string{
 		"cover.out",
 		"coverage.out",
+		".gdiff/cover.out",
+		"target/llvm-cov/lcov.info",
+		".gdiff/lcov.info",
 		"coverage/lcov.info",
 		"lcov.info",
 	}
@@ -70,10 +75,12 @@ func LoadFile(path, repoDir string) (*Profile, error) {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
+	var modTime time.Time
 	if info, err := f.Stat(); err == nil {
 		if !info.Mode().IsRegular() || info.Size() > maxCoverageFileBytes {
 			return nil, os.ErrInvalid
 		}
+		modTime = info.ModTime()
 	}
 
 	absRepo := repoDir
@@ -88,6 +95,7 @@ func LoadFile(path, repoDir string) (*Profile, error) {
 	p := &Profile{
 		Path:      path,
 		Files:     make(map[string][]Range),
+		ModTime:   modTime,
 		moduleDir: modPrefix,
 	}
 
@@ -175,6 +183,18 @@ func LoadFile(path, repoDir string) (*Profile, error) {
 		p.Files[k] = rs
 	}
 	return p, nil
+}
+
+// IsFileStale reports whether the source file on disk is newer than this coverage profile.
+func (p *Profile) IsFileStale(absPath string) bool {
+	if p == nil || p.ModTime.IsZero() || absPath == "" {
+		return false
+	}
+	info, err := os.Stat(absPath)
+	if err != nil {
+		return false
+	}
+	return info.ModTime().After(p.ModTime.Add(time.Second))
 }
 
 // LineState returns the coverage state for line (1-based) in repo-relative filePath.
