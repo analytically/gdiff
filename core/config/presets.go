@@ -3,69 +3,102 @@ package config
 import "strings"
 
 // ReviewPreset defines a reusable, provider-neutral agent review prompt preset
-// with optional routing hints (provider, model, effort, fresh session).
+// with optional routing hints (provider, model, effort, fresh session, inline).
 type ReviewPreset struct {
-	ID       string `toml:"id"`
-	Label    string `toml:"label"`
-	Scope    string `toml:"scope"` // "commit" | "selection" | "both"
-	Provider string `toml:"provider"`
-	Model    string `toml:"model"`
-	Effort   string `toml:"effort"` // "low" | "medium" | "high"
-	Fresh    bool   `toml:"fresh"`
-	Prompt   string `toml:"prompt"`
+	ID       string   `toml:"id"`
+	Label    string   `toml:"label"`
+	Scope    string   `toml:"scope"`  // legacy single scope: "commit" | "range" | "file" | "selection" | "both"
+	Scopes   []string `toml:"scopes"` // preferred multi-scope list: ["commit", "range", "file", "selection"]
+	Provider string   `toml:"provider"`
+	Model    string   `toml:"model"`
+	Effort   string   `toml:"effort"` // "low" | "medium" | "high"
+	Fresh    bool     `toml:"fresh"`
+	Inline   bool     `toml:"inline"` // true = aimed at inline card explanation/output
+	Prompt   string   `toml:"prompt"`
 }
 
-// DefaultReviewPresets returns the built-in low-noise code-review presets.
+// MatchesScope reports whether the preset applies to the given context menu zone
+// ("commit", "range", "file", or "selection").
+func (p ReviewPreset) MatchesScope(scope string) bool {
+	want := strings.ToLower(strings.TrimSpace(scope))
+	if want == "" {
+		return true
+	}
+	if len(p.Scopes) > 0 {
+		for _, s := range p.Scopes {
+			ns := strings.ToLower(strings.TrimSpace(s))
+			if ns == "both" || ns == "all" || ns == want {
+				return true
+			}
+		}
+		return false
+	}
+	ps := strings.ToLower(strings.TrimSpace(p.Scope))
+	return ps == "" || ps == "both" || ps == "all" || ps == want
+}
+
+// DefaultReviewPresets returns the built-in low-noise code-review presets,
+// scoped to the context menu zone where each action makes the most sense.
 func DefaultReviewPresets() []ReviewPreset {
 	return []ReviewPreset{
 		{
+			ID:     "explain",
+			Label:  "Explain this",
+			Scopes: []string{"selection", "file"},
+			Effort: "low",
+			Inline: true,
+			Prompt: "Explain concisely what changed, why it matters, and any subtle risks.",
+		},
+		{
+			ID:     "summarize",
+			Label:  "Summarize changes",
+			Scopes: []string{"range", "commit"},
+			Effort: "low",
+			Inline: true,
+			Prompt: "Summarize what changed across these commits, the core intent, and any notable risks or follow-ups.",
+		},
+		{
 			ID:     "bugs",
 			Label:  "Review for bugs",
-			Scope:  "both",
+			Scopes: []string{"commit", "range", "file"},
 			Effort: "high",
 			Fresh:  true,
 			Prompt: "Find concrete correctness bugs, edge cases, race conditions, or regressions. Skip style nits. Label each item as issue:, suggestion:, or nitpick: with exact file:line.",
 		},
 		{
-			ID:     "explain",
-			Label:  "Explain this",
-			Scope:  "both",
-			Effort: "low",
-			Prompt: "Explain concisely what changed, why it matters, and any subtle risks.",
+			ID:     "security",
+			Label:  "Security audit",
+			Scopes: []string{"commit", "range", "file"},
+			Effort: "high",
+			Fresh:  true,
+			Prompt: "Audit for concrete security flaws: input validation, path/symlink traversal, command/SQL injection, auth/privilege boundaries, and secret leaks. Skip style nits. Label each item as issue:, suggestion:, or nitpick: with exact file:line.",
 		},
 		{
 			ID:     "tests",
 			Label:  "Add missing tests",
-			Scope:  "both",
+			Scopes: []string{"commit", "file", "selection"},
 			Effort: "high",
 			Prompt: "Identify uncovered behavior, add focused tests (preferably in existing test files), and report the measured coverage increment before and after.",
 		},
 		{
 			ID:     "perf",
 			Label:  "Improve performance",
-			Scope:  "both",
+			Scopes: []string{"commit", "file"},
 			Effort: "high",
 			Prompt: "Identify measurable hot-path bottlenecks (allocations, redundant work, cache/memory pressure, blocking I/O, or unnecessary synchronization). Propose minimal changes and require before/after benchmark proof with zero correctness regression.",
 		},
 		{
-			ID:     "security",
-			Label:  "Security audit",
-			Scope:  "both",
-			Effort: "high",
-			Fresh:  true,
-			Prompt: "Audit for concrete security flaws: input validation, path/symlink traversal, command/SQL injection, auth/privilege boundaries, and secret leaks. Skip style nits. Label each item as issue:, suggestion:, or nitpick: with exact file:line.",
-		},
-		{
 			ID:     "simplify",
 			Label:  "Simplify code",
-			Scope:  "both",
+			Scopes: []string{"file", "selection"},
 			Effort: "medium",
+			Inline: true,
 			Prompt: "Remove dead code, legacy shims, redundant branches, and unnecessary complexity without changing behavior.",
 		},
 		{
 			ID:     "rereview",
 			Label:  "Re-review changes",
-			Scope:  "commit",
+			Scopes: []string{"commit"},
 			Effort: "high",
 			Fresh:  true,
 			Prompt: "Re-review this commit against the previous review round and report which findings are fixed and which remain open.",
@@ -97,6 +130,10 @@ func MergeReviewPresets(base, overrides []ReviewPreset) []ReviewPreset {
 			}
 			if ov.Scope != "" {
 				cur.Scope = ov.Scope
+				cur.Scopes = nil
+			}
+			if len(ov.Scopes) > 0 {
+				cur.Scopes = append([]string(nil), ov.Scopes...)
 			}
 			if ov.Provider != "" {
 				cur.Provider = ov.Provider
@@ -109,6 +146,9 @@ func MergeReviewPresets(base, overrides []ReviewPreset) []ReviewPreset {
 			}
 			if ov.Fresh {
 				cur.Fresh = true
+			}
+			if ov.Inline {
+				cur.Inline = true
 			}
 			if ov.Prompt != "" {
 				cur.Prompt = ov.Prompt

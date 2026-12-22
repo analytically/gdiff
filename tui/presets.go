@@ -53,8 +53,7 @@ func (a *App) reviewPresetsForScope(scope string) []config.ReviewPreset {
 		if ov, ok := a.presetEffortOverrides[p.ID]; ok && ov != "" {
 			p.Effort = ov
 		}
-		ps := strings.ToLower(strings.TrimSpace(p.Scope))
-		if ps == "" || ps == "both" || ps == scope {
+		if p.MatchesScope(scope) {
 			out = append(out, p)
 		}
 	}
@@ -62,6 +61,14 @@ func (a *App) reviewPresetsForScope(scope string) []config.ReviewPreset {
 }
 
 func (a *App) buildPresetPrompt(p config.ReviewPreset, isCommit bool) string {
+	scope := "selection"
+	if isCommit {
+		scope = "commit"
+	}
+	return a.buildPresetPromptWithContext(p, scope, "")
+}
+
+func (a *App) buildPresetPromptWithContext(p config.ReviewPreset, scope, extraCtx string) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(p.Prompt))
 
@@ -77,6 +84,9 @@ func (a *App) buildPresetPrompt(p config.ReviewPreset, isCommit bool) string {
 	}
 	if p.Fresh {
 		meta = append(meta, "fresh session")
+	}
+	if p.Inline {
+		meta = append(meta, "inline")
 	}
 	if len(meta) > 0 {
 		b.WriteString("\n\n[review routing: ")
@@ -101,7 +111,10 @@ func (a *App) buildPresetPrompt(p config.ReviewPreset, isCommit bool) string {
 		}
 	}
 
-	if !isCommit {
+	if strings.TrimSpace(extraCtx) != "" {
+		b.WriteString("\n\n")
+		b.WriteString(strings.TrimSpace(extraCtx))
+	} else if scope == "selection" {
 		if selCtx := a.selectedCodeContext(); selCtx != "" {
 			b.WriteString("\n\n")
 			b.WriteString(selCtx)
@@ -111,9 +124,17 @@ func (a *App) buildPresetPrompt(p config.ReviewPreset, isCommit bool) string {
 }
 
 func (a *App) sendPresetToAgent(ctx context.Context, p config.ReviewPreset, isCommit bool) {
-	msg := a.buildPresetPrompt(p, isCommit)
-	kind := sendKindMessage
+	scope := "selection"
 	if isCommit {
+		scope = "commit"
+	}
+	a.sendPresetWithContext(ctx, p, scope, "")
+}
+
+func (a *App) sendPresetWithContext(ctx context.Context, p config.ReviewPreset, scope, extraCtx string) {
+	msg := a.buildPresetPromptWithContext(p, scope, extraCtx)
+	kind := sendKindMessage
+	if scope == "commit" {
 		kind = sendKindCommit
 	}
 	sendOpts := agents.SendOptions{

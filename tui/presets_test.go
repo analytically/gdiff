@@ -49,6 +49,12 @@ func TestBuildPresetPromptIncludesContextAndRepoRules(t *testing.T) {
 	if !strings.Contains(detailed, "verbosity: detailed") || !strings.Contains(detailed, "trade-offs") {
 		t.Fatalf("expected detailed verbosity guidance, got:\n%s", detailed)
 	}
+	inlinePreset := preset
+	inlinePreset.Inline = true
+	withCtx := app.buildPresetPromptWithContext(inlinePreset, "range", "Commit range: a..b (2 commits)")
+	if !strings.Contains(withCtx, "inline") || !strings.Contains(withCtx, "Commit range: a..b (2 commits)") {
+		t.Fatalf("expected inline routing tag and range context, got:\n%s", withCtx)
+	}
 }
 
 func TestContextMenuShowsReviewPresetsByScope(t *testing.T) {
@@ -68,6 +74,7 @@ func TestContextMenuShowsReviewPresetsByScope(t *testing.T) {
 	app.showCommitsSidebar = true
 	app.commits = []git.CommitMeta{
 		{Hash: "abcdef123456", Short: "abcdef1", Subject: "feat: demo", Author: "A", Day: "2026-12-22"},
+		{Hash: "123456abcdef", Short: "123456a", Subject: "fix: edge", Author: "A", Day: "2026-12-22"},
 	}
 	app.commitsCursor = 0
 	app.commitMeta = &app.commits[0]
@@ -83,32 +90,72 @@ func TestContextMenuShowsReviewPresetsByScope(t *testing.T) {
 	app.onPatchLoaded(0, diff.ParseSingleFile(patch, e))
 	app.render()
 
-	// Diff pane menu shows both-scope presets ("Review for bugs", "Explain this", "Add missing tests"),
-	// and hides commit-only "Re-review changes".
-	diffItems := app.buildContextMenuItems(app.sidebarWidth()+10, 12)
-	var diffLabels []string
-	for _, it := range diffItems {
-		diffLabels = append(diffLabels, it.label)
-	}
-	diffJoined := strings.Join(diffLabels, " | ")
-	if !strings.Contains(diffJoined, "Review for bugs") || !strings.Contains(diffJoined, "Explain this") || strings.Contains(diffJoined, "Re-review changes") {
-		t.Fatalf("unexpected diff context menu preset items: %s", diffJoined)
+	joinLabels := func(items []menuItem) string {
+		var out []string
+		for _, it := range items {
+			out = append(out, it.label)
+		}
+		return strings.Join(out, " | ")
 	}
 
-	// Commit sidebar card menu includes commit-only "Re-review changes".
-	if len(app.commitHits) == 0 {
-		t.Fatal("expected commitHits populated")
+	// 1. Diff / selection menu focuses on inline understanding and targeted edits.
+	diffJoined := joinLabels(app.buildContextMenuItems(app.sidebarWidth()+10, 12))
+	for _, want := range []string{"Explain this", "Add missing tests", "Simplify code"} {
+		if !strings.Contains(diffJoined, want) {
+			t.Fatalf("expected %q in diff menu, got: %s", want, diffJoined)
+		}
+	}
+	for _, forbid := range []string{"Review for bugs", "Security audit", "Summarize changes", "Re-review changes"} {
+		if strings.Contains(diffJoined, forbid) {
+			t.Fatalf("did not expect %q in diff menu, got: %s", forbid, diffJoined)
+		}
+	}
+
+	// 2. File header menu includes file-scoped audits and explain.
+	if len(app.fileBarHits) == 0 {
+		t.Fatal("expected fileBarHits populated")
+	}
+	fb := app.fileBarHits[0]
+	fileJoined := joinLabels(app.buildContextMenuItems(fb.startX+2, fb.y))
+	for _, want := range []string{"Explain this", "Review for bugs", "Security audit", "Add missing tests", "Improve performance", "Simplify code"} {
+		if !strings.Contains(fileJoined, want) {
+			t.Fatalf("expected %q in file menu, got: %s", want, fileJoined)
+		}
+	}
+	if strings.Contains(fileJoined, "Re-review changes") {
+		t.Fatalf("did not expect commit-only 'Re-review changes' in file menu, got: %s", fileJoined)
+	}
+
+	// 3. Single commit sidebar card menu includes full commit reviews + re-review, not line-level explain.
+	if len(app.commitHits) < 2 {
+		t.Fatalf("expected >= 2 commitHits populated, got %d", len(app.commitHits))
 	}
 	ch := app.commitHits[0]
-	commitItems := app.buildContextMenuItems(2, ch.startY)
-	var commitLabels []string
-	for _, it := range commitItems {
-		commitLabels = append(commitLabels, it.label)
+	commitJoined := joinLabels(app.buildContextMenuItems(2, ch.startY))
+	for _, want := range []string{"Summarize changes", "Review for bugs", "Security audit", "Add missing tests", "Improve performance", "Re-review changes"} {
+		if !strings.Contains(commitJoined, want) {
+			t.Fatalf("expected %q in commit menu, got: %s", want, commitJoined)
+		}
 	}
-	commitJoined := strings.Join(commitLabels, " | ")
-	if !strings.Contains(commitJoined, "Re-review changes") || !strings.Contains(commitJoined, "Review for bugs") {
-		t.Fatalf("unexpected commit context menu preset items: %s", commitJoined)
+	if strings.Contains(commitJoined, "Explain this") {
+		t.Fatalf("did not expect 'Explain this' in commit menu, got: %s", commitJoined)
 	}
+
+	// 4. Multi-commit range menu includes range-level reviews and summary.
+	app.commitsRangeAnchor = 0
+	app.commitsCursor = 1
+	rangeJoined := joinLabels(app.buildContextMenuItems(2, app.commitHits[1].startY))
+	for _, want := range []string{"Summarize changes", "Review for bugs", "Security audit"} {
+		if !strings.Contains(rangeJoined, want) {
+			t.Fatalf("expected %q in range menu, got: %s", want, rangeJoined)
+		}
+	}
+	for _, forbid := range []string{"Explain this", "Re-review changes"} {
+		if strings.Contains(rangeJoined, forbid) {
+			t.Fatalf("did not expect %q in range menu, got: %s", forbid, rangeJoined)
+		}
+	}
+	app.clearCommitRange()
 
 	// Right-clicking a preset row inside the open context menu cycles effort in place.
 	app.handleMouse(tcell.NewEventMouse(app.sidebarWidth()+10, 12, tcell.Button3, tcell.ModNone))
@@ -116,13 +163,13 @@ func TestContextMenuShowsReviewPresetsByScope(t *testing.T) {
 	bx, by, _, _ := app.ctxMenuBox[0], app.ctxMenuBox[1], app.ctxMenuBox[2], app.ctxMenuBox[3]
 	presetRow := -1
 	for i, it := range app.ctxMenuItems {
-		if it.label == "Review for bugs" {
+		if it.label == "Add missing tests" {
 			presetRow = i
 			break
 		}
 	}
 	if presetRow < 0 {
-		t.Fatal("expected 'Review for bugs' preset in open context menu")
+		t.Fatal("expected 'Add missing tests' preset in open context menu")
 	}
 	app.handleMouse(tcell.NewEventMouse(bx+2, by+1+presetRow, tcell.Button3, tcell.ModNone))
 	if !app.ctxMenuOpen || app.ctxMenuItems[presetRow].hint != "low" {

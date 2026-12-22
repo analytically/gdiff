@@ -11,54 +11,60 @@ func TestDefaultAndMergeReviewPresets(t *testing.T) {
 	if len(defs) < 4 {
 		t.Fatalf("expected >= 4 default presets, got %d", len(defs))
 	}
-	hasBugs, hasExplain, hasTests, hasPerf, hasSecurity, hasSimplify, hasReReview := false, false, false, false, false, false, false
+	hasBugs, hasExplain, hasSummarize, hasTests, hasPerf, hasSecurity, hasSimplify, hasReReview := false, false, false, false, false, false, false, false
 	for _, p := range defs {
 		switch p.ID {
 		case "bugs":
 			hasBugs = true
-			if p.Effort != "high" || !p.Fresh {
-				t.Fatalf("expected bugs preset effort=high fresh=true, got %+v", p)
+			if p.Effort != "high" || !p.Fresh || !p.MatchesScope("commit") || !p.MatchesScope("range") || !p.MatchesScope("file") || p.MatchesScope("selection") {
+				t.Fatalf("unexpected bugs preset: %+v", p)
 			}
 		case "explain":
 			hasExplain = true
-			if p.Effort != "low" {
-				t.Fatalf("expected explain preset effort=low, got %+v", p)
+			if p.Effort != "low" || !p.Inline || !p.MatchesScope("selection") || !p.MatchesScope("file") || p.MatchesScope("commit") {
+				t.Fatalf("unexpected explain preset: %+v", p)
+			}
+		case "summarize":
+			hasSummarize = true
+			if p.Effort != "low" || !p.Inline || !p.MatchesScope("range") || !p.MatchesScope("commit") || p.MatchesScope("selection") {
+				t.Fatalf("unexpected summarize preset: %+v", p)
 			}
 		case "tests":
 			hasTests = true
-			if p.Effort != "high" {
-				t.Fatalf("expected tests preset effort=high, got %+v", p)
+			if p.Effort != "high" || !p.MatchesScope("commit") || !p.MatchesScope("file") || !p.MatchesScope("selection") {
+				t.Fatalf("unexpected tests preset: %+v", p)
 			}
 		case "perf":
 			hasPerf = true
-			if p.Effort != "high" {
-				t.Fatalf("expected perf preset effort=high, got %+v", p)
+			if p.Effort != "high" || !p.MatchesScope("commit") || !p.MatchesScope("file") || p.MatchesScope("selection") {
+				t.Fatalf("unexpected perf preset: %+v", p)
 			}
 		case "security":
 			hasSecurity = true
-			if p.Effort != "high" || !p.Fresh {
-				t.Fatalf("expected security preset effort=high fresh=true, got %+v", p)
+			if p.Effort != "high" || !p.Fresh || !p.MatchesScope("commit") || !p.MatchesScope("range") || !p.MatchesScope("file") || p.MatchesScope("selection") {
+				t.Fatalf("unexpected security preset: %+v", p)
 			}
 		case "simplify":
 			hasSimplify = true
-			if p.Effort != "medium" {
-				t.Fatalf("expected simplify preset effort=medium, got %+v", p)
+			if p.Effort != "medium" || !p.Inline || !p.MatchesScope("file") || !p.MatchesScope("selection") || p.MatchesScope("commit") {
+				t.Fatalf("unexpected simplify preset: %+v", p)
 			}
 		case "rereview":
 			hasReReview = true
-			if p.Scope != "commit" || !p.Fresh {
-				t.Fatalf("expected rereview scope=commit fresh=true, got %+v", p)
+			if !p.MatchesScope("commit") || p.MatchesScope("selection") || p.MatchesScope("range") || !p.Fresh {
+				t.Fatalf("unexpected rereview preset: %+v", p)
 			}
 		}
 	}
-	if !hasBugs || !hasExplain || !hasTests || !hasPerf || !hasSecurity || !hasSimplify || !hasReReview {
+	if !hasBugs || !hasExplain || !hasSummarize || !hasTests || !hasPerf || !hasSecurity || !hasSimplify || !hasReReview {
 		t.Fatalf("missing default presets: %+v", defs)
 	}
 
 	// Override existing preset (keeping unspecified fields) and append a custom one.
+	// Legacy single Scope override clears inherited Scopes.
 	merged := MergeReviewPresets(defs, []ReviewPreset{
-		{ID: "bugs", Model: "opus", Prompt: "Custom bug prompt."},
-		{ID: "allocs", Label: "Alloc check", Scope: "selection", Effort: "high", Prompt: "Find allocations."},
+		{ID: "bugs", Model: "opus", Scope: "both", Prompt: "Custom bug prompt."},
+		{ID: "allocs", Label: "Alloc check", Scopes: []string{"selection", "file"}, Effort: "high", Prompt: "Find allocations."},
 	})
 	if len(merged) != len(defs)+1 {
 		t.Fatalf("expected %d merged presets, got %d", len(defs)+1, len(merged))
@@ -72,10 +78,10 @@ func TestDefaultAndMergeReviewPresets(t *testing.T) {
 			allocs = p
 		}
 	}
-	if bugs.Model != "opus" || bugs.Prompt != "Custom bug prompt." || bugs.Label != "Review for bugs" || bugs.Effort != "high" {
+	if bugs.Model != "opus" || bugs.Prompt != "Custom bug prompt." || bugs.Label != "Review for bugs" || bugs.Effort != "high" || !bugs.MatchesScope("selection") {
 		t.Fatalf("unexpected overridden bugs preset: %+v", bugs)
 	}
-	if allocs.Label != "Alloc check" || allocs.Scope != "selection" {
+	if allocs.Label != "Alloc check" || !allocs.MatchesScope("selection") || !allocs.MatchesScope("file") || allocs.MatchesScope("commit") {
 		t.Fatalf("unexpected appended allocs preset: %+v", allocs)
 	}
 }

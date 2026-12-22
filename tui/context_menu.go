@@ -50,7 +50,16 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 						shas = append(shas, a.commits[i].Short)
 					}
 					var items []menuItem
+					var rangeDesc strings.Builder
+					fmt.Fprintf(&rangeDesc, "Commit range: %s (%d commits)\n", rangeSpec, count)
+					for i := selHi; i >= selLo; i-- {
+						fmt.Fprintf(&rangeDesc, "- %s %s\n", a.commits[i].Short, a.commits[i].Subject)
+					}
+					items = a.appendPresetMenuItemsWithContext(items, "range", rangeDesc.String())
 					if a.commitRangeAllLocal(selLo, selHi) {
+						if len(items) > 0 && !items[len(items)-1].separator {
+							items = append(items, menuItem{separator: true})
+						}
 						items = append(items,
 							menuItem{label: fmt.Sprintf("Rebase %d commits with Agent", count), action: func(a *App) bool {
 								a.rebaseRangeWithAgent(selLo, selHi)
@@ -64,8 +73,10 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 								a.squashOrFixupCommitRange(selLo, selHi, true)
 								return false
 							}},
-							menuItem{separator: true},
 						)
+					}
+					if len(items) > 0 && !items[len(items)-1].separator {
+						items = append(items, menuItem{separator: true})
 					}
 					items = append(items,
 						menuItem{label: fmt.Sprintf("Copy range (%s)", rangeSpec), action: func(a *App) bool {
@@ -138,7 +149,7 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 			if a.slots[idx].collapsed {
 				collapseLabel = "Expand file"
 			}
-			return []menuItem{
+			items := []menuItem{
 				{label: "Copy path", action: func(a *App) bool {
 					_ = copyToClipboard(p)
 					a.statusMsg = "copied " + p
@@ -155,6 +166,8 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 					return false
 				}},
 			}
+			items = a.appendPresetMenuItemsWithContext(items, "file", "File: "+p)
+			return items
 		}
 	}
 
@@ -238,7 +251,11 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 	return items
 }
 
-func (a *App) appendPresetMenuItems(items []menuItem, scope string, isCommit bool) []menuItem {
+func (a *App) appendPresetMenuItems(items []menuItem, scope string, _ bool) []menuItem {
+	return a.appendPresetMenuItemsWithContext(items, scope, "")
+}
+
+func (a *App) appendPresetMenuItemsWithContext(items []menuItem, scope, extraCtx string) []menuItem {
 	presets := a.reviewPresetsForScope(scope)
 	if len(presets) == 0 {
 		return items
@@ -255,7 +272,7 @@ func (a *App) appendPresetMenuItems(items []menuItem, scope string, isCommit boo
 				if ov, ok := a.presetEffortOverrides[preset.ID]; ok && ov != "" {
 					preset.Effort = ov
 				}
-				a.sendPresetToAgent(a.runCtx, preset, isCommit)
+				a.sendPresetWithContext(a.runCtx, preset, scope, extraCtx)
 				return false
 			},
 			onRightClick: func(a *App) string {
