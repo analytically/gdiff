@@ -204,6 +204,8 @@ type App struct {
 	agentRespBody         string
 	agentRespScroll       int
 	agentRespAnchorY      int
+	agentRespLastScrollY  int
+	agentRespBox          [4]int
 	agentRespBtns         []agentRespBtnHit
 	agentRespCtx          agentRespContext
 	modelVerbosity        string
@@ -2182,8 +2184,9 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		}
 	}
 	if a.agentRespOpen {
-		a.handleAgentResponseMouse(ev)
-		return
+		if a.handleAgentResponseMouse(ev) {
+			return
+		}
 	}
 	if a.ctxMenuOpen {
 		a.handleContextMenuMouse(ev)

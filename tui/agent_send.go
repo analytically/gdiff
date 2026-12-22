@@ -284,6 +284,7 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 		a.agentRespTitle = title
 		a.agentRespBody = ""
 		a.agentRespScroll = 0
+		a.agentRespLastScrollY = a.scrollY
 		if a.sel.active {
 			_, _, y1, _ := a.sel.normalized()
 			a.agentRespAnchorY = y1 + 1

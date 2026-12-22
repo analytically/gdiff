@@ -136,7 +136,12 @@ func (a *App) drawAgentResponseOverlay(w, h int) {
 	lines := a.agentResponseStyledLines(innerW)
 
 	// Anchor inline directly below the explained line/selection inside the diff pane
-	// so the code stays visible right above the card.
+	// so the code stays visible right above the card. Track diff scroll so the card
+	// moves smoothly with the code when scrolling outside it.
+	if a.scrollY != a.agentRespLastScrollY {
+		a.agentRespAnchorY -= a.scrollY - a.agentRespLastScrollY
+		a.agentRespLastScrollY = a.scrollY
+	}
 	diffTop := a.diffTopY()
 	promptH := a.commitPromptBarHeight()
 	diffBot := h - 1 - promptH
@@ -169,6 +174,7 @@ func (a *App) drawAgentResponseOverlay(w, h int) {
 	if bodyH < 1 {
 		bodyH = 1
 	}
+	a.agentRespBox = [4]int{bx, by, boxW, boxH}
 	maxScroll := max(0, len(lines)-bodyH)
 	if a.agentRespScroll > maxScroll {
 		a.agentRespScroll = maxScroll
@@ -334,23 +340,31 @@ func (a *App) handleAgentResponseKey(ev *tcell.EventKey) bool {
 	return false
 }
 
-func (a *App) handleAgentResponseMouse(ev *tcell.EventMouse) {
+func (a *App) handleAgentResponseMouse(ev *tcell.EventMouse) bool {
 	mx, my := ev.Position()
 	btns := ev.Buttons()
-	if btns&tcell.WheelUp != 0 {
-		a.agentRespScroll = max(0, a.agentRespScroll-3)
-		return
+	bx, by, bw, bh := a.agentRespBox[0], a.agentRespBox[1], a.agentRespBox[2], a.agentRespBox[3]
+	inside := bw > 0 && mx >= bx && mx < bx+bw && my >= by && my < by+bh
+	if btns&tcell.WheelUp != 0 || btns&tcell.WheelDown != 0 {
+		if !inside {
+			// Let wheel events outside the card scroll the underlying diff pane.
+			return false
+		}
+		if btns&tcell.WheelUp != 0 {
+			a.agentRespScroll = max(0, a.agentRespScroll-3)
+		} else {
+			a.agentRespScroll += 3
+		}
+		return true
 	}
-	if btns&tcell.WheelDown != 0 {
-		a.agentRespScroll += 3
-		return
-	}
-	if btns&tcell.Button1 != 0 {
+	if btns&tcell.Button1 != 0 && inside {
 		for _, bh := range a.agentRespBtns {
 			if bh.y == my && mx >= bh.startX && mx < bh.endX {
 				a.handleAgentResponseAction(bh.key)
-				return
+				return true
 			}
 		}
+		return true
 	}
+	return false
 }
