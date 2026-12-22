@@ -1,0 +1,110 @@
+package tui
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/analytically/gdiff/core/changeset"
+)
+
+func TestHotReloadStateRoundTripAndCleanup(t *testing.T) {
+	if got := cleanExecutablePath("/usr/local/bin/gdiff (deleted)"); got != "/usr/local/bin/gdiff" {
+		t.Fatalf("cleanExecutablePath got %q", got)
+	}
+	if got := cleanExecutablePath("/usr/local/bin/gdiff"); got != "/usr/local/bin/gdiff" {
+		t.Fatalf("cleanExecutablePath unchanged got %q", got)
+	}
+
+	app := New(changeset.Options{Source: changeset.SourceWorkingTree})
+	app.showCommitsSidebar = true
+	app.commitHash = "deadbeef1234"
+	app.commitHdrCustomRows = 6
+	app.commitHdrScroll = 2
+	app.scrollY = 14
+	app.scrollX = 3
+	app.sidebarFilter = "foo"
+	app.unreadCommits = map[string]bool{"aaa": true, "bbb": true}
+
+	st := app.captureReloadState()
+	path, err := writeReloadState(st)
+	if err != nil {
+		t.Fatalf("writeReloadState: %v", err)
+	}
+	t.Setenv(hotReloadStateEnv, path)
+
+	loaded := consumeReloadState()
+	if loaded == nil {
+		t.Fatalf("expected consumeReloadState to return state")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("expected temp state file removed after consume, stat err=%v", err)
+	}
+	if os.Getenv(hotReloadStateEnv) != "" {
+		t.Fatalf("expected %s unset after consume", hotReloadStateEnv)
+	}
+	if !loaded.CommitsMode || loaded.CommitHash != "deadbeef1234" || loaded.CommitHdrCustomRows != 6 ||
+		loaded.CommitHdrScroll != 2 || loaded.ScrollY != 14 || loaded.ScrollX != 3 || loaded.SidebarFilter != "foo" {
+		t.Fatalf("unexpected reloaded state: %+v", loaded)
+	}
+	slices.Sort(loaded.UnreadCommits)
+	if !slices.Equal(loaded.UnreadCommits, []string{"aaa", "bbb"}) {
+		t.Fatalf("unexpected unread commits: %+v", loaded.UnreadCommits)
+	}
+
+	restored := New(changeset.Options{Source: changeset.SourceWorkingTree})
+	restored.applyReloadState(loaded)
+	if restored.commitHdrCustomRows != 6 || restored.commitHdrScroll != 2 ||
+		restored.scrollY != 14 || restored.scrollX != 3 || restored.sidebarFilter != "foo" ||
+		!restored.unreadCommits["aaa"] || !restored.unreadCommits["bbb"] || restored.statusMsg != "reloaded" {
+		t.Fatalf("applyReloadState did not restore fields properly")
+	}
+}
+
+func TestHotReloadEnvAndFileIdentity(t *testing.T) {
+	base := []string{"PATH=/usr/bin", hotReloadStateEnv + "=/old.json", "TERM=xterm"}
+	got := envWithReloadState(base, "/new.json")
+	if !slices.Contains(got, hotReloadStateEnv+"=/new.json") {
+		t.Fatalf("expected new state env var, got %+v", got)
+	}
+	if slices.Contains(got, hotReloadStateEnv+"=/old.json") {
+		t.Fatalf("expected old state env var removed, got %+v", got)
+	}
+
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "gdiff")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fi1, err := os.Stat(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id1 := fileIdentityOf(fi1)
+	if !isExecutableFile(fi1) {
+		t.Fatalf("expected executable file")
+	}
+	if fileIdentityChanged(id1, id1) {
+		t.Fatalf("identical file should not report changed")
+	}
+
+	// Atomic rename replacement with new content.
+	tmp := bin + ".new"
+	if err := os.WriteFile(tmp, []byte("#!/bin/sh\necho updated\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(2 * time.Second)
+	_ = os.Chtimes(tmp, future, future)
+	if err := os.Rename(tmp, bin); err != nil {
+		t.Fatal(err)
+	}
+	fi2, err := os.Stat(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fileIdentityChanged(id1, fileIdentityOf(fi2)) {
+		t.Fatalf("expected replaced binary to report changed")
+	}
+}
