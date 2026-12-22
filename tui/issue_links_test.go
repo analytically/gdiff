@@ -22,11 +22,20 @@ func TestParseGitHubRepoBase(t *testing.T) {
 
 func TestFindIssueRefs(t *testing.T) {
 	base := "https://github.com/junegunn/fzf"
-	got := findIssueRefs("Fix #3134 and (#4992), ignore #ff7b72 and foo#123", base)
-	if len(got) != 2 {
-		t.Fatalf("expected 2 issue refs, got %+v", got)
+	got := findIssueRefs("Fix #3134, PR #123, pull request #456, expr #789, (#4992), ignore #ff7b72 and foo#123", base)
+	if len(got) != 5 {
+		t.Fatalf("expected 5 issue/PR refs, got %+v", got)
 	}
-	if got[0].url != base+"/issues/3134" || got[1].url != base+"/issues/4992" {
-		t.Fatalf("unexpected issue URLs: %+v", got)
+	wants := []string{
+		base + "/issues/3134",
+		base + "/pull/123",
+		base + "/pull/456",
+		base + "/issues/789",
+		base + "/issues/4992",
+	}
+	for i, w := range wants {
+		if got[i].url != w {
+			t.Fatalf("ref[%d] = %q, want %q", i, got[i].url, w)
+		}
 	}
 }

@@ -84,10 +84,25 @@ func findIssueRefs(text, repoBase string) []lineLink {
 			}
 		}
 		num := text[i+1 : j]
+		kind := "issues"
+		before := strings.ToLower(strings.TrimRight(text[:i], " \t"))
+		if strings.HasSuffix(before, "pr") || strings.HasSuffix(before, "pull") || strings.HasSuffix(before, "pull request") {
+			// Require word boundary before "pr" / "pull" so "expr #1" stays an issue link.
+			match := func(kw string) bool {
+				if !strings.HasSuffix(before, kw) {
+					return false
+				}
+				start := len(before) - len(kw)
+				return start == 0 || !unicode.IsLetter(rune(before[start-1])) && !unicode.IsDigit(rune(before[start-1])) && before[start-1] != '_'
+			}
+			if match("pr") || match("pull") || match("pull request") {
+				kind = "pull"
+			}
+		}
 		out = append(out, lineLink{
 			startByte: i,
 			endByte:   j,
-			url:       repoBase + "/issues/" + num,
+			url:       repoBase + "/" + kind + "/" + num,
 		})
 		i = j - 1
 	}
