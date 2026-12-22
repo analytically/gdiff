@@ -997,7 +997,7 @@ func TestThemeMenuTCyclesAfterPromptFocusAndPreview(t *testing.T) {
 	app.commitPromptFocused = true
 	app.commitPromptBuf = "keep"
 
-	// Clicking View menu label must blur commitPromptFocused, then clicking Theme opens the submenu.
+	// Clicking View menu label must blur commitPromptFocused.
 	specs := app.menuSpecs()
 	viewSpec := specs[0]
 	app.handleMouse(tcell.NewEventMouse(viewSpec.left+1, 0, tcell.Button1, tcell.ModNone))
@@ -1016,34 +1016,51 @@ func TestThemeMenuTCyclesAfterPromptFocusAndPreview(t *testing.T) {
 		t.Fatal("expected Theme submenu item inside View menu")
 	}
 	bx, by := app.menuBox[0], app.menuBox[1]
-	app.handleMouse(tcell.NewEventMouse(bx+2, by+1+themeRow-app.menuScroll, tcell.Button1, tcell.ModNone))
-	if app.activeMenu != menuTheme {
-		t.Fatalf("expected clicking View->Theme to open menuTheme, got %v", app.activeMenu)
+	// Hovering View->Theme cascades the Theme submenu immediately next to View (no overlap).
+	app.handleMouse(tcell.NewEventMouse(bx+2, by+1+themeRow-app.menuScroll, tcell.ButtonNone, tcell.ModNone))
+	if app.activeMenu != menuView || !app.themeSubOpen {
+		t.Fatalf("expected hovering View->Theme to open cascading submenu, menu=%v subOpen=%v", app.activeMenu, app.themeSubOpen)
 	}
-	// Move down to preview, then press 't' — must advance from menuCursor (not jump back to old opts.Theme).
+	app.render()
+	if app.themeSubBox[0] < app.menuBox[0]+app.menuBox[2] {
+		t.Fatalf("expected Theme submenu (%v) beside View menu (%v), not overlapping", app.themeSubBox, app.menuBox)
+	}
+	// Pointer cursor works inside the cascading Theme submenu.
+	if got := app.cursorShapeAt(app.themeSubBox[0]+2, app.themeSubBox[1]+1, tcell.ButtonNone); got != mouseCursorPointer {
+		t.Fatalf("expected pointer cursor inside Theme submenu, got %q", got)
+	}
+	// Move down to preview, then press 't' — must advance themeSubCursor (not jump back to old opts.Theme).
 	app.handleKeyEvent(t.Context(), tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
-	afterDown := app.menuCursor
+	afterDown := app.themeSubCursor
 	app.handleKeyEvent(t.Context(), tcell.NewEventKey(tcell.KeyRune, 't', tcell.ModNone))
 	wantCursor := (afterDown + 1) % len(app.menuItems(menuTheme))
-	if app.menuCursor != wantCursor {
-		t.Fatalf("expected 't' after preview to advance menuCursor %d -> %d, got %d", afterDown, wantCursor, app.menuCursor)
+	if app.themeSubCursor != wantCursor {
+		t.Fatalf("expected 't' after preview to advance themeSubCursor %d -> %d, got %d", afterDown, wantCursor, app.themeSubCursor)
 	}
 	if app.commitPromptBuf != "keep" {
 		t.Fatalf("expected commitPromptBuf untouched, got %q", app.commitPromptBuf)
 	}
 	app.handleKeyEvent(t.Context(), tcell.NewEventKey(tcell.KeyRune, 'T', tcell.ModNone))
-	if app.menuCursor != afterDown {
-		t.Fatalf("expected 'T' to cycle back to %d, got %d", afterDown, app.menuCursor)
+	if app.themeSubCursor != afterDown {
+		t.Fatalf("expected 'T' to cycle back to %d, got %d", afterDown, app.themeSubCursor)
 	}
-	// Left inside Theme submenu returns to View with cursor on Theme.
+	// Hovering another View item closes the cascading submenu cleanly.
+	app.handleMouse(tcell.NewEventMouse(bx+2, by+1, tcell.ButtonNone, tcell.ModNone))
+	if app.themeSubOpen || app.activeMenu != menuView {
+		t.Fatalf("expected hovering another View item to close submenu, menu=%v subOpen=%v", app.activeMenu, app.themeSubOpen)
+	}
+	// Re-open via hover, close via Left (keeps View open on Theme row), reopen via Right.
+	app.handleMouse(tcell.NewEventMouse(bx+2, by+1+themeRow-app.menuScroll, tcell.ButtonNone, tcell.ModNone))
+	if !app.themeSubOpen {
+		t.Fatal("expected hover on Theme to re-open submenu")
+	}
 	app.handleKeyEvent(t.Context(), tcell.NewEventKey(tcell.KeyLeft, 0, tcell.ModNone))
-	if app.activeMenu != menuView || app.menuCursor != themeRow {
-		t.Fatalf("expected Left in Theme submenu to return to View[%d], got menu=%v cursor=%d", themeRow, app.activeMenu, app.menuCursor)
+	if app.activeMenu != menuView || app.themeSubOpen || app.menuCursor != themeRow {
+		t.Fatalf("expected Left to close submenu and stay on View[%d], got menu=%v subOpen=%v cursor=%d", themeRow, app.activeMenu, app.themeSubOpen, app.menuCursor)
 	}
-	// Right on View->Theme re-opens Theme submenu.
 	app.handleKeyEvent(t.Context(), tcell.NewEventKey(tcell.KeyRight, 0, tcell.ModNone))
-	if app.activeMenu != menuTheme {
-		t.Fatalf("expected Right on View->Theme to open menuTheme, got %v", app.activeMenu)
+	if app.activeMenu != menuView || !app.themeSubOpen {
+		t.Fatalf("expected Right on View->Theme to open cascading submenu, menu=%v subOpen=%v", app.activeMenu, app.themeSubOpen)
 	}
 }
 

@@ -199,6 +199,10 @@ type App struct {
 	ctxMenuCursor         int
 	ctxMenuBox            [4]int
 	hoveredMenu           menuID
+	themeSubOpen          bool
+	themeSubBox           [4]int
+	themeSubCursor        int
+	themeSubScroll        int
 	modePillHits          []modePillHit
 	presetEffortOverrides map[string]string
 	agentSendOpts         agents.SendOptions
@@ -732,6 +736,8 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 				prevMenuCursor := a.menuCursor
 				prevActiveMenu := a.activeMenu
 				prevHoveredMenu := a.hoveredMenu
+				prevThemeSubOpen := a.themeSubOpen
+				prevThemeSubCursor := a.themeSubCursor
 				a.handleMouse(e)
 				if a.quitRequested {
 					return nil
@@ -740,6 +746,8 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 					(a.ctxMenuOpen && a.ctxMenuCursor != prevCtxCursor) ||
 					a.activeMenu != prevActiveMenu ||
 					a.hoveredMenu != prevHoveredMenu ||
+					a.themeSubOpen != prevThemeSubOpen ||
+					(a.themeSubOpen && a.themeSubCursor != prevThemeSubCursor) ||
 					(a.activeMenu != menuNone && a.menuCursor != prevMenuCursor) {
 					dirty = true
 				}
@@ -1561,11 +1569,71 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 		return a.handleContextMenuKey(ev)
 	}
 	if a.activeMenu != menuNone {
+		// Cascading Theme submenu open beside View: route keyboard events to it first.
+		if a.activeMenu == menuView && a.themeSubOpen {
+			subItems := a.menuItems(menuTheme)
+			switch ev.Key() {
+			case tcell.KeyEscape, tcell.KeyF10, tcell.KeyCtrlC:
+				a.closeMenus()
+			case tcell.KeyLeft, tcell.KeyBacktab:
+				a.closeThemeSubmenu()
+			case tcell.KeyRight, tcell.KeyTab:
+				a.closeThemeSubmenu()
+				a.cycleTopMenu(1)
+			case tcell.KeyUp:
+				if len(subItems) > 0 {
+					next := a.themeSubCursor
+					for step := 0; step < len(subItems); step++ {
+						next--
+						if next < 0 {
+							next = len(subItems) - 1
+						}
+						if !subItems[next].separator {
+							a.themeSubCursor = next
+							a.syncMenuThemePreview()
+							break
+						}
+					}
+				}
+			case tcell.KeyDown:
+				if len(subItems) > 0 {
+					next := a.themeSubCursor
+					for step := 0; step < len(subItems); step++ {
+						next = (next + 1) % len(subItems)
+						if !subItems[next].separator {
+							a.themeSubCursor = next
+							a.syncMenuThemePreview()
+							break
+						}
+					}
+				}
+			case tcell.KeyRune:
+				if (ev.Rune() == 't' || ev.Rune() == 'T') && len(subItems) > 0 {
+					delta := 1
+					if ev.Rune() == 'T' {
+						delta = -1
+					}
+					next := (a.themeSubCursor + delta + len(subItems)) % len(subItems)
+					for tries := 0; tries < len(subItems) && subItems[next].separator; tries++ {
+						next = (next + delta + len(subItems)) % len(subItems)
+					}
+					a.themeSubCursor = next
+					a.applyTheme(subItems[next].label)
+				}
+			case tcell.KeyEnter:
+				if a.themeSubCursor >= 0 && a.themeSubCursor < len(subItems) && subItems[a.themeSubCursor].action != nil {
+					quit := subItems[a.themeSubCursor].action(a)
+					a.closeMenus()
+					return quit
+				}
+				a.closeMenus()
+			}
+			return false
+		}
 		items := a.menuItems(a.activeMenu)
 		switch ev.Key() {
 		case tcell.KeyEscape, tcell.KeyF10, tcell.KeyCtrlC:
-			a.cancelThemePreview()
-			a.activeMenu = menuNone
+			a.closeMenus()
 		case tcell.KeyLeft, tcell.KeyBacktab:
 			a.cancelThemePreview()
 			if a.activeMenu == menuTheme {
@@ -1582,8 +1650,8 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 			}
 			a.cycleTopMenu(-1)
 		case tcell.KeyRight, tcell.KeyTab:
-			if ev.Key() == tcell.KeyRight && a.menuCursor >= 0 && a.menuCursor < len(items) && items[a.menuCursor].submenu != menuNone {
-				a.openMenu(items[a.menuCursor].submenu)
+			if ev.Key() == tcell.KeyRight && a.menuCursor >= 0 && a.menuCursor < len(items) && items[a.menuCursor].submenu == menuTheme {
+				a.openThemeSubmenu()
 				return false
 			}
 			a.cancelThemePreview()
@@ -1671,19 +1739,17 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 			}
 		case tcell.KeyEnter:
 			if a.menuCursor >= 0 && a.menuCursor < len(items) && !items[a.menuCursor].separator {
-				if items[a.menuCursor].submenu != menuNone {
-					a.openMenu(items[a.menuCursor].submenu)
+				if items[a.menuCursor].submenu == menuTheme {
+					a.openThemeSubmenu()
 					return false
 				}
 				if items[a.menuCursor].action != nil {
 					quit := items[a.menuCursor].action(a)
-					a.cancelThemePreview()
-					a.activeMenu = menuNone
+					a.closeMenus()
 					return quit
 				}
 			}
-			a.cancelThemePreview()
-			a.activeMenu = menuNone
+			a.closeMenus()
 		}
 		return false
 	}
@@ -2222,13 +2288,28 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	// Route mouse wheel inside an open dropdown menu (and swallow wheel outside it)
 	// so scrolling with a menu open never moves the diff behind it.
 	if a.activeMenu != menuNone && (btns&tcell.WheelUp != 0 || btns&tcell.WheelDown != 0) {
+		delta := 1
+		if btns&tcell.WheelUp != 0 {
+			delta = -1
+		}
+		if a.activeMenu == menuView && a.themeSubOpen {
+			sx, sy, sw, sh := a.themeSubBox[0], a.themeSubBox[1], a.themeSubBox[2], a.themeSubBox[3]
+			if sw > 0 && mx >= sx && mx < sx+sw && my >= sy && my < sy+sh {
+				subItems := a.menuItems(menuTheme)
+				next := a.themeSubCursor + delta
+				for next >= 0 && next < len(subItems) && subItems[next].separator {
+					next += delta
+				}
+				if next >= 0 && next < len(subItems) {
+					a.themeSubCursor = next
+					a.syncMenuThemePreview()
+				}
+				return
+			}
+		}
 		items := a.menuItems(a.activeMenu)
 		bx, by, bw, bh := a.menuBox[0], a.menuBox[1], a.menuBox[2], a.menuBox[3]
 		if bw > 0 && mx >= bx && mx < bx+bw && my >= by && my < by+bh {
-			delta := 1
-			if btns&tcell.WheelUp != 0 {
-				delta = -1
-			}
 			next := a.menuCursor + delta
 			for next >= 0 && next < len(items) && items[next].separator {
 				next += delta
@@ -2292,8 +2373,10 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 				a.showPalette = false
 				a.showHelp = false
 				if a.activeMenu == sp.id {
-					a.activeMenu = menuNone
+					a.closeMenus()
 				} else {
+					a.themeSubOpen = false
+					a.themeSubBox = [4]int{}
 					a.activeMenu = sp.id
 					if sp.id == menuTheme {
 						a.menuCursor = a.activeThemeMenuIndex()
@@ -2374,6 +2457,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			for _, sp := range a.menuSpecs() {
 				if mx >= sp.left && mx < sp.left+sp.width {
 					if sp.id != a.activeMenu {
+						a.closeThemeSubmenu()
 						a.cancelThemePreview()
 						a.activeMenu = sp.id
 						a.menuCursor = 0
@@ -2386,29 +2470,71 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 				}
 			}
 		}
+		// Hover inside the open cascading Theme submenu updates preview live.
+		if a.activeMenu == menuView && a.themeSubOpen {
+			sx, sy, sw, sh := a.themeSubBox[0], a.themeSubBox[1], a.themeSubBox[2], a.themeSubBox[3]
+			if sw > 0 && sh > 0 && mx >= sx && mx < sx+sw && my >= sy+1 && my < sy+sh-1 {
+				subItems := a.menuItems(menuTheme)
+				idx := a.themeSubScroll + (my - (sy + 1))
+				if idx >= 0 && idx < len(subItems) && !subItems[idx].separator && idx != a.themeSubCursor {
+					a.themeSubCursor = idx
+					a.syncMenuThemePreview()
+				}
+				return
+			}
+		}
 		items := a.menuItems(a.activeMenu)
 		bx, by, bw, bh := a.menuBox[0], a.menuBox[1], a.menuBox[2], a.menuBox[3]
 		if bw > 0 && bh > 0 && mx >= bx && mx < bx+bw && my >= by+1 && my < by+bh-1 {
 			idx := a.menuScroll + (my - (by + 1))
-			if idx >= 0 && idx < len(items) && !items[idx].separator && idx != a.menuCursor {
-				a.menuCursor = idx
-				if a.activeMenu == menuTheme {
-					a.syncMenuThemePreview()
+			if idx >= 0 && idx < len(items) && !items[idx].separator {
+				if idx != a.menuCursor {
+					a.menuCursor = idx
+					if a.activeMenu == menuTheme {
+						a.syncMenuThemePreview()
+					}
+				}
+				// Hovering "Theme ▸" inside View cascades the Theme submenu beside View;
+				// hovering any other View item closes it and cancels preview.
+				if a.activeMenu == menuView {
+					if items[idx].submenu == menuTheme {
+						if !a.themeSubOpen {
+							a.openThemeSubmenu()
+						}
+					} else if a.themeSubOpen {
+						a.closeThemeSubmenu()
+					}
 				}
 			}
 		}
 		return
 	}
-	// Click dropdown item when open (must hit inside dropdown box; outside dismisses).
+	// Click dropdown item when open (check cascading Theme submenu first; outside dismisses both).
 	if btns&tcell.Button1 != 0 && a.activeMenu != menuNone {
+		if a.activeMenu == menuView && a.themeSubOpen {
+			sx, sy, sw, sh := a.themeSubBox[0], a.themeSubBox[1], a.themeSubBox[2], a.themeSubBox[3]
+			if sw > 0 && sh > 0 && mx >= sx && mx < sx+sw && my >= sy+1 && my < sy+sh-1 {
+				subItems := a.menuItems(menuTheme)
+				idx := a.themeSubScroll + (my - (sy + 1))
+				if idx >= 0 && idx < len(subItems) && !subItems[idx].separator && subItems[idx].action != nil {
+					if subItems[idx].action(a) {
+						a.quitRequested = true
+					}
+				}
+				a.closeMenus()
+				return
+			}
+		}
 		items := a.menuItems(a.activeMenu)
 		bx, by, bw, bh := a.menuBox[0], a.menuBox[1], a.menuBox[2], a.menuBox[3]
 		inBox := bw > 0 && bh > 0 && mx >= bx && mx < bx+bw && my >= by+1 && my < by+bh-1
 		if inBox {
 			idx := a.menuScroll + (my - (by + 1))
 			if idx >= 0 && idx < len(items) && !items[idx].separator {
-				if items[idx].submenu != menuNone {
-					a.openMenu(items[idx].submenu)
+				if items[idx].submenu == menuTheme {
+					if !a.themeSubOpen {
+						a.openThemeSubmenu()
+					}
 					return
 				}
 				if items[idx].action != nil && items[idx].action(a) {
@@ -2416,8 +2542,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 				}
 			}
 		}
-		a.cancelThemePreview()
-		a.activeMenu = menuNone
+		a.closeMenus()
 		return
 	}
 	// Handle dragging the vertical sidebar border divider to resize the left list.

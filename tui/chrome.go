@@ -207,7 +207,38 @@ func (a *App) syncPaletteThemePreview() {
 	a.cancelThemePreview()
 }
 
+func (a *App) closeMenus() {
+	a.cancelThemePreview()
+	a.activeMenu = menuNone
+	a.themeSubOpen = false
+	a.themeSubBox = [4]int{}
+}
+
+func (a *App) openThemeSubmenu() {
+	a.themeSubOpen = true
+	a.themeSubScroll = 0
+	a.themeSubCursor = a.activeThemeMenuIndex()
+	a.syncMenuThemePreview()
+}
+
+func (a *App) closeThemeSubmenu() {
+	if !a.themeSubOpen {
+		return
+	}
+	a.themeSubOpen = false
+	a.themeSubBox = [4]int{}
+	a.cancelThemePreview()
+}
+
 func (a *App) syncMenuThemePreview() {
+	if a.activeMenu == menuView && a.themeSubOpen {
+		items := a.menuItems(menuTheme)
+		if a.themeSubCursor >= 0 && a.themeSubCursor < len(items) && !items[a.themeSubCursor].separator {
+			a.beginThemePreview()
+			a.previewTheme(items[a.themeSubCursor].label)
+		}
+		return
+	}
 	if a.activeMenu != menuTheme {
 		return
 	}
@@ -752,25 +783,7 @@ func (a *App) drawMenuBar(w int) {
 	}
 }
 
-func (a *App) drawMenuDropdown(w, h int) {
-	if a.activeMenu == menuNone {
-		return
-	}
-	var anchorX int
-	anchorID := a.activeMenu
-	if anchorID == menuTheme {
-		anchorID = menuView
-	}
-	for _, sp := range a.menuSpecs() {
-		if sp.id == anchorID {
-			anchorX = sp.left
-			break
-		}
-	}
-	items := a.menuItems(a.activeMenu)
-	if len(items) == 0 {
-		return
-	}
+func (a *App) measureDropdownWidth(w int, items []menuItem) int {
 	hasChecks := false
 	maxContentW := 22
 	for _, it := range items {
@@ -796,10 +809,30 @@ func (a *App) drawMenuDropdown(w, h int) {
 	if boxW > w-2 {
 		boxW = w - 2
 	}
+	return boxW
+}
+
+func (a *App) drawDropdownBox(w, h, anchorX, topY int, items []menuItem, cursor int, scroll *int) [4]int {
+	if len(items) == 0 {
+		return [4]int{}
+	}
+	hasChecks := false
+	for _, it := range items {
+		if !it.separator && it.checked != nil {
+			hasChecks = true
+			break
+		}
+	}
+	boxW := a.measureDropdownWidth(w, items)
 	if anchorX+boxW >= w {
 		anchorX = max(0, w-boxW-1)
 	}
-	topY := 1
+	if anchorX < 0 {
+		anchorX = 0
+	}
+	if topY < 1 {
+		topY = 1
+	}
 	maxVisible := h - topY - 3
 	if maxVisible < 3 {
 		maxVisible = 3
@@ -810,27 +843,29 @@ func (a *App) drawMenuDropdown(w, h int) {
 	}
 	start := 0
 	if len(items) > maxVisible {
-		if a.menuCursor < a.menuScroll {
-			a.menuScroll = a.menuCursor
+		if cursor < *scroll {
+			*scroll = cursor
 		}
-		if a.menuCursor >= a.menuScroll+maxVisible {
-			a.menuScroll = a.menuCursor - maxVisible + 1
+		if cursor >= *scroll+maxVisible {
+			*scroll = cursor - maxVisible + 1
 		}
-		if a.menuScroll > len(items)-maxVisible {
-			a.menuScroll = len(items) - maxVisible
+		if *scroll > len(items)-maxVisible {
+			*scroll = len(items) - maxVisible
 		}
-		if a.menuScroll < 0 {
-			a.menuScroll = 0
+		if *scroll < 0 {
+			*scroll = 0
 		}
-		start = a.menuScroll
+		start = *scroll
 	} else {
-		a.menuScroll = 0
+		*scroll = 0
 	}
 	boxH := shown + 2
 	if boxH > h-topY-1 {
 		boxH = h - topY - 1
 	}
-	a.menuBox = [4]int{anchorX, topY, boxW, boxH}
+	if boxH < 3 {
+		return [4]int{}
+	}
 	bg := tcell.StyleDefault.Background(a.theme.HeaderBG).Foreground(a.theme.FG)
 	border := bg.Foreground(a.theme.Accent)
 
@@ -869,7 +904,7 @@ func (a *App) drawMenuDropdown(w, h int) {
 		}
 		st := bg
 		hintSt := st.Foreground(a.theme.Muted)
-		if i == a.menuCursor {
+		if i == cursor {
 			st = tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.FG).Bold(true)
 			hintSt = st.Foreground(a.theme.Accent).Bold(true)
 			fillRow(a.screen, anchorX+1, ry, boxW-2, st)
@@ -896,6 +931,60 @@ func (a *App) drawMenuDropdown(w, h int) {
 		if it.hint != "" {
 			drawText(a.screen, anchorX+boxW-2-hintW, ry, anchorX+boxW-2, it.hint, hintSt)
 		}
+	}
+	return [4]int{anchorX, topY, boxW, boxH}
+}
+
+func (a *App) drawMenuDropdown(w, h int) {
+	a.themeSubBox = [4]int{}
+	if a.activeMenu == menuNone {
+		return
+	}
+	var anchorX int
+	anchorID := a.activeMenu
+	if anchorID == menuTheme {
+		anchorID = menuView
+	}
+	for _, sp := range a.menuSpecs() {
+		if sp.id == anchorID {
+			anchorX = sp.left
+			break
+		}
+	}
+	items := a.menuItems(a.activeMenu)
+	if len(items) == 0 {
+		return
+	}
+	a.menuBox = a.drawDropdownBox(w, h, anchorX, 1, items, a.menuCursor, &a.menuScroll)
+
+	// Render cascading Theme submenu next to View (never overlapping View).
+	if a.activeMenu == menuView && a.themeSubOpen {
+		subItems := a.menuItems(menuTheme)
+		if len(subItems) == 0 {
+			return
+		}
+		themeRow := 0
+		for i, it := range items {
+			if it.submenu == menuTheme {
+				themeRow = i
+				break
+			}
+		}
+		subW := a.measureDropdownWidth(w, subItems)
+		subX := a.menuBox[0] + a.menuBox[2]
+		if subX+subW >= w {
+			subX = max(0, a.menuBox[0]-subW)
+		}
+		subY := a.menuBox[1] + themeRow - a.menuScroll
+		if subY < 1 {
+			subY = 1
+		}
+		// Ensure submenu has room vertically by sliding upward when near the bottom.
+		desiredH := min(len(subItems)+2, max(5, h-3))
+		if subY+desiredH > h-1 {
+			subY = max(1, h-1-desiredH)
+		}
+		a.themeSubBox = a.drawDropdownBox(w, h, subX, subY, subItems, a.themeSubCursor, &a.themeSubScroll)
 	}
 }
 

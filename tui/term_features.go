@@ -292,6 +292,16 @@ func (a *App) cursorShapeAt(mx, my int, btns tcell.ButtonMask) string {
 				}
 			}
 		}
+		if a.activeMenu == menuView && a.themeSubOpen {
+			sx, sy, sw, sh := a.themeSubBox[0], a.themeSubBox[1], a.themeSubBox[2], a.themeSubBox[3]
+			if sw > 0 && mx >= sx && mx < sx+sw && my >= sy && my < sy+sh {
+				subItems := a.menuItems(menuTheme)
+				idx := a.themeSubScroll + (my - (sy + 1))
+				if idx >= 0 && idx < len(subItems) && !subItems[idx].separator && subItems[idx].action != nil {
+					return mouseCursorPointer
+				}
+			}
+		}
 		bx, by, bw, bh := a.menuBox[0], a.menuBox[1], a.menuBox[2], a.menuBox[3]
 		if bw > 0 && mx >= bx && mx < bx+bw && my >= by && my < by+bh {
 			items := a.menuItems(a.activeMenu)
