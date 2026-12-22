@@ -667,12 +667,14 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 				wasDragging := a.marqueeDragActive || a.draggingScrollbar || a.draggingCommitHdr || a.draggingSidebar || a.sel.dragging
 				prevCtxCursor := a.ctxMenuCursor
 				prevMenuCursor := a.menuCursor
+				prevActiveMenu := a.activeMenu
 				a.handleMouse(e)
 				if a.quitRequested {
 					return nil
 				}
 				if e.Buttons() != tcell.ButtonNone || wasDragging ||
 					(a.ctxMenuOpen && a.ctxMenuCursor != prevCtxCursor) ||
+					a.activeMenu != prevActiveMenu ||
 					(a.activeMenu != menuNone && a.menuCursor != prevMenuCursor) {
 					dirty = true
 				}
@@ -2221,8 +2223,25 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		a.activeMenu = menuNone
 		return
 	}
-	// Hover inside an open top dropdown menu updates the highlighted item immediately.
+	// Hover inside an open top dropdown menu updates the highlighted item immediately;
+	// hovering another menu label on row 0 switches straight to that menu (desktop behavior).
 	if btns == tcell.ButtonNone && a.activeMenu != menuNone {
+		if my == 0 && a.width >= 60 {
+			for _, sp := range a.menuSpecs() {
+				if mx >= sp.left && mx < sp.left+sp.width {
+					if sp.id != a.activeMenu {
+						a.cancelThemePreview()
+						a.activeMenu = sp.id
+						a.menuCursor = 0
+						a.menuScroll = 0
+						if sp.id == menuTheme {
+							a.syncMenuThemePreview()
+						}
+					}
+					return
+				}
+			}
+		}
 		items := a.menuItems(a.activeMenu)
 		bx, by, bw, bh := a.menuBox[0], a.menuBox[1], a.menuBox[2], a.menuBox[3]
 		if bw > 0 && bh > 0 && mx >= bx && mx < bx+bw && my >= by+1 && my < by+bh-1 {
