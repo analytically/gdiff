@@ -263,7 +263,8 @@ func (a *App) drawContextMenu(w, h int) {
 	a.ctxMenuBox = [4]int{x, y, menuW, menuH}
 
 	bg := a.theme.HeaderBG
-	borderSt := tcell.StyleDefault.Background(bg).Foreground(a.theme.Border)
+	borderSt := tcell.StyleDefault.Background(bg).Foreground(a.theme.Accent)
+	sepSt := tcell.StyleDefault.Background(bg).Foreground(a.theme.Border)
 	baseSt := tcell.StyleDefault.Background(bg).Foreground(a.theme.FG)
 	selSt := tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.HeaderFG)
 	hintSt := tcell.StyleDefault.Background(bg).Foreground(a.theme.Muted)
@@ -284,7 +285,7 @@ func (a *App) drawContextMenu(w, h int) {
 		if it.separator {
 			a.screen.SetContent(x, ry, '├', nil, borderSt)
 			for c := 1; c < menuW-1; c++ {
-				a.screen.SetContent(x+c, ry, '─', nil, borderSt)
+				a.screen.SetContent(x+c, ry, '─', nil, sepSt)
 			}
 			a.screen.SetContent(x+menuW-1, ry, '┤', nil, borderSt)
 			continue
