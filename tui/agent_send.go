@@ -284,6 +284,12 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 		a.agentRespTitle = title
 		a.agentRespBody = ""
 		a.agentRespScroll = 0
+		a.agentRespCtx = agentRespContext{
+			target:  target,
+			payload: payload,
+			opts:    sendOpts,
+			title:   title,
+		}
 		a.commitPromptBuf = ""
 		a.commitPromptFocused = false
 		a.clearSelection()

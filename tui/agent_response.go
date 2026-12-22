@@ -4,61 +4,133 @@ import (
 	"strings"
 	"time"
 
+	"github.com/analytically/gdiff/agent/agents"
+	"github.com/analytically/gdiff/diff/highlight"
 	"github.com/gdamore/tcell/v2"
 )
 
 type agentResponseEvent struct {
-	when  time.Time
-	title string
-	body  string
-	err   error
+	when   time.Time
+	title  string
+	body   string
+	append bool
+	err    error
 }
 
 func (e *agentResponseEvent) When() time.Time { return e.when }
+
+type agentRespBtnHit struct {
+	y      int
+	startX int
+	endX   int
+	key    rune
+}
+
+type agentRespContext struct {
+	target  agents.Session
+	payload string
+	opts    agents.SendOptions
+	title   string
+}
 
 func (a *App) closeAgentResponse() {
 	a.agentRespOpen = false
 	a.agentRespLoading = false
 	a.agentRespScroll = 0
+	a.agentRespBtns = nil
 }
 
-func (a *App) agentResponseLines(innerW int) []string {
-	if a.agentRespLoading {
-		return []string{"Waiting for agent response…"}
+func (a *App) triggerAgentFollowUp(followUpPrompt string, appendResp bool) {
+	if a.agentRespLoading || a.agentRespCtx.target.Provider == "" || a.runCtx == nil || a.screen == nil {
+		return
 	}
+	payload := followUpPrompt
+	if a.agentRespBody != "" {
+		payload += "\n\nPrevious response:\n" + a.agentRespBody
+	}
+	if a.agentRespCtx.payload != "" {
+		payload += "\n\nOriginal context:\n" + a.agentRespCtx.payload
+	}
+	a.agentRespLoading = true
+	a.agentRespScroll = 0
+	title := a.agentRespCtx.title
+	if title == "" {
+		title = string(a.agentRespCtx.target.Provider)
+	}
+	a.agentRespTitle = title
+	a.statusMsg = "asking " + string(a.agentRespCtx.target.Provider) + "…"
+	runCtx := a.runCtx
+	screen := a.screen
+	ctxCopy := a.agentRespCtx
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		out, sendErr := agents.SendCapturing(runCtx, ctxCopy.target, payload, ctxCopy.opts)
+		_ = screen.PostEvent(&agentResponseEvent{
+			when:   time.Now(),
+			title:  title,
+			body:   out,
+			append: appendResp,
+			err:    sendErr,
+		})
+	}()
+}
+
+type styledRespLine struct {
+	text  string
+	spans []highlight.Span
+}
+
+func (a *App) agentResponseStyledLines(innerW int) []styledRespLine {
+	if a.agentRespLoading {
+		if a.agentRespBody != "" {
+			lines := a.renderAgentMarkdownLines(a.agentRespBody, innerW)
+			return append(lines, styledRespLine{text: ""}, styledRespLine{text: "Expanding explanation…"})
+		}
+		return []styledRespLine{{text: "Waiting for agent response…"}}
+	}
+	return a.renderAgentMarkdownLines(a.agentRespBody, innerW)
+}
+
+func (a *App) renderAgentMarkdownLines(body string, innerW int) []styledRespLine {
 	if innerW < 10 {
 		innerW = 10
 	}
-	raw := strings.ReplaceAll(a.agentRespBody, "\r\n", "\n")
+	raw := strings.ReplaceAll(body, "\r\n", "\n")
 	rawLines := strings.Split(raw, "\n")
-	var out []string
-	for _, line := range rawLines {
-		if line == "" {
-			out = append(out, "")
+	pal := paletteFromTheme(a.theme)
+	rendered := renderMarkdownStream(rawLines, pal, a.hl)
+	out := make([]styledRespLine, 0, len(rendered))
+	for _, rl := range rendered {
+		if rl.text == "" {
+			out = append(out, styledRespLine{text: ""})
 			continue
 		}
-		wrapped := wordWrapLines(line, innerW, 200)
-		if len(wrapped) == 0 {
-			out = append(out, "")
+		if textDisplayWidth(rl.text) <= innerW {
+			out = append(out, styledRespLine{text: rl.text, spans: rl.spans})
 			continue
 		}
-		out = append(out, wrapped...)
+		// Wrap long lines cleanly while keeping short styled lines intact.
+		for _, wline := range wordWrapLines(rl.text, innerW, 200) {
+			out = append(out, styledRespLine{text: wline})
+		}
 	}
 	return out
 }
 
 func (a *App) drawAgentResponseOverlay(w, h int) {
-	if !a.agentRespOpen || w < 24 || h < 8 {
+	a.agentRespBtns = a.agentRespBtns[:0]
+	if !a.agentRespOpen || w < 28 || h < 10 {
 		return
 	}
-	boxW := min(max(44, w-8), 110)
-	boxH := min(max(10, h-6), 34)
+	boxW := min(max(48, w-8), 112)
+	boxH := min(max(12, h-6), 36)
 	bx := (w - boxW) / 2
 	by := (h - boxH) / 2
 	innerW := boxW - 4
-	bodyH := boxH - 4
+	bodyH := boxH - 6 // header(2) + sep(1) + body + footer sep(1) + action bar(1) + bottom border(1)
 
-	lines := a.agentResponseLines(innerW)
+	lines := a.agentResponseStyledLines(innerW)
 	maxScroll := max(0, len(lines)-bodyH)
 	if a.agentRespScroll > maxScroll {
 		a.agentRespScroll = maxScroll
@@ -69,6 +141,7 @@ func (a *App) drawAgentResponseOverlay(w, h int) {
 
 	bg := tcell.StyleDefault.Background(a.theme.HeaderBG).Foreground(a.theme.FG)
 	borderSt := bg.Foreground(a.theme.Accent)
+	sepSt := bg.Foreground(a.theme.Border)
 	mutedSt := bg.Foreground(a.theme.Muted)
 
 	for r := 0; r < boxH; r++ {
@@ -76,15 +149,19 @@ func (a *App) drawAgentResponseOverlay(w, h int) {
 		a.screen.SetContent(bx, by+r, '│', nil, borderSt)
 		a.screen.SetContent(bx+boxW-1, by+r, '│', nil, borderSt)
 	}
+	sepBotY := by + boxH - 3
 	for c := 0; c < boxW; c++ {
 		a.screen.SetContent(bx+c, by, '─', nil, borderSt)
-		a.screen.SetContent(bx+c, by+2, '─', nil, bg.Foreground(a.theme.Border))
+		a.screen.SetContent(bx+c, by+2, '─', nil, sepSt)
+		a.screen.SetContent(bx+c, sepBotY, '─', nil, sepSt)
 		a.screen.SetContent(bx+c, by+boxH-1, '─', nil, borderSt)
 	}
 	a.screen.SetContent(bx, by, '╭', nil, borderSt)
 	a.screen.SetContent(bx+boxW-1, by, '╮', nil, borderSt)
 	a.screen.SetContent(bx, by+2, '├', nil, borderSt)
 	a.screen.SetContent(bx+boxW-1, by+2, '┤', nil, borderSt)
+	a.screen.SetContent(bx, sepBotY, '├', nil, borderSt)
+	a.screen.SetContent(bx+boxW-1, sepBotY, '┤', nil, borderSt)
 	a.screen.SetContent(bx, by+boxH-1, '╰', nil, borderSt)
 	a.screen.SetContent(bx+boxW-1, by+boxH-1, '╯', nil, borderSt)
 
@@ -92,10 +169,10 @@ func (a *App) drawAgentResponseOverlay(w, h int) {
 	if title == "" {
 		title = "Agent response"
 	}
-	drawTextEllipRight(a.screen, bx+2, by+1, bx+boxW-24, title, bg.Foreground(a.theme.Accent).Bold(true))
-	hint := "j/k scroll · y copy · Esc close"
-	if hx := bx + boxW - 2 - textDisplayWidth(hint); hx > bx+20 {
-		drawText(a.screen, hx, by+1, bx+boxW-2, hint, mutedSt)
+	drawTextEllipRight(a.screen, bx+2, by+1, bx+boxW-20, title, bg.Foreground(a.theme.Accent).Bold(true))
+	scrollHint := "j/k scroll"
+	if hx := bx + boxW - 2 - textDisplayWidth(scrollHint); hx > bx+20 {
+		drawText(a.screen, hx, by+1, bx+boxW-2, scrollHint, mutedSt)
 	}
 
 	for i := 0; i < bodyH; i++ {
@@ -103,7 +180,91 @@ func (a *App) drawAgentResponseOverlay(w, h int) {
 		if li >= len(lines) {
 			break
 		}
-		drawTextEllipRight(a.screen, bx+2, by+3+i, bx+boxW-2, lines[li], bg)
+		sl := lines[li]
+		drawStyledLine(a.screen, bx+2, by+3+i, bx+boxW-2, sl.text, sl.spans, bg)
+	}
+
+	// Bottom clickable action bar.
+	barY := by + boxH - 2
+	cx := bx + 2
+	btnSt := tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.HeaderFG)
+	btns := []struct {
+		key   rune
+		label string
+	}{
+		{'d', " d Deeper "},
+		{'a', " a Add to source "},
+		{'y', " y Copy "},
+		{'q', " Esc Close "},
+	}
+	for i, b := range btns {
+		if i > 0 {
+			cx += 2
+		}
+		if cx+textDisplayWidth(b.label) >= bx+boxW-1 {
+			break
+		}
+		startX := cx
+		cx = drawText(a.screen, cx, barY, bx+boxW-2, b.label, btnSt)
+		a.agentRespBtns = append(a.agentRespBtns, agentRespBtnHit{
+			y:      barY,
+			startX: startX,
+			endX:   cx,
+			key:    b.key,
+		})
+	}
+}
+
+func drawStyledLine(screen tcell.Screen, x, y, maxX int, text string, spans []highlight.Span, base tcell.Style) {
+	if len(spans) == 0 {
+		drawTextEllipRight(screen, x, y, maxX, text, base)
+		return
+	}
+	cx := x
+	pos := 0
+	for _, sp := range spans {
+		if sp.Start < pos || sp.End > len(text) || sp.End <= sp.Start {
+			continue
+		}
+		if sp.Start > pos && cx < maxX {
+			cx = drawText(screen, cx, y, maxX, text[pos:sp.Start], base)
+		}
+		st := base
+		if sp.FG != tcell.ColorDefault {
+			st = st.Foreground(sp.FG)
+		}
+		if sp.Bold {
+			st = st.Bold(true)
+		}
+		if sp.Italic {
+			st = st.Italic(true)
+		}
+		if sp.Underline {
+			st = st.Underline(true)
+		}
+		if cx < maxX {
+			cx = drawText(screen, cx, y, maxX, text[sp.Start:sp.End], st)
+		}
+		pos = sp.End
+	}
+	if pos < len(text) && cx < maxX {
+		drawText(screen, cx, y, maxX, text[pos:], base)
+	}
+}
+
+func (a *App) handleAgentResponseAction(key rune) {
+	switch key {
+	case 'q':
+		a.closeAgentResponse()
+	case 'y':
+		if a.agentRespBody != "" {
+			_ = copyToClipboard(a.agentRespBody)
+			a.statusMsg = "copied agent response"
+		}
+	case 'd':
+		a.triggerAgentFollowUp("Go deeper on this explanation: cover non-obvious control flow, invariants, edge cases, and failure modes.", true)
+	case 'a':
+		a.triggerAgentFollowUp("Add a concise, high-signal comment or doc explanation directly to the relevant source code based on this explanation. Keep the edit minimal and follow repository conventions.", false)
 	}
 }
 
@@ -121,21 +282,37 @@ func (a *App) handleAgentResponseKey(ev *tcell.EventKey) bool {
 		a.agentRespScroll += 10
 	case tcell.KeyRune:
 		switch ev.Rune() {
-		case 'q':
-			a.closeAgentResponse()
 		case 'k':
 			a.agentRespScroll--
 		case 'j':
 			a.agentRespScroll++
-		case 'y':
-			if a.agentRespBody != "" {
-				_ = copyToClipboard(a.agentRespBody)
-				a.statusMsg = "copied agent response"
-			}
+		case 'q', 'y', 'd', 'a':
+			a.handleAgentResponseAction(ev.Rune())
 		}
 	}
 	if a.agentRespScroll < 0 {
 		a.agentRespScroll = 0
 	}
 	return false
+}
+
+func (a *App) handleAgentResponseMouse(ev *tcell.EventMouse) {
+	mx, my := ev.Position()
+	btns := ev.Buttons()
+	if btns&tcell.WheelUp != 0 {
+		a.agentRespScroll = max(0, a.agentRespScroll-3)
+		return
+	}
+	if btns&tcell.WheelDown != 0 {
+		a.agentRespScroll += 3
+		return
+	}
+	if btns&tcell.Button1 != 0 {
+		for _, bh := range a.agentRespBtns {
+			if bh.y == my && mx >= bh.startX && mx < bh.endX {
+				a.handleAgentResponseAction(bh.key)
+				return
+			}
+		}
+	}
 }

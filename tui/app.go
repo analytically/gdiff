@@ -203,6 +203,8 @@ type App struct {
 	agentRespTitle        string
 	agentRespBody         string
 	agentRespScroll       int
+	agentRespBtns         []agentRespBtnHit
+	agentRespCtx          agentRespContext
 	lastBlameClickTime  time.Time
 	lastBlameClickY     int
 	lastBlameClickAuth  string
@@ -668,7 +670,11 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 					a.agentRespBody = "(empty response)"
 					a.statusMsg = "agent returned empty response"
 				} else {
-					a.agentRespBody = e.body
+					if e.append && strings.TrimSpace(a.agentRespBody) != "" {
+						a.agentRespBody += "\n\n---\n\n" + e.body
+					} else {
+						a.agentRespBody = e.body
+					}
 					a.statusMsg = e.title + " replied"
 				}
 				dirty = true
@@ -2157,11 +2163,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		}
 	}
 	if a.agentRespOpen {
-		if btns&tcell.WheelUp != 0 {
-			a.agentRespScroll = max(0, a.agentRespScroll-3)
-		} else if btns&tcell.WheelDown != 0 {
-			a.agentRespScroll += 3
-		}
+		a.handleAgentResponseMouse(ev)
 		return
 	}
 	if a.ctxMenuOpen {
