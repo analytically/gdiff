@@ -201,6 +201,58 @@ func cleanAgentSessionTitle(raw string) string {
 	return strings.Join(fields, " ")
 }
 
+func (a *App) sendDirectOrPick(ctx context.Context, kind sendPayloadKind, msg string) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sessions := agents.Discover(ctx, a.opts.RepoDir)
+	if len(sessions) == 0 {
+		a.openAgentPickerWithMessage(ctx, kind, msg)
+		return
+	}
+	defName, _ := defaultOmarchyAgentAndModel()
+	defLow := strings.ToLower(strings.TrimSpace(defName))
+	pick := -1
+	if defLow != "" {
+		for i, s := range sessions {
+			if s.SameRepo && strings.EqualFold(string(s.Provider), defLow) {
+				pick = i
+				break
+			}
+		}
+		if pick < 0 {
+			for i, s := range sessions {
+				if strings.EqualFold(string(s.Provider), defLow) {
+					pick = i
+					break
+				}
+			}
+		}
+	}
+	if pick < 0 {
+		for i, s := range sessions {
+			if s.SameRepo {
+				pick = i
+				break
+			}
+		}
+	}
+	if pick < 0 && len(sessions) == 1 {
+		pick = 0
+	}
+	if pick < 0 {
+		a.openAgentPickerWithMessage(ctx, kind, msg)
+		return
+	}
+	a.agentSessions = sessions
+	a.agentFilter = ""
+	a.agentCursor = pick
+	a.agentKind = kind
+	a.agentMessage = msg
+	a.agentEditMsg = false
+	a.dispatchToSelectedAgent(ctx)
+}
+
 func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -229,7 +281,12 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 	a.commitPromptBuf = ""
 	a.commitPromptFocused = false
 	a.clearSelection()
-	a.statusMsg = msg + " (" + a.agentKind.String() + ")"
+	if strings.Contains(msg, "omarchy") {
+		if defName, _ := defaultOmarchyAgentAndModel(); defName != "" {
+			msg = "sent to " + defName
+		}
+	}
+	a.statusMsg = msg
 }
 
 func (a *App) buildAgentPayload(ctx context.Context, kind sendPayloadKind, extraMsg string) (string, error) {
