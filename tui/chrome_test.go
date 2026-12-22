@@ -2041,3 +2041,25 @@ func TestDoubleClickBlameAuthorCopiesFullName(t *testing.T) {
 		t.Fatalf("expected full author copied status, got %q", app.statusMsg)
 	}
 }
+
+func TestStatBlocks5GitHubFloor(t *testing.T) {
+	tests := []struct {
+		add, del   int
+		wantA, wantD int
+	}{
+		{0, 0, 0, 0},
+		{5, 0, 5, 0},
+		{0, 5, 0, 5},
+		{1, 1, 1, 1},
+		{3, 3, 2, 2}, // 2 green, 2 red, 1 gray (matches GitHub)
+		{4, 4, 2, 2},
+		{9, 1, 4, 1},
+		{1, 9, 1, 4},
+	}
+	for _, tc := range tests {
+		gotA, gotD := statBlocks5(tc.add, tc.del)
+		if gotA != tc.wantA || gotD != tc.wantD {
+			t.Fatalf("statBlocks5(%d, %d) = (%d, %d), want (%d, %d)", tc.add, tc.del, gotA, gotD, tc.wantA, tc.wantD)
+		}
+	}
+}

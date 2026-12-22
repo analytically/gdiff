@@ -2513,14 +2513,23 @@ func statBlocks5(added, deleted int) (addB, delB int) {
 	if total <= 5 {
 		return added, deleted
 	}
-	addB = (added*5 + total/2) / total
-	if addB < 1 {
+	// Match GitHub's 5-square diffstat floor math so equal splits (e.g. +3 -3)
+	// render symmetrically as 2 green, 2 red, 1 gray instead of favoring green.
+	addB = (added * 5) / total
+	delB = (deleted * 5) / total
+	if added > 0 && addB == 0 {
 		addB = 1
 	}
-	if addB > 4 {
-		addB = 4
+	if deleted > 0 && delB == 0 {
+		delB = 1
 	}
-	delB = 5 - addB
+	if addB+delB > 5 {
+		if addB >= delB {
+			addB = 5 - delB
+		} else {
+			delB = 5 - addB
+		}
+	}
 	return addB, delB
 }
 
