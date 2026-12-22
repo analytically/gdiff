@@ -108,4 +108,18 @@ func TestLoadAndStalenessRules(t *testing.T) {
 	if len(wholeHits) != 1 || wholeHits[0].Property != "MutualExclusion" {
 		t.Fatalf("expected whole-file proof hit, got %+v", wholeHits)
 	}
+
+	// Deletion-only diff on an unpinned whole-file proof downgrades proven -> stale.
+	delPath := filepath.Join(dir, "del_proofs.json")
+	if err := os.WriteFile(delPath, []byte(`{"version":1,"items":[{"tool":"quint","spec":"s.qnt","file":"a.go","status":"proven"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dm, err := LoadFile(delPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delSum := dm.FileSummaryChanged("a.go", nil, true, "deadbeef1234")
+	if delSum.Stale != 1 || delSum.Proven != 0 {
+		t.Fatalf("expected deletion-only change to downgrade unpinned whole-file proof to stale, got %+v", delSum)
+	}
 }

@@ -139,6 +139,12 @@ func LoadFile(path string) (*Manifest, error) {
 // added lines and commit hash. A "proven" item is downgraded to StatusStale whenever the
 // diff touches its range/file under a different commit (or an unpinned commit).
 func (m *Manifest) FileSummary(filePath string, addedLines []int, currentCommit string) Summary {
+	return m.FileSummaryChanged(filePath, addedLines, len(addedLines) > 0, currentCommit)
+}
+
+// FileSummaryChanged is like FileSummary but also accepts fileModified so deletion-only
+// diffs downgrade unpinned whole-file proofs to StatusStale.
+func (m *Manifest) FileSummaryChanged(filePath string, addedLines []int, fileModified bool, currentCommit string) Summary {
 	var sum Summary
 	if m == nil {
 		return sum
@@ -149,7 +155,7 @@ func (m *Manifest) FileSummary(filePath string, addedLines []int, currentCommit 
 	}
 	sum.Items = make([]ResolvedItem, 0, len(items))
 	for _, it := range items {
-		eff := effectiveStatus(it, addedLines, currentCommit)
+		eff := effectiveStatus(it, addedLines, fileModified, currentCommit)
 		sum.Items = append(sum.Items, ResolvedItem{Item: it, Effective: eff})
 		switch eff {
 		case StatusProven:
@@ -189,7 +195,7 @@ func (m *Manifest) ItemsForLineRange(filePath string, fromLine, toLine int, adde
 	return out
 }
 
-func effectiveStatus(it Item, addedLines []int, currentCommit string) Status {
+func effectiveStatus(it Item, addedLines []int, fileModified bool, currentCommit string) Status {
 	switch Status(it.Status) {
 	case StatusFailed:
 		return StatusFailed
@@ -202,10 +208,10 @@ func effectiveStatus(it Item, addedLines []int, currentCommit string) Status {
 		}
 		// If changed lines overlap the proven item (or whole file when Lines is empty),
 		// downgrade to stale so we never show green "proven" on unverified edits.
+		if len(it.Lines) == 0 && (fileModified || len(addedLines) > 0) {
+			return StatusStale
+		}
 		if len(addedLines) > 0 {
-			if len(it.Lines) == 0 {
-				return StatusStale
-			}
 			lo, hi := lineBounds(it.Lines)
 			for _, ln := range addedLines {
 				if ln >= lo && ln <= hi {

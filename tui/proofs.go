@@ -13,7 +13,9 @@ func (a *App) formatFileProofBadge(slot *fileSlot) (text string, fg tcell.Color)
 	if a.proofs == nil || slot == nil {
 		return "", tcell.ColorDefault
 	}
-	sum := a.proofs.FileSummary(slot.entry.Path, a.fileAddedLines(slot), a.commitHash)
+	added := a.fileAddedLines(slot)
+	modified := len(added) > 0 || slot.entry.Deleted > 0
+	sum := a.proofs.FileSummaryChanged(slot.entry.Path, added, modified, a.commitHash)
 	if sum.Total() == 0 {
 		return "", tcell.ColorDefault
 	}

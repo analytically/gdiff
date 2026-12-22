@@ -79,19 +79,50 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 				return false
 			}},
 			menuItem{separator: true},
-			menuItem{label: "Explain this", hint: "low", action: func(a *App) bool {
-				preset := config.ReviewPreset{
+			func() menuItem {
+				explainPreset := config.ReviewPreset{
 					ID:     "explain",
 					Label:  "Explain this",
 					Effort: "low",
 					Inline: true,
 					Prompt: "Explain concisely what this code does, why it matters, and any subtle risks.",
 				}
+				for _, p := range config.Load(a.opts.RepoDir).EffectiveReviewPresets() {
+					if strings.EqualFold(p.ID, "explain") {
+						explainPreset = p
+						break
+					}
+				}
+				if ov, ok := a.presetEffortOverrides[explainPreset.ID]; ok && ov != "" {
+					explainPreset.Effort = ov
+				}
 				extra := fmt.Sprintf("Location: %s\n```\n%s\n```", ptr, strings.TrimSpace(m.Text))
-				a.closeSearchModal()
-				a.sendPresetWithContext(a.runCtx, preset, "selection", extra)
-				return false
-			}},
+				return menuItem{
+					label: explainPreset.Label,
+					hint:  explainPreset.Effort,
+					action: func(a *App) bool {
+						if ov, ok := a.presetEffortOverrides[explainPreset.ID]; ok && ov != "" {
+							explainPreset.Effort = ov
+						}
+						a.closeSearchModal()
+						a.sendPresetWithContext(a.runCtx, explainPreset, "selection", extra)
+						return false
+					},
+					onRightClick: func(a *App) string {
+						if a.presetEffortOverrides == nil {
+							a.presetEffortOverrides = make(map[string]string)
+						}
+						cur := explainPreset.Effort
+						if ov, ok := a.presetEffortOverrides[explainPreset.ID]; ok && ov != "" {
+							cur = ov
+						}
+						next := nextPresetEffort(cur)
+						a.presetEffortOverrides[explainPreset.ID] = next
+						explainPreset.Effort = next
+						return next
+					},
+				}
+			}(),
 			menuItem{label: "Send pointer to agent…", hint: "p", action: func(a *App) bool {
 				_ = copyToClipboard(ptr)
 				a.closeSearchModal()
@@ -592,6 +623,14 @@ func (a *App) handleContextMenuMouse(ev *tcell.EventMouse) bool {
 				return false
 			}
 			return false
+		}
+		if a.showSearchModal {
+			for _, rh := range a.searchRowHits {
+				if rh.y == my && rh.matchIdx >= 0 && rh.matchIdx < len(a.searchMatches) {
+					a.searchCursor = rh.matchIdx
+					break
+				}
+			}
 		}
 		a.openContextMenu(mx, my)
 		return false

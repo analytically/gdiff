@@ -107,19 +107,45 @@ func (a *App) closeFilePeek() {
 	a.peekBox = [4]int{}
 }
 
-func (a *App) openPeekInEditor() {
+func (a *App) resolvePeekEditorPath() (string, error) {
 	if a.opts.RepoDir == "" || a.peekFile == "" {
-		return
+		return "", os.ErrNotExist
 	}
 	absRepo, err := filepath.Abs(a.opts.RepoDir)
 	if err != nil {
-		a.statusMsg = "cannot resolve repo path"
-		return
+		return "", err
+	}
+	realRepo, err := filepath.EvalSymlinks(absRepo)
+	if err != nil {
+		return "", err
 	}
 	absPath := filepath.Join(absRepo, filepath.FromSlash(filepath.Clean(a.peekFile)))
-	rel, err := filepath.Rel(absRepo, absPath)
+	realPath, err := filepath.EvalSymlinks(absPath)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(realRepo, realPath)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		a.statusMsg = "refusing to open path outside repo"
+		return "", os.ErrPermission
+	}
+	info, err := os.Stat(realPath)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", os.ErrInvalid
+	}
+	return realPath, nil
+}
+
+func (a *App) openPeekInEditor() {
+	absPath, err := a.resolvePeekEditorPath()
+	if err != nil {
+		if err == os.ErrPermission {
+			a.statusMsg = "refusing to open path outside repo"
+		} else {
+			a.statusMsg = "cannot resolve file path"
+		}
 		return
 	}
 	editor := strings.TrimSpace(os.Getenv("VISUAL"))

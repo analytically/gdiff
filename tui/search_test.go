@@ -246,4 +246,38 @@ func TestSearchRepoPreviewAndFilePeekOverlay(t *testing.T) {
 		t.Fatalf("expected Peek file to close search+ctxMenu and open peek, search=%v ctx=%v peek=%v",
 			app.showSearchModal, app.ctxMenuOpen, app.peekOpen)
 	}
+
+	// resolvePeekEditorPath must reject a symlink inside RepoDir pointing outside RepoDir.
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symPath := filepath.Join(dir, "escape.go")
+	if err := os.Symlink(outside, symPath); err == nil {
+		app.peekFile = "escape.go"
+		if _, err := app.resolvePeekEditorPath(); err == nil {
+			t.Fatal("expected resolvePeekEditorPath to reject escaping symlink")
+		}
+	}
+
+	// Re-right-clicking a second search row while ctxMenuOpen updates searchCursor and menu target.
+	app.closeFilePeek()
+	app.showSearchModal = true
+	app.searchCursor = 0
+	app.searchMatches = []search.Match{
+		{File: "pkg/other.go", Line: 10, Col: 1, Text: "first"},
+		{File: "pkg/other.go", Line: 20, Col: 1, Text: "second"},
+	}
+	app.render()
+	r0, r1 := app.searchRowHits[0], app.searchRowHits[1]
+	app.handleMouse(tcell.NewEventMouse(app.searchBox[0]+6, r0.y, tcell.Button3, tcell.ModNone))
+	if !app.ctxMenuOpen || app.searchCursor != 0 {
+		t.Fatalf("expected ctxMenu open on row 0, open=%v cur=%d", app.ctxMenuOpen, app.searchCursor)
+	}
+	// Right-click directly on row 1 (outside ctxMenuBox if shifted, or force box away).
+	app.ctxMenuBox = [4]int{90, 2, 20, 6}
+	app.handleMouse(tcell.NewEventMouse(app.searchBox[0]+6, r1.y, tcell.Button3, tcell.ModNone))
+	if app.searchCursor != 1 {
+		t.Fatalf("expected re-right-click to switch searchCursor to 1, got %d", app.searchCursor)
+	}
 }
