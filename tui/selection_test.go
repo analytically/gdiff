@@ -396,10 +396,74 @@ func TestLineNumberClickAndRangeSelection(t *testing.T) {
 	if got := app.selectedText(); got != "line2" {
 		t.Fatalf("single line-num click selected %q, want %q", got, "line2")
 	}
-	// Ctrl+Click line 4 number selects line2..line4.
+	// Shift+Click line 4 number selects line2..line4.
+	app.handleMouse(tcell.NewEventMouse(numX, r4.y, tcell.Button1, tcell.ModShift))
+	if got := app.selectedText(); got != "line2\nline3\nline4" {
+		t.Fatalf("Shift+Click line-num range selected %q, want %q", got, "line2\nline3\nline4")
+	}
+	if got := app.selectedLocationLabel(); got != "a.go:2-4" {
+		t.Fatalf("expected location label a.go:2-4, got %q", got)
+	}
+	// Pivoting Shift+Click back to line 3 selects line2..line3 around anchor line 2.
+	r3 := app.codeRows[2]
+	app.handleMouse(tcell.NewEventMouse(numX, r3.y, tcell.Button1, tcell.ModShift))
+	if got := app.selectedText(); got != "line2\nline3" {
+		t.Fatalf("pivot Shift+Click line 3 selected %q, want %q", got, "line2\nline3")
+	}
+	// Pivoting Shift+Click above anchor to line 1 selects line1..line2.
+	r1 := app.codeRows[0]
+	app.handleMouse(tcell.NewEventMouse(numX, r1.y, tcell.Button1, tcell.ModShift))
+	if got := app.selectedText(); got != "line1\nline2" {
+		t.Fatalf("reverse Shift+Click line 1 selected %q, want %q", got, "line1\nline2")
+	}
+	// Ctrl+Click also extends identically (for terminals that intercept Shift+Click).
 	app.handleMouse(tcell.NewEventMouse(numX, r4.y, tcell.Button1, tcell.ModCtrl))
 	if got := app.selectedText(); got != "line2\nline3\nline4" {
 		t.Fatalf("Ctrl+Click line-num range selected %q, want %q", got, "line2\nline3\nline4")
+	}
+}
+
+func TestLineNumberShiftClickAcrossScroll(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(100, 12)
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		LineNumbers: true,
+	})
+	app.screen = sim
+	app.width, app.height = 100, 12
+
+	var pb strings.Builder
+	pb.WriteString("diff --git a/big.go b/big.go\n--- a/big.go\n+++ b/big.go\n@@ -1,25 +1,25 @@\n")
+	for i := 1; i <= 25; i++ {
+		pb.WriteString(" line" + strings.Repeat("x", 0) + string(rune('a'+(i-1)%26)) + "\n")
+	}
+	e := changeset.FileEntry{Index: 0, Path: "big.go", Status: changeset.StatusModified}
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, diff.ParseSingleFile([]byte(pb.String()), e))
+	app.render()
+
+	// Click line 2 while at the top.
+	r2 := app.codeRows[1]
+	numX := r2.startX - 4
+	app.handleMouse(tcell.NewEventMouse(numX, r2.y, tcell.Button1, tcell.ModNone))
+	if got := app.selectedLocationLabel(); got != "big.go:2" {
+		t.Fatalf("expected big.go:2 after single click, got %q", got)
+	}
+
+	// Scroll down so line 2 is completely off-screen, then Shift+Click the last visible line.
+	app.scrollY = 12
+	app.render()
+	target := app.codeRows[len(app.codeRows)-1]
+	app.handleMouse(tcell.NewEventMouse(target.startX-4, target.y, tcell.Button1, tcell.ModShift))
+	wantCount := target.lineNum - 2 + 1
+	gotLines := strings.Split(app.selectedText(), "\n")
+	if len(gotLines) != wantCount {
+		t.Fatalf("expected %d lines (2..%d) across scroll, got %d (%q)", wantCount, target.lineNum, len(gotLines), app.selectedLocationLabel())
 	}
 }
 

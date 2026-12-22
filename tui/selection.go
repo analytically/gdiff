@@ -50,12 +50,14 @@ type textSelection struct {
 	selectedWord  string
 	lastScrollY   int
 	inHeader      bool
-	// Full-block +/- selection (survives scrolling and includes off-screen lines).
-	blockFile    string
-	blockKind    changeset.LineKind
-	blockHunkIdx int
-	blockMinNum  int
-	blockMaxNum  int
+	// Full-block +/- or line-number range selection (survives scrolling and includes off-screen lines).
+	blockFile       string
+	blockKind       changeset.LineKind
+	blockHunkIdx    int
+	blockMinNum     int
+	blockMaxNum     int
+	lineRangeAll    bool
+	lineRangeAnchor int
 }
 
 func (s textSelection) normalized() (y0, x0, y1, x1 int) {
@@ -127,6 +129,46 @@ func (a *App) selectLineNumberAt(x, y int, extend bool) bool {
 		return false
 	}
 	r := a.codeRows[idx]
+	if extend && a.sel.active && a.sel.side == r.side && a.sel.lineRangeAll && a.sel.blockFile == r.filePath && a.sel.lineRangeAnchor > 0 && r.lineNum > 0 {
+		lo, hi := a.sel.lineRangeAnchor, r.lineNum
+		if hi < lo {
+			lo, hi = hi, lo
+		}
+		// Compute immediate on-screen y bounds for fallback/status without losing off-screen anchor.
+		topRow, botRow := r, r
+		hasTop, hasBot := false, false
+		for _, cr := range a.codeRows {
+			if cr.side != r.side || cr.filePath != r.filePath {
+				continue
+			}
+			if cr.lineNum >= lo && cr.lineNum <= hi {
+				if !hasTop || cr.y < topRow.y {
+					topRow = cr
+					hasTop = true
+				}
+				if !hasBot || cr.y > botRow.y {
+					botRow = cr
+					hasBot = true
+				}
+			}
+		}
+		a.sel = textSelection{
+			active:          true,
+			side:            r.side,
+			anchorY:         topRow.y,
+			anchorX:         topRow.startX,
+			headY:           botRow.y,
+			headX:           botRow.endX - 1,
+			lastScrollY:     a.scrollY,
+			inHeader:        false,
+			blockFile:       r.filePath,
+			blockMinNum:     lo,
+			blockMaxNum:     hi,
+			lineRangeAll:    true,
+			lineRangeAnchor: a.sel.lineRangeAnchor,
+		}
+		return true
+	}
 	if extend && a.sel.active && a.sel.side == r.side {
 		y0, _, y1, _ := a.sel.normalized()
 		if y < y0 {
@@ -146,27 +188,41 @@ func (a *App) selectLineNumberAt(x, y int, extend bool) bool {
 				botRow = cr
 			}
 		}
+		lo, hi := topRow.lineNum, botRow.lineNum
+		if hi < lo {
+			lo, hi = hi, lo
+		}
 		a.sel = textSelection{
-			active:      true,
-			side:        r.side,
-			anchorY:     topRow.y,
-			anchorX:     topRow.startX,
-			headY:       botRow.y,
-			headX:       botRow.endX - 1,
-			lastScrollY: a.scrollY,
-			inHeader:    false,
+			active:          true,
+			side:            r.side,
+			anchorY:         topRow.y,
+			anchorX:         topRow.startX,
+			headY:           botRow.y,
+			headX:           botRow.endX - 1,
+			lastScrollY:     a.scrollY,
+			inHeader:        false,
+			blockFile:       r.filePath,
+			blockMinNum:     lo,
+			blockMaxNum:     hi,
+			lineRangeAll:    lo > 0 && hi > 0 && topRow.filePath == botRow.filePath,
+			lineRangeAnchor: topRow.lineNum,
 		}
 		return true
 	}
 	a.sel = textSelection{
-		active:      true,
-		side:        r.side,
-		anchorY:     r.y,
-		anchorX:     r.startX,
-		headY:       r.y,
-		headX:       r.endX - 1,
-		lastScrollY: a.scrollY,
-		inHeader:    false,
+		active:          true,
+		side:            r.side,
+		anchorY:         r.y,
+		anchorX:         r.startX,
+		headY:           r.y,
+		headX:           r.endX - 1,
+		lastScrollY:     a.scrollY,
+		inHeader:        false,
+		blockFile:       r.filePath,
+		blockMinNum:     r.lineNum,
+		blockMaxNum:     r.lineNum,
+		lineRangeAll:    r.lineNum > 0 && r.filePath != "",
+		lineRangeAnchor: r.lineNum,
 	}
 	return true
 }
@@ -564,6 +620,33 @@ func (a *App) selectedText() string {
 	if !a.sel.active {
 		return ""
 	}
+	if a.sel.blockFile != "" && a.sel.lineRangeAll && a.sel.blockMinNum > 0 {
+		if fi, ok := a.pathIndex[a.sel.blockFile]; ok && fi >= 0 && fi < len(a.slots) && a.slots[fi].diff != nil {
+			var lines []string
+			for _, hk := range a.slots[fi].diff.Hunks {
+				for _, ln := range hk.Lines {
+					if a.sel.side == selSideLeft && ln.Kind == changeset.LineAdd {
+						continue
+					}
+					if a.sel.side == selSideRight && ln.Kind == changeset.LineDelete {
+						continue
+					}
+					n := lineNumForKind(ln)
+					if a.sel.side == selSideLeft {
+						n = ln.OldNum
+					} else if a.sel.side == selSideRight {
+						n = ln.NewNum
+					}
+					if n >= a.sel.blockMinNum && n <= a.sel.blockMaxNum {
+						lines = append(lines, ln.Text)
+					}
+				}
+			}
+			if len(lines) > 0 {
+				return strings.Join(lines, "\n")
+			}
+		}
+	}
 	if a.sel.blockFile != "" && (a.sel.blockKind == changeset.LineAdd || a.sel.blockKind == changeset.LineDelete) {
 		if fi, ok := a.pathIndex[a.sel.blockFile]; ok && fi >= 0 && fi < len(a.slots) && a.slots[fi].diff != nil {
 			hunks := a.slots[fi].diff.Hunks
@@ -718,8 +801,10 @@ func (a *App) applySelectionHighlight() {
 	fs, isFast := a.screen.(*fastScreen)
 	diffTop := a.diffTopY()
 	for _, r := range a.codeRows {
-		inBlock := a.sel.blockFile != "" && r.filePath == a.sel.blockFile && r.kind == a.sel.blockKind &&
-			r.lineNum >= a.sel.blockMinNum && r.lineNum <= a.sel.blockMaxNum
+		inLineRange := a.sel.lineRangeAll && a.sel.blockFile != "" && r.filePath == a.sel.blockFile &&
+			r.side == a.sel.side && r.lineNum >= a.sel.blockMinNum && r.lineNum <= a.sel.blockMaxNum
+		inBlock := inLineRange || (a.sel.blockFile != "" && !a.sel.lineRangeAll && r.filePath == a.sel.blockFile && r.kind == a.sel.blockKind &&
+			r.lineNum >= a.sel.blockMinNum && r.lineNum <= a.sel.blockMaxNum)
 		if !inBlock && (r.side != a.sel.side || r.y < y0 || r.y > y1) {
 			continue
 		}
