@@ -1701,7 +1701,29 @@ func (a *App) scrollCommitsBy(delta int) {
 	if maxCards < 1 {
 		maxCards = 1
 	}
-	maxScroll := len(vis) - maxCards
+	// Compute exact maxScroll so the final commit card (plus any preceding
+	// day-group / Remote headers) always fits cleanly above the footer.
+	maxScroll := len(vis) - 1
+	if len(vis) > 0 {
+		pDay := a.commits[vis[len(vis)-1]].Day
+		used := commitCardHeight
+		for p := len(vis) - 2; p >= 0; p-- {
+			mc := a.commits[vis[p]]
+			add := commitCardHeight
+			if mc.Day != "" && mc.Day != pDay {
+				add += 2
+			}
+			if mc.LocalOnly && !a.commits[vis[p+1]].LocalOnly {
+				add += 2
+			}
+			if used+add > remH {
+				break
+			}
+			used += add
+			maxScroll = p
+			pDay = mc.Day
+		}
+	}
 	if maxScroll < 0 {
 		maxScroll = 0
 	}
@@ -2052,7 +2074,29 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 	if maxCards < 1 {
 		maxCards = 1
 	}
-	maxScroll := len(vis) - maxCards
+	// Compute exact maxScroll so the final commit card (plus any preceding
+	// day-group / Remote headers) always fits cleanly above the footer.
+	maxScroll := len(vis) - 1
+	if len(vis) > 0 {
+		pDay := a.commits[vis[len(vis)-1]].Day
+		used := commitCardHeight
+		for p := len(vis) - 2; p >= 0; p-- {
+			mc := a.commits[vis[p]]
+			add := commitCardHeight
+			if mc.Day != "" && mc.Day != pDay {
+				add += 2
+			}
+			if mc.LocalOnly && !a.commits[vis[p+1]].LocalOnly {
+				add += 2
+			}
+			if used+add > remH {
+				break
+			}
+			used += add
+			maxScroll = p
+			pDay = mc.Day
+		}
+	}
 	if maxScroll < 0 {
 		maxScroll = 0
 	}
