@@ -11,7 +11,7 @@ func TestDefaultAndMergeReviewPresets(t *testing.T) {
 	if len(defs) < 4 {
 		t.Fatalf("expected >= 4 default presets, got %d", len(defs))
 	}
-	hasBugs, hasExplain, hasTests, hasPerf, hasReReview := false, false, false, false, false
+	hasBugs, hasExplain, hasTests, hasPerf, hasSecurity, hasSimplify, hasReReview := false, false, false, false, false, false, false
 	for _, p := range defs {
 		switch p.ID {
 		case "bugs":
@@ -34,6 +34,16 @@ func TestDefaultAndMergeReviewPresets(t *testing.T) {
 			if p.Effort != "high" {
 				t.Fatalf("expected perf preset effort=high, got %+v", p)
 			}
+		case "security":
+			hasSecurity = true
+			if p.Effort != "high" || !p.Fresh {
+				t.Fatalf("expected security preset effort=high fresh=true, got %+v", p)
+			}
+		case "simplify":
+			hasSimplify = true
+			if p.Effort != "medium" {
+				t.Fatalf("expected simplify preset effort=medium, got %+v", p)
+			}
 		case "rereview":
 			hasReReview = true
 			if p.Scope != "commit" || !p.Fresh {
@@ -41,7 +51,7 @@ func TestDefaultAndMergeReviewPresets(t *testing.T) {
 			}
 		}
 	}
-	if !hasBugs || !hasExplain || !hasTests || !hasPerf || !hasReReview {
+	if !hasBugs || !hasExplain || !hasTests || !hasPerf || !hasSecurity || !hasSimplify || !hasReReview {
 		t.Fatalf("missing default presets: %+v", defs)
 	}
 

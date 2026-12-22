@@ -48,6 +48,21 @@ func DefaultReviewPresets() []ReviewPreset {
 			Prompt: "Identify measurable hot-path bottlenecks (allocations, redundant work, cache/memory pressure, blocking I/O, or unnecessary synchronization). Propose minimal changes and require before/after benchmark proof with zero correctness regression.",
 		},
 		{
+			ID:     "security",
+			Label:  "Security audit",
+			Scope:  "both",
+			Effort: "high",
+			Fresh:  true,
+			Prompt: "Audit for concrete security flaws: input validation, path/symlink traversal, command/SQL injection, auth/privilege boundaries, and secret leaks. Skip style nits. Label each item as issue:, suggestion:, or nitpick: with exact file:line.",
+		},
+		{
+			ID:     "simplify",
+			Label:  "Simplify code",
+			Scope:  "both",
+			Effort: "medium",
+			Prompt: "Remove dead code, legacy shims, redundant branches, and unnecessary complexity without changing behavior.",
+		},
+		{
 			ID:     "rereview",
 			Label:  "Re-review changes",
 			Scope:  "commit",
