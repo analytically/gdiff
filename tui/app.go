@@ -160,6 +160,7 @@ type App struct {
 	menuFollowCursor      bool
 	lastMenuWheelAt       time.Time
 	lastMenuWheelDir      int
+	lastCtrlCAt           time.Time
 	menuBox               [4]int
 	quitRequested         bool
 	themePreviewOrig      string
@@ -1367,7 +1368,19 @@ func (a *App) filteredIndices() []int {
 	return out
 }
 
+const doubleCtrlCWindow = time.Second
+
 func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
+	if ev.Key() == tcell.KeyCtrlC {
+		now := a.currentNow()
+		if !a.lastCtrlCAt.IsZero() && now.Sub(a.lastCtrlCAt) <= doubleCtrlCWindow {
+			return true
+		}
+		a.lastCtrlCAt = now
+		a.statusMsg = "press Ctrl-C again to quit"
+	} else {
+		a.lastCtrlCAt = time.Time{}
+	}
 	// Text input mode (search / sidebar filter)
 	if a.inputMode != inputNone {
 		switch ev.Key() {
@@ -1937,7 +1950,7 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 		return false
 	case tcell.KeyRune:
 		switch ev.Rune() {
-		case 'q':
+		case 'q', 'Q':
 			return true
 		case '?':
 			a.showHelp = true

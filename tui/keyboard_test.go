@@ -2,6 +2,7 @@ package tui
 
 import (
 	"testing"
+	"time"
 
 	"github.com/analytically/gdiff/agent/agents"
 	"github.com/analytically/gdiff/core/changeset"
@@ -12,6 +13,8 @@ import (
 
 func TestCtrlCDismissesEveryModalWithoutQuitting(t *testing.T) {
 	app := New(changeset.Options{Theme: "github-dark-default", Mode: changeset.ModeUnified})
+	now := time.Date(2026, 12, 22, 22, 0, 0, 0, time.UTC)
+	app.nowFn = func() time.Time { return now }
 	app.width, app.height = 120, 28
 	ctx := t.Context()
 
@@ -21,6 +24,7 @@ func TestCtrlCDismissesEveryModalWithoutQuitting(t *testing.T) {
 	if quit := app.handleKey(ctx, tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModNone)); quit || app.inputMode != inputNone {
 		t.Fatalf("Ctrl-C in inputFilter should exit input without quitting, quit=%v mode=%v", quit, app.inputMode)
 	}
+	now = now.Add(2 * time.Second)
 
 	// 2. Command Palette (also cancels live theme preview)
 	app.showPalette = true
@@ -29,24 +33,28 @@ func TestCtrlCDismissesEveryModalWithoutQuitting(t *testing.T) {
 	if quit := app.handleKey(ctx, tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModNone)); quit || app.showPalette || app.themePreviewActive {
 		t.Fatalf("Ctrl-C in palette should close and revert preview, quit=%v show=%v prev=%v", quit, app.showPalette, app.themePreviewActive)
 	}
+	now = now.Add(2 * time.Second)
 
 	// 3. Menu dropdown
 	app.activeMenu = menuView
 	if quit := app.handleKey(ctx, tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModNone)); quit || app.activeMenu != menuNone {
 		t.Fatalf("Ctrl-C in menu should close without quitting, quit=%v menu=%v", quit, app.activeMenu)
 	}
+	now = now.Add(2 * time.Second)
 
 	// 4. Help overlay
 	app.showHelp = true
 	if quit := app.handleKey(ctx, tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModNone)); quit || app.showHelp {
 		t.Fatalf("Ctrl-C in help should close without quitting, quit=%v showHelp=%v", quit, app.showHelp)
 	}
+	now = now.Add(2 * time.Second)
 
 	// 5. Search modal
 	app.showSearchModal = true
 	if quit := app.handleKey(ctx, tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModNone)); quit || app.showSearchModal {
 		t.Fatalf("Ctrl-C in search modal should close without quitting, quit=%v show=%v", quit, app.showSearchModal)
 	}
+	now = now.Add(2 * time.Second)
 
 	// 6. Agent picker (editMsg -> filter -> closed)
 	app.showAgentPicker = true
@@ -54,9 +62,11 @@ func TestCtrlCDismissesEveryModalWithoutQuitting(t *testing.T) {
 	if quit := app.handleKey(ctx, tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModNone)); quit || app.agentEditMsg || !app.showAgentPicker {
 		t.Fatalf("Ctrl-C in agentEditMsg should exit edit mode first, quit=%v edit=%v show=%v", quit, app.agentEditMsg, app.showAgentPicker)
 	}
+	now = now.Add(2 * time.Second)
 	if quit := app.handleKey(ctx, tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModNone)); quit || app.showAgentPicker {
 		t.Fatalf("Ctrl-C in agentPicker should close without quitting, quit=%v show=%v", quit, app.showAgentPicker)
 	}
+	now = now.Add(2 * time.Second)
 
 	// 7. Commit prompt bar
 	app.showCommitsSidebar = true
@@ -323,5 +333,43 @@ func TestMenuMnemonicsAltAndUnderline(t *testing.T) {
 		if app.activeMenu != tc.want {
 			t.Fatalf("expected Alt+%c to open menu %v, got %v", tc.r, tc.want, app.activeMenu)
 		}
+	}
+}
+
+func TestDoubleCtrlCAndShiftQQuit(t *testing.T) {
+	app := New(changeset.Options{Theme: "github-dark-default", Mode: changeset.ModeUnified})
+	now := time.Date(2026, 12, 22, 22, 6, 0, 0, time.UTC)
+	app.nowFn = func() time.Time { return now }
+	ctx := t.Context()
+
+	// Single Ctrl-C with a menu open dismisses the menu and arms double-Ctrl-C.
+	app.activeMenu = menuView
+	if quit := app.handleKey(ctx, tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModNone)); quit || app.activeMenu != menuNone {
+		t.Fatalf("first Ctrl-C should dismiss menu without quitting, quit=%v menu=%v", quit, app.activeMenu)
+	}
+	if app.statusMsg != "press Ctrl-C again to quit" {
+		t.Fatalf("unexpected statusMsg after first Ctrl-C: %q", app.statusMsg)
+	}
+
+	// Second Ctrl-C within 1s quits even if another overlay opened in between.
+	now = now.Add(400 * time.Millisecond)
+	app.showHelp = true
+	if quit := app.handleKey(ctx, tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModNone)); !quit {
+		t.Fatal("second Ctrl-C within 1s should quit")
+	}
+
+	// Expired Ctrl-C window (> 1s) dismisses instead of quitting.
+	app.lastCtrlCAt = time.Time{}
+	app.showHelp = true
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModNone))
+	now = now.Add(2 * time.Second)
+	app.showHelp = true
+	if quit := app.handleKey(ctx, tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModNone)); quit || app.showHelp {
+		t.Fatalf("expired second Ctrl-C should dismiss help without quitting, quit=%v help=%v", quit, app.showHelp)
+	}
+
+	// Shift+Q ('Q') quits immediately alongside 'q'.
+	if quit := app.handleKey(ctx, tcell.NewEventKey(tcell.KeyRune, 'Q', tcell.ModNone)); !quit {
+		t.Fatal("expected Shift+Q ('Q') to quit")
 	}
 }
