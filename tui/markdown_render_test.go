@@ -458,3 +458,27 @@ func TestRenderedMarkdownECSReadmeFixes(t *testing.T) {
 			expRow, closeRow, screenText)
 	}
 }
+
+func TestMarkdownMidFenceHunkRendersTrailingInlineCode(t *testing.T) {
+	pal := paletteFromTheme(New(changeset.Options{}).theme)
+	lines := []string{
+		"      fzf --preview 'chafa --view-size ${FZF_PREVIEW_COLUMNS}'",
+		"      ```",
+		"- `wait` now groups updates",
+		"- Fixed `nth` for CTRL-R",
+	}
+	got := renderMarkdownStream(lines, pal, nil)
+	if len(got) != len(lines) {
+		t.Fatalf("expected %d rendered lines, got %d", len(lines), len(got))
+	}
+	// Trailing bullet lines after the closing fence must render inline code without backticks.
+	if strings.Contains(got[2].text, "`") {
+		t.Fatalf("expected backticks stripped after closing fence, got %q", got[2].text)
+	}
+	if !strings.Contains(got[2].text, "• wait now groups updates") {
+		t.Fatalf("expected rendered bullet + inline code, got %q", got[2].text)
+	}
+	if strings.Contains(got[3].text, "`") || !strings.Contains(got[3].text, "• Fixed nth for CTRL-R") {
+		t.Fatalf("expected rendered bullet + inline code on line 3, got %q", got[3].text)
+	}
+}

@@ -38,6 +38,7 @@ type fileSlot struct {
 	rawDiff          *changeset.FileDiff
 	diff             *changeset.FileDiff
 	loading          bool
+	collapsed        bool
 	importsHidden    int
 	wordDiffs        map[uint64]wordPair
 	unifiedWordDiffs map[int]map[int][]changeset.Span
@@ -102,7 +103,12 @@ func (s *fileSlot) getWordDiff(hunkIdx, rowIdx int, row changeset.SplitRow, hunk
 			newText, _, _ = renderMarkdownLine(newText, pal)
 		}
 	}
-	os, ns := diff.ComputeWordDiff(oldText, newText)
+	var os, ns []changeset.Span
+	if mdRendered || isMarkdownFile(s.entry.Path) {
+		os, ns = diff.ComputeWordDiffProse(oldText, newText)
+	} else {
+		os, ns = diff.ComputeWordDiff(oldText, newText)
+	}
 	wp := wordPair{oldSpans: os, newSpans: ns}
 	s.wordDiffs[key] = wp
 	return wp
@@ -179,7 +185,11 @@ func (s *fileSlot) getUnifiedWordDiff(hunkIdx, lineIdx int, lines []changeset.Di
 							newT, _, _ = renderMarkdownLine(newT, pal)
 						}
 					}
-					os, ns = diff.ComputeWordDiff(oldT, newT)
+					if mdRendered || isMarkdownFile(s.entry.Path) {
+						os, ns = diff.ComputeWordDiffProse(oldT, newT)
+					} else {
+						os, ns = diff.ComputeWordDiff(oldT, newT)
+					}
 				}
 				if len(os) > 0 {
 					hm[delStart+p] = os
@@ -295,6 +305,10 @@ func estimateFileRows(e changeset.FileEntry, hunkHeaders bool) int {
 func computeFileRows(slot *fileSlot, split bool, hunkHeaders bool, fileGap, hunkGap int) int {
 	if fileGap < 0 {
 		fileGap = 1
+	}
+	if slot.collapsed {
+		slot.hunkOffsets = nil
+		return 1 + fileGap
 	}
 	if slot.diff == nil || !slot.diff.Loaded {
 		slot.hunkOffsets = nil

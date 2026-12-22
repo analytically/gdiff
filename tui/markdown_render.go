@@ -965,6 +965,29 @@ func renderMarkdownStream(texts []string, pal highlight.Palette, hl *highlight.H
 	fenceMarker := ""
 	fenceLang := ""
 
+	// If a diff hunk starts mid-fence, its first fence delimiter is a bare closing
+	// marker (no language tag) with an odd total count of matching fence lines in
+	// the hunk. Start inside the fence so that closing marker exits code mode
+	// instead of inverting the rest of the hunk into raw code.
+	firstFenceMarker, firstFenceLang, fenceCount := "", "", 0
+	for _, raw := range texts {
+		_, trimmed := splitMDIndent(raw)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			m := trimmed[:3]
+			if firstFenceMarker == "" {
+				firstFenceMarker = m
+				firstFenceLang = strings.TrimSpace(strings.TrimLeft(trimmed, m[:1]))
+			}
+			if m == firstFenceMarker {
+				fenceCount++
+			}
+		}
+	}
+	if firstFenceMarker != "" && firstFenceLang == "" && fenceCount%2 == 1 {
+		inFence = true
+		fenceMarker = firstFenceMarker
+	}
+
 	for i := 0; i < len(texts); {
 		raw := texts[i]
 		indent, trimmed := splitMDIndent(raw)
