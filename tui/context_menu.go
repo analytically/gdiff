@@ -52,6 +52,10 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 					var items []menuItem
 					if a.commitRangeAllLocal(selLo, selHi) {
 						items = append(items,
+							menuItem{label: fmt.Sprintf("Rebase %d commits with Agent", count), action: func(a *App) bool {
+								a.rebaseRangeWithAgent(selLo, selHi)
+								return false
+							}},
 							menuItem{label: fmt.Sprintf("Squash %d commits", count), action: func(a *App) bool {
 								a.squashOrFixupCommitRange(selLo, selHi, false)
 								return false

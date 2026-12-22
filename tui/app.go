@@ -659,6 +659,10 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 				}
 				return errHotReload
 
+			case *agentRebaseEvent:
+				a.applyAgentRebase(e)
+				dirty = true
+
 			case *agentResponseEvent:
 				a.agentRespLoading = false
 				a.agentRespTitle = e.title
@@ -1832,12 +1836,23 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 			return true
 		case '?':
 			a.showHelp = true
+		case 'v':
+			if a.focusSidebar && a.showCommitsSidebar {
+				if a.commitsRangeAnchor < 0 {
+					a.commitsRangeAnchor = a.commitsCursor
+					a.statusMsg = "visual commit select (j/k to extend, right-click for actions, v/Esc clear)"
+				} else {
+					a.clearCommitRange()
+					a.statusMsg = "selection cleared"
+				}
+			}
 		case 'j':
 			if a.focusSidebar {
 				if a.showCommitsSidebar {
-					a.clearCommitRange()
 					a.moveCommitsCursor(1)
-					a.selectCommitWithDelay(a.commitsCursor, commitSelectDebounce)
+					if a.commitsRangeAnchor < 0 {
+						a.selectCommitWithDelay(a.commitsCursor, commitSelectDebounce)
+					}
 				} else {
 					a.moveSidebar(1)
 				}
@@ -1848,9 +1863,10 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 		case 'k':
 			if a.focusSidebar {
 				if a.showCommitsSidebar {
-					a.clearCommitRange()
 					a.moveCommitsCursor(-1)
-					a.selectCommitWithDelay(a.commitsCursor, commitSelectDebounce)
+					if a.commitsRangeAnchor < 0 {
+						a.selectCommitWithDelay(a.commitsCursor, commitSelectDebounce)
+					}
 				} else {
 					a.moveSidebar(-1)
 				}
@@ -2632,7 +2648,9 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 				if my >= ch.startY && my < ch.endY {
 					a.commitRestore = commitViewAnchor{}
 					a.pendingDiffAnchor = diffScrollAnchor{}
-					if ev.Modifiers()&tcell.ModShift != 0 {
+					// Accept Ctrl+Click as well as Shift+Click because terminals
+					// often intercept Shift+Click for raw text selection.
+					if ev.Modifiers()&(tcell.ModShift|tcell.ModCtrl) != 0 {
 						if a.commitsRangeAnchor < 0 {
 							a.commitsRangeAnchor = a.commitsCursor
 						}

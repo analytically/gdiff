@@ -49,13 +49,21 @@ func TestCommitRangeShiftClickAndContextMenuSafety(t *testing.T) {
 		labels = append(labels, it.label)
 	}
 	joined := strings.Join(labels, " | ")
-	for _, want := range []string{"Squash 3 commits", "Fixup 3 commits", "Copy range", "Copy 3 SHAs"} {
+	for _, want := range []string{"Rebase 3 commits with Agent", "Squash 3 commits", "Fixup 3 commits", "Copy range", "Copy 3 SHAs"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("expected %q in multi-commit menu, got: %s", want, joined)
 		}
 	}
 
-	// Shift+Click card 3 includes pushed commit -> Squash & Fixup must be suppressed!
+	// Ctrl+Click also extends selection (for terminals that intercept Shift+Click).
+	app.clearCommitRange()
+	app.commitsCursor = 0
+	app.handleMouse(tcell.NewEventMouse(2, app.commitHits[2].startY, tcell.Button1, tcell.ModCtrl))
+	if lo, hi := app.selectedCommitRange(); lo != 0 || hi != 2 {
+		t.Fatalf("expected Ctrl+Click range [0, 2], got [%d, %d]", lo, hi)
+	}
+
+	// Shift+Click card 3 includes pushed commit -> Squash/Fixup/Rebase with Agent must be suppressed!
 	app.handleMouse(tcell.NewEventMouse(2, app.commitHits[3].startY, tcell.Button1, tcell.ModShift))
 	itemsPushed := app.buildContextMenuItems(2, app.commitHits[1].startY)
 	var labelsPushed []string
@@ -63,7 +71,7 @@ func TestCommitRangeShiftClickAndContextMenuSafety(t *testing.T) {
 		labelsPushed = append(labelsPushed, it.label)
 	}
 	joinedPushed := strings.Join(labelsPushed, " | ")
-	if strings.Contains(joinedPushed, "Squash") || strings.Contains(joinedPushed, "Fixup") {
-		t.Fatalf("expected Squash/Fixup hidden when pushed commit is in range, got: %s", joinedPushed)
+	if strings.Contains(joinedPushed, "Squash") || strings.Contains(joinedPushed, "Fixup") || strings.Contains(joinedPushed, "Rebase") {
+		t.Fatalf("expected Squash/Fixup/Rebase hidden when pushed commit is in range, got: %s", joinedPushed)
 	}
 }
