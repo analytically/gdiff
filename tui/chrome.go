@@ -36,6 +36,7 @@ type menuItem struct {
 	checked      *bool
 	radio        bool
 	separator    bool
+	submenu      menuID
 	action       func(*App) bool   // returns true to quit
 	onRightClick func(*App) string // optional: returns updated hint on right-click
 }
@@ -78,11 +79,10 @@ func (a *App) bodyH() int {
 	return a.height - sub
 }
 
-var staticMenuSpecs = [5]menuSpec{
+var staticMenuSpecs = [4]menuSpec{
 	{id: menuView, label: "View"},
 	{id: menuNavigate, label: "Navigate"},
 	{id: menuAgent, label: "Agent"},
-	{id: menuTheme, label: "Theme"},
 	{id: menuHelp, label: "Help"},
 }
 
@@ -115,9 +115,9 @@ func (a *App) openMenu(id menuID) {
 	a.menuCursor = 0
 }
 
-func (a *App) menuSpecs() [5]menuSpec {
+func (a *App) menuSpecs() [4]menuSpec {
 	specs := staticMenuSpecs
-	specs[4].label = "?"
+	specs[3].label = "?"
 	x := 1
 	for i := range specs {
 		specs[i].left = x
@@ -125,6 +125,21 @@ func (a *App) menuSpecs() [5]menuSpec {
 		x += specs[i].width + 1
 	}
 	return specs
+}
+
+func (a *App) cycleTopMenu(dir int) {
+	specs := a.menuSpecs()
+	idx := 0
+	for i, sp := range specs {
+		if sp.id == a.activeMenu {
+			idx = i
+			break
+		}
+	}
+	next := (idx + dir + len(specs)) % len(specs)
+	a.activeMenu = specs[next].id
+	a.menuCursor = 0
+	a.menuScroll = 0
 }
 
 func (a *App) applyTheme(id string) {
@@ -384,6 +399,8 @@ func (a *App) menuItems(id menuID) []menuItem {
 				return false
 			}},
 			{separator: true},
+			{label: "Theme", hint: "▸", submenu: menuTheme},
+			{separator: true},
 			{label: reloadLabel, hint: "r", action: func(a *App) bool {
 				a.reloadActiveView(a.runCtx)
 				return false
@@ -567,7 +584,7 @@ func (a *App) drawMenuBar(w int) {
 				x++
 			}
 			mst := btnSt
-			if a.activeMenu == sp.id {
+			if a.activeMenu == sp.id || (a.activeMenu == menuTheme && sp.id == menuView) {
 				mst = activeSt
 			} else if a.hoveredMenu == sp.id {
 				mst = hoverSt
@@ -740,8 +757,12 @@ func (a *App) drawMenuDropdown(w, h int) {
 		return
 	}
 	var anchorX int
+	anchorID := a.activeMenu
+	if anchorID == menuTheme {
+		anchorID = menuView
+	}
 	for _, sp := range a.menuSpecs() {
-		if sp.id == a.activeMenu {
+		if sp.id == anchorID {
 			anchorX = sp.left
 			break
 		}

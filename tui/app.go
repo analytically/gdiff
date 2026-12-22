@@ -1568,28 +1568,26 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 			a.activeMenu = menuNone
 		case tcell.KeyLeft, tcell.KeyBacktab:
 			a.cancelThemePreview()
-			if a.activeMenu > menuView {
-				a.activeMenu--
-			} else {
-				a.activeMenu = menuHelp
-			}
 			if a.activeMenu == menuTheme {
-				a.menuCursor = a.activeThemeMenuIndex()
-			} else {
-				a.menuCursor = 0
-			}
-		case tcell.KeyRight, tcell.KeyTab:
-			a.cancelThemePreview()
-			if a.activeMenu < menuHelp {
-				a.activeMenu++
-			} else {
 				a.activeMenu = menuView
-			}
-			if a.activeMenu == menuTheme {
-				a.menuCursor = a.activeThemeMenuIndex()
-			} else {
+				a.menuScroll = 0
 				a.menuCursor = 0
+				for i, it := range a.menuItems(menuView) {
+					if it.submenu == menuTheme {
+						a.menuCursor = i
+						break
+					}
+				}
+				return false
 			}
+			a.cycleTopMenu(-1)
+		case tcell.KeyRight, tcell.KeyTab:
+			if ev.Key() == tcell.KeyRight && a.menuCursor >= 0 && a.menuCursor < len(items) && items[a.menuCursor].submenu != menuNone {
+				a.openMenu(items[a.menuCursor].submenu)
+				return false
+			}
+			a.cancelThemePreview()
+			a.cycleTopMenu(1)
 		case tcell.KeyUp:
 			if len(items) > 0 {
 				next := a.menuCursor
@@ -1672,11 +1670,17 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 				a.applyTheme(items[next].label)
 			}
 		case tcell.KeyEnter:
-			if a.menuCursor >= 0 && a.menuCursor < len(items) && items[a.menuCursor].action != nil {
-				quit := items[a.menuCursor].action(a)
-				a.cancelThemePreview()
-				a.activeMenu = menuNone
-				return quit
+			if a.menuCursor >= 0 && a.menuCursor < len(items) && !items[a.menuCursor].separator {
+				if items[a.menuCursor].submenu != menuNone {
+					a.openMenu(items[a.menuCursor].submenu)
+					return false
+				}
+				if items[a.menuCursor].action != nil {
+					quit := items[a.menuCursor].action(a)
+					a.cancelThemePreview()
+					a.activeMenu = menuNone
+					return quit
+				}
 			}
 			a.cancelThemePreview()
 			a.activeMenu = menuNone
@@ -2402,8 +2406,12 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		inBox := bw > 0 && bh > 0 && mx >= bx && mx < bx+bw && my >= by+1 && my < by+bh-1
 		if inBox {
 			idx := a.menuScroll + (my - (by + 1))
-			if idx >= 0 && idx < len(items) && !items[idx].separator && items[idx].action != nil {
-				if items[idx].action(a) {
+			if idx >= 0 && idx < len(items) && !items[idx].separator {
+				if items[idx].submenu != menuNone {
+					a.openMenu(items[idx].submenu)
+					return
+				}
+				if items[idx].action != nil && items[idx].action(a) {
 					a.quitRequested = true
 				}
 			}

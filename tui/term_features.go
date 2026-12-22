@@ -296,7 +296,7 @@ func (a *App) cursorShapeAt(mx, my int, btns tcell.ButtonMask) string {
 		if bw > 0 && mx >= bx && mx < bx+bw && my >= by && my < by+bh {
 			items := a.menuItems(a.activeMenu)
 			idx := a.menuScroll + (my - (by + 1))
-			if idx >= 0 && idx < len(items) && !items[idx].separator && items[idx].action != nil {
+			if idx >= 0 && idx < len(items) && !items[idx].separator && (items[idx].action != nil || items[idx].submenu != menuNone) {
 				return mouseCursorPointer
 			}
 		}

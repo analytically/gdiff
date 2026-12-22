@@ -983,18 +983,42 @@ func TestMenuBarRightAlignedNoCommitsLabelAndQuestionHelp(t *testing.T) {
 }
 
 func TestThemeMenuTCyclesAfterPromptFocusAndPreview(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(120, 40)
+
 	app := New(changeset.Options{Theme: "github-dark-default", Mode: changeset.ModeUnified})
-	app.width, app.height = 120, 28
+	app.screen = sim
+	app.width, app.height = 120, 40
 	app.showCommitsSidebar = true
 	app.commitPromptFocused = true
 	app.commitPromptBuf = "keep"
 
-	// Clicking Theme menu label must blur commitPromptFocused so 't' cycles Theme instead of typing.
+	// Clicking View menu label must blur commitPromptFocused, then clicking Theme opens the submenu.
 	specs := app.menuSpecs()
-	themeSpec := specs[menuTheme-1]
-	app.handleMouse(tcell.NewEventMouse(themeSpec.left+1, 0, tcell.Button1, tcell.ModNone))
-	if app.activeMenu != menuTheme || app.commitPromptFocused {
-		t.Fatalf("expected clicking Theme to open menuTheme and blur prompt, menu=%v promptFocused=%v", app.activeMenu, app.commitPromptFocused)
+	viewSpec := specs[0]
+	app.handleMouse(tcell.NewEventMouse(viewSpec.left+1, 0, tcell.Button1, tcell.ModNone))
+	if app.activeMenu != menuView || app.commitPromptFocused {
+		t.Fatalf("expected clicking View to open menuView and blur prompt, menu=%v promptFocused=%v", app.activeMenu, app.commitPromptFocused)
+	}
+	app.render()
+	themeRow := -1
+	for i, it := range app.menuItems(menuView) {
+		if it.submenu == menuTheme {
+			themeRow = i
+			break
+		}
+	}
+	if themeRow < 0 {
+		t.Fatal("expected Theme submenu item inside View menu")
+	}
+	bx, by := app.menuBox[0], app.menuBox[1]
+	app.handleMouse(tcell.NewEventMouse(bx+2, by+1+themeRow-app.menuScroll, tcell.Button1, tcell.ModNone))
+	if app.activeMenu != menuTheme {
+		t.Fatalf("expected clicking View->Theme to open menuTheme, got %v", app.activeMenu)
 	}
 	// Move down to preview, then press 't' — must advance from menuCursor (not jump back to old opts.Theme).
 	app.handleKeyEvent(t.Context(), tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
@@ -1010,6 +1034,16 @@ func TestThemeMenuTCyclesAfterPromptFocusAndPreview(t *testing.T) {
 	app.handleKeyEvent(t.Context(), tcell.NewEventKey(tcell.KeyRune, 'T', tcell.ModNone))
 	if app.menuCursor != afterDown {
 		t.Fatalf("expected 'T' to cycle back to %d, got %d", afterDown, app.menuCursor)
+	}
+	// Left inside Theme submenu returns to View with cursor on Theme.
+	app.handleKeyEvent(t.Context(), tcell.NewEventKey(tcell.KeyLeft, 0, tcell.ModNone))
+	if app.activeMenu != menuView || app.menuCursor != themeRow {
+		t.Fatalf("expected Left in Theme submenu to return to View[%d], got menu=%v cursor=%d", themeRow, app.activeMenu, app.menuCursor)
+	}
+	// Right on View->Theme re-opens Theme submenu.
+	app.handleKeyEvent(t.Context(), tcell.NewEventKey(tcell.KeyRight, 0, tcell.ModNone))
+	if app.activeMenu != menuTheme {
+		t.Fatalf("expected Right on View->Theme to open menuTheme, got %v", app.activeMenu)
 	}
 }
 
