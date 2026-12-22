@@ -414,7 +414,7 @@ func isBridgeableGap(s string) bool {
 		if b == ' ' || b == '\t' {
 			continue
 		}
-		if b == ',' || b == ';' || b == ':' || b == '/' {
+		if b == ',' || b == ';' || b == ':' || b == '/' || b == '$' {
 			seps++
 			if seps > 1 {
 				return false
