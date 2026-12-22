@@ -8,11 +8,11 @@ Review massive diffs instantaneously with smooth scrolling and live file watchin
 
 ![gdiff split diff mode with coverage overlay](docs/screenshot-diff.png)
 
-### Commit Timeline Mode (`L`)
+### Commit Timeline Mode (`Shift+Tab`)
 
 ![gdiff commit timeline mode](docs/screenshot-commit.png)
 
-### AST Structural Diff Mode (`T`)
+### AST Structural Diff Mode (`a`)
 
 ![gdiff AST structural diff mode](docs/screenshot-ast.png)
 
@@ -114,8 +114,8 @@ git -c core.pager="gdiff pager" log -p -n 3
 
 - **Instant lazy diffs:** parallel `--name-status -z` / `--numstat -z` index, 4-worker visible-first patch loading, `O(log N)` prefix-sum stream layout, and scroll-anchor stability when patches above the viewport finish loading.
 - **Live file watching:** always-on background watching with automatic reload on edits, branch switches, and index updates (`vcs/watch/watcher_linux.go`, `vcs/watch/watcher_darwin.go`).
-- **Commits timeline mode (`L`):** left sidebar with uniform 5-line title-only cards grouped by day (`○─ Commits on <Day>`), compact relative ages (`1h5m`, `2d`), LRU diff caching with per-commit scroll restoration, pinned unformatted commit message card with mouse-wheel scrolling when > 8 lines (`↕ X–Y / N`), subject-only menu bar marquee, and a permanent 3-row agent comment prompt bar.
-- **AST structural diffing (`T`):**
+- **Commits timeline mode (`Shift+Tab`):** left sidebar with uniform 5-line cards grouped by day with counts (`○─ Commits (N) today`), inline blue conventional-commit prefixes, unread tracking for incoming commits (auto-scrolls into view), local-only `↑` markers with a `remote` divider, adaptive author name/initials and relative ages (`23h ago`), compact diffstat bars (`+13k -10k`, hidden uniformly when narrow), drag-resizable sidebar divider (`↔`) and pinned commit header card (`↕`), conventional prefix tag in the top menu bar, LRU diff caching, and a permanent 3-row agent comment prompt bar.
+- **AST structural diffing (`a`):**
   - Built-in declaration diffing (`added`, `removed`, `modified`, `signature`, `renamed`) for `.go` files and path-level structural diffing for `.json`.
   - Optional `difft` (difftastic) backend for `.c`, `.h`, `.cc`, `.cpp`, `.cu`, `.cuh`, `.cl`, `.metal`, `.rs`, `.py`, `.js`, `.jsx`, `.ts`, `.tsx`, `.nix`, `.sh`, `.toml`, and `.yaml`, with OpenCL qualifier masking (preserving comments/literals and original output text), aligned ±2 context lines, enclosing kernel/function names, and `difft`'s exact AST token change spans rendered as word-diff pills.
   - Rolling-window moved-block detection (`↪`) toggled with **`S`**.
@@ -138,10 +138,11 @@ git -c core.pager="gdiff pager" log -p -n 3
 | `h` / `l`, `←` / `→` | Horizontal scroll (no-op in wrap mode) |
 | `1` / `2` / `3` / `m` | Unified / split / smart / toggle split |
 | `w` / `W` | Toggle line wrap / cycle ignore diff mode |
-| `s` / `L` | Toggle files sidebar / commits timeline sidebar |
-| `B` / `T` / `S` | Toggle blame gutter / structural AST diff / moved blocks |
+| `s` / `Shift+Tab` | Toggle files sidebar / commits timeline sidebar |
+| `B` / `a` / `S` | Toggle blame gutter / structural AST diff / moved blocks |
 | `P` / `M` / `I` | Toggle rendered markdown / hide mermaid / hide Go imports |
-| `t` (`T` in Theme menu) | Cycle themes (live preview in menu & palette) |
+| `t` / `T` | Cycle theme next / previous (live preview in menu & palette) |
+| `Alt+V` / `N` / `A` / `T` | Open View / Navigate / Agent / Theme menus |
 | `Tab` | Focus sidebar / switch modal tabs (`←`/`→`/`Shift-Tab`) |
 | `/` / `Ctrl-F`, `f` | Search modal / live filter file tree |
 | `n` / `N` | Next / previous search match |
