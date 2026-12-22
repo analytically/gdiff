@@ -45,3 +45,41 @@ func TestAgentResponseOverlayRendersMarkdownAndActionButtons(t *testing.T) {
 		t.Fatal("expected clicking Close button to close overlay")
 	}
 }
+
+func TestAgentResponseWheelPassthroughAndAnchorTracking(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	sim.SetSize(110, 28)
+	app := New(changeset.Options{
+		Mode:  changeset.ModeUnified,
+		Theme: "github-dark-default",
+	})
+	app.screen = sim
+	app.width, app.height = 110, 28
+	app.agentRespOpen = true
+	app.agentRespBody = strings.Repeat("line\n", 40)
+	app.agentRespAnchorY = 10
+	app.agentRespLastScrollY = 0
+	app.render()
+
+	bx, by, _, _ := app.agentRespBox[0], app.agentRespBox[1], app.agentRespBox[2], app.agentRespBox[3]
+	// Wheel inside card scrolls card body.
+	if !app.handleAgentResponseMouse(tcell.NewEventMouse(bx+2, by+4, tcell.WheelDown, tcell.ModNone)) {
+		t.Fatal("expected wheel inside inline card to be consumed")
+	}
+	if app.agentRespScroll == 0 {
+		t.Fatal("expected agentRespScroll to advance on wheel down inside card")
+	}
+	// Wheel outside card returns false so diff pane scrolls normally.
+	if app.handleAgentResponseMouse(tcell.NewEventMouse(0, 0, tcell.WheelDown, tcell.ModNone)) {
+		t.Fatal("expected wheel outside inline card to pass through")
+	}
+	// Anchor shifts smoothly with diff scroll.
+	app.scrollY = 3
+	app.render()
+	if app.agentRespAnchorY != 7 {
+		t.Fatalf("expected agentRespAnchorY shifted 10->7 after scrollY=+3, got %d", app.agentRespAnchorY)
+	}
+}

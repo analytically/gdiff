@@ -1,6 +1,9 @@
 package tui
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -73,5 +76,54 @@ func TestCommitRangeShiftClickAndContextMenuSafety(t *testing.T) {
 	joinedPushed := strings.Join(labelsPushed, " | ")
 	if strings.Contains(joinedPushed, "Squash") || strings.Contains(joinedPushed, "Fixup") || strings.Contains(joinedPushed, "Rebase") {
 		t.Fatalf("expected Squash/Fixup/Rebase hidden when pushed commit is in range, got: %s", joinedPushed)
+	}
+}
+
+func TestSquashCommitRangeInTempRepo(t *testing.T) {
+	dir := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("init")
+	run("config", "user.email", "t@example.com")
+	run("config", "user.name", "Test")
+	commitFile := func(name, content, msg string) string {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		run("add", name)
+		run("commit", "-m", msg)
+		return run("rev-parse", "HEAD")
+	}
+	base := commitFile("a.txt", "base\n", "base")
+	h1 := commitFile("b.txt", "1\n", "feat: one")
+	h2 := commitFile("c.txt", "2\n", "feat: two")
+	h3 := commitFile("d.txt", "3\n", "feat: three")
+
+	app := New(changeset.Options{RepoDir: dir, CommitsMode: true})
+	app.commits = []git.CommitMeta{
+		{Hash: h3, Short: h3[:7], Subject: "feat: three", LocalOnly: true},
+		{Hash: h2, Short: h2[:7], Subject: "feat: two", LocalOnly: true},
+		{Hash: h1, Short: h1[:7], Subject: "feat: one", LocalOnly: true},
+		{Hash: base, Short: base[:7], Subject: "base", LocalOnly: false},
+	}
+	app.squashOrFixupCommitRange(0, 2, false)
+	if app.lastRewriteHead != h3 {
+		t.Fatalf("expected lastRewriteHead=%s, got %s", h3, app.lastRewriteHead)
+	}
+	if count := run("rev-list", "--count", "HEAD"); count != "2" {
+		t.Fatalf("expected 2 commits after squashing 3 into 1, got %s", count)
+	}
+	msg := run("log", "-1", "--format=%B")
+	for _, want := range []string{"feat: one", "feat: two", "feat: three"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("expected %q in squashed message, got:\n%s", want, msg)
+		}
 	}
 }

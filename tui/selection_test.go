@@ -402,3 +402,45 @@ func TestLineNumberClickAndRangeSelection(t *testing.T) {
 		t.Fatalf("Ctrl+Click line-num range selected %q, want %q", got, "line2\nline3\nline4")
 	}
 }
+
+func TestDoubleClickSignIncludesOffscreenLinesAndClearsOnASTToggle(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	sim.SetSize(100, 14) // small viewport so the + block extends off-screen below
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		LineNumbers: true,
+	})
+	app.screen = sim
+	app.width, app.height = 100, 14
+	var patchBuf strings.Builder
+	patchBuf.WriteString("diff --git a/big.go b/big.go\n--- a/big.go\n+++ b/big.go\n@@ -1,1 +1,20 @@\n ctx\n")
+	for i := 1; i <= 19; i++ {
+		patchBuf.WriteString("+add" + string(rune('A'+i-1)) + "\n")
+	}
+	e := changeset.FileEntry{Index: 0, Path: "big.go", Status: changeset.StatusModified, Added: 19}
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, diff.ParseSingleFile([]byte(patchBuf.String()), e))
+	app.render()
+
+	// Double-click '+' on the first added line (addA).
+	addA := app.codeRows[1]
+	signX := addA.startX - 2
+	app.handleMouse(tcell.NewEventMouse(signX, addA.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(signX, addA.y, tcell.Button1, tcell.ModNone))
+	got := app.selectedText()
+	if strings.Count(got, "\n")+1 != 19 {
+		t.Fatalf("expected all 19 added lines (including off-screen), got %d lines:\n%s", strings.Count(got, "\n")+1, got)
+	}
+	if loc := app.selectedLocationLabel(); loc != "big.go:2-20" {
+		t.Fatalf("expected full off-screen location label 'big.go:2-20', got %q", loc)
+	}
+
+	// Toggling AST mode clears selection so stale bounds never carry over.
+	app.toggleStructural()
+	if app.sel.active {
+		t.Fatal("expected toggleStructural() to clear active selection")
+	}
+}

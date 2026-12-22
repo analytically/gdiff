@@ -37,6 +37,18 @@ func TestBuildPresetPromptIncludesContextAndRepoRules(t *testing.T) {
 			t.Fatalf("expected %q in preset prompt, got:\n%s", want, got)
 		}
 	}
+
+	// Verbosity setting injects brief/detailed guidance.
+	app.modelVerbosity = "brief"
+	brief := app.buildPresetPrompt(preset, false)
+	if !strings.Contains(brief, "verbosity: brief") || !strings.Contains(brief, "3–5 bullet points") {
+		t.Fatalf("expected brief verbosity guidance, got:\n%s", brief)
+	}
+	app.modelVerbosity = "detailed"
+	detailed := app.buildPresetPrompt(preset, false)
+	if !strings.Contains(detailed, "verbosity: detailed") || !strings.Contains(detailed, "trade-offs") {
+		t.Fatalf("expected detailed verbosity guidance, got:\n%s", detailed)
+	}
 }
 
 func TestContextMenuShowsReviewPresetsByScope(t *testing.T) {
