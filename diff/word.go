@@ -21,6 +21,16 @@ type token struct {
 // ComputeWordDiff returns byte spans inside oldText and newText that differ.
 // Designed for viewport-only use; skips pathological/minified lines safely.
 func ComputeWordDiff(oldText, newText string) (oldSpans, newSpans []changeset.Span) {
+	return computeWordDiff(oldText, newText, false)
+}
+
+// ComputeWordDiffProse is like ComputeWordDiff but keeps full-line highlights
+// for heavily rewritten prose/markdown lines instead of suppressing them.
+func ComputeWordDiffProse(oldText, newText string) (oldSpans, newSpans []changeset.Span) {
+	return computeWordDiff(oldText, newText, true)
+}
+
+func computeWordDiff(oldText, newText string, isProse bool) (oldSpans, newSpans []changeset.Span) {
 	if oldText == newText {
 		return nil, nil
 	}
@@ -85,6 +95,13 @@ func ComputeWordDiff(oldText, newText string) (oldSpans, newSpans []changeset.Sp
 			newEnd += s2
 		}
 	}
+	// Also snap out of split 2-char operators (e.g. "!=" vs "==" trimmed trailing "=").
+	if splitsOperator(oldText, oldEnd) || splitsOperator(newText, newEnd) {
+		if oldEnd < len(oldText) && newEnd < len(newText) && oldText[oldEnd] == newText[newEnd] {
+			oldEnd++
+			newEnd++
+		}
+	}
 
 	oldMid := oldText[prefix:oldEnd]
 	newMid := newText[prefix:newEnd]
@@ -92,16 +109,22 @@ func ComputeWordDiff(oldText, newText string) (oldSpans, newSpans []changeset.Sp
 		if sp, ok := trimSpanSpaces(newText, changeset.Span{Start: prefix, End: newEnd}); ok {
 			return nil, []changeset.Span{sp}
 		}
+		if len(newMid) > 0 && isAllSpace(newMid) {
+			return nil, []changeset.Span{{Start: prefix, End: newEnd}}
+		}
 		return nil, nil
 	}
 	if newMid == "" {
 		if sp, ok := trimSpanSpaces(oldText, changeset.Span{Start: prefix, End: oldEnd}); ok {
 			return []changeset.Span{sp}, nil
 		}
+		if len(oldMid) > 0 && isAllSpace(oldMid) {
+			return []changeset.Span{{Start: prefix, End: oldEnd}}, nil
+		}
 		return nil, nil
 	}
 	if isAllSpace(oldMid) && isAllSpace(newMid) {
-		return nil, nil
+		return []changeset.Span{{Start: prefix, End: oldEnd}}, []changeset.Span{{Start: prefix, End: newEnd}}
 	}
 
 	ot := tokenize(oldMid, prefix)
@@ -180,7 +203,7 @@ func ComputeWordDiff(oldText, newText string) (oldSpans, newSpans []changeset.Sp
 	// unrelated (e.g. rewritten blocks in split diff). Keep pills whenever the
 	// lines share a meaningful prefix/suffix anchor (>= 12 non-space bytes) or
 	// at least 25% matching content.
-	if tooDissimilar(oldText, newText, prefix, oldEnd, oldSpans, newSpans) {
+	if !isProse && tooDissimilar(oldText, newText, prefix, oldEnd, oldSpans, newSpans) {
 		return nil, nil
 	}
 	return oldSpans, newSpans
@@ -265,7 +288,11 @@ func tokenize(s string, baseOffset int) []token {
 				i += ns
 			}
 		default:
-			i += size
+			if opLen := operatorLen(s[i:]); opLen > 0 {
+				i += opLen
+			} else {
+				i += size
+			}
 		}
 		tokens = append(tokens, token{
 			start: baseOffset + start,
@@ -274,6 +301,28 @@ func tokenize(s string, baseOffset int) []token {
 		})
 	}
 	return tokens
+}
+
+// operatorLen keeps common 2-char operators atomic so LCS never partially
+// matches the '=' inside '!=' against the first '=' of '=='.
+func operatorLen(s string) int {
+	if len(s) < 2 {
+		return 0
+	}
+	switch s[:2] {
+	case "==", "!=", "<=", ">=", ":=", "&&", "||", "<<", ">>",
+		"++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=",
+		"<-", "->", "=>":
+		return 2
+	}
+	return 0
+}
+
+func splitsOperator(s string, pos int) bool {
+	if pos <= 0 || pos >= len(s) {
+		return false
+	}
+	return operatorLen(s[pos-1:]) == 2
 }
 
 func isWordRune(r rune) bool {

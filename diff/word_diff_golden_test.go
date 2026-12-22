@@ -24,13 +24,12 @@ func assertWordDiffInvariants(t *testing.T, oldText, newText string, oldSpans, n
 				t.Fatalf("%s span[%d] overlaps previous end=%d: %+v text=%q", side, i, prevEnd, sp, text)
 			}
 			sub := text[sp.Start:sp.End]
-			if isAllSpace(sub) {
-				t.Fatalf("%s span[%d] is pure whitespace %q in %q", side, i, sub, text)
-			}
-			first, _ := utf8.DecodeRuneInString(sub)
-			last, _ := utf8.DecodeLastRuneInString(sub)
-			if unicode.IsSpace(first) || unicode.IsSpace(last) {
-				t.Fatalf("%s span[%d] has leading/trailing whitespace %q in %q", side, i, sub, text)
+			if !isAllSpace(sub) {
+				first, _ := utf8.DecodeRuneInString(sub)
+				last, _ := utf8.DecodeLastRuneInString(sub)
+				if unicode.IsSpace(first) || unicode.IsSpace(last) {
+					t.Fatalf("%s span[%d] has leading/trailing whitespace %q in %q", side, i, sub, text)
+				}
 			}
 			if validUTF8 && !utf8.ValidString(sub) {
 				t.Fatalf("%s span[%d] splits UTF-8 sequence: %q in %q", side, i, sub, text)
@@ -52,12 +51,12 @@ func TestWordDiffGoldenCases(t *testing.T) {
 		checkNil bool // expect nil/nil
 	}
 	cases := []tc{
-		// Identical & whitespace-only (delta / gofmt / git t4015 style).
+		// Identical & whitespace-only (GitHub highlights added/removed alignment spaces).
 		{name: "identical", oldText: "return err", newText: "return err", checkNil: true},
-		{name: "gofmt struct align", oldText: "mu    sync.Mutex", newText: "mu             sync.Mutex", checkNil: true},
-		{name: "indent shift only", oldText: "  return 1", newText: "\t\treturn 1", checkNil: true},
-		{name: "trailing space only", oldText: "hello world", newText: "hello world   ", checkNil: true},
-		{name: "mixed blank padding", oldText: "dirty map[uint16]string", newText: "dirty      map[uint16]string", checkNil: true},
+		{name: "gofmt struct align", oldText: "mu    sync.Mutex", newText: "mu             sync.Mutex", wantNew: []string{"         "}},
+		{name: "indent shift only", oldText: "  return 1", newText: "\t\treturn 1", wantOld: []string{"  "}, wantNew: []string{"\t\t"}},
+		{name: "trailing space only", oldText: "hello world", newText: "hello world   ", wantNew: []string{"   "}},
+		{name: "mixed blank padding", oldText: "dirty map[uint16]string", newText: "dirty      map[uint16]string", wantNew: []string{"     "}},
 
 		// Whole-word / number boundary snapping (diff-match-patch / GitHub style).
 		{name: "whole number 25->27", oldText: "25 packages import it", newText: "27 packages import it", wantOld: []string{"25"}, wantNew: []string{"27"}},

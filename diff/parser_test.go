@@ -90,20 +90,34 @@ func TestComputeWordDiff(t *testing.T) {
 		t.Fatalf("expected nil spans for oversized lines")
 	}
 
-	// Whitespace-only alignment changes (e.g. gofmt struct padding) emit no highlight blocks.
+	// Whitespace-only alignment changes (e.g. gofmt struct padding) highlight the added spaces like GitHub.
 	a, b = ComputeWordDiff("mu    sync.Mutex", "mu             sync.Mutex")
-	if a != nil || b != nil {
-		t.Fatalf("expected nil spans for whitespace-only alignment, got old=%v new=%v", a, b)
+	if a != nil || len(b) != 1 || b[0] != (changeset.Span{Start: 6, End: 15}) {
+		t.Fatalf("expected added alignment spaces [6:15], got old=%v new=%v", a, b)
 	}
 	a, b = ComputeWordDiff("dirty map[uint16]map[string]entry", "dirty          map[uint16]map[string]entry")
-	if a != nil || b != nil {
-		t.Fatalf("expected nil spans for struct padding realignment, got old=%v new=%v", a, b)
+	if a != nil || len(b) != 1 || b[0] != (changeset.Span{Start: 6, End: 15}) {
+		t.Fatalf("expected added alignment spaces [6:15], got old=%v new=%v", a, b)
 	}
 
 	// Numeric/identifier changes snap to whole word boundaries (25 vs 27, not 5 vs 7).
 	a, b = ComputeWordDiff("25 packages import it", "27 packages import it")
 	if len(a) != 1 || a[0] != (changeset.Span{Start: 0, End: 2}) || len(b) != 1 || b[0] != (changeset.Span{Start: 0, End: 2}) {
 		t.Fatalf("expected whole-token spans [0:2], got old=%v new=%v", a, b)
+	}
+
+	// 2-char operators stay atomic ("!=" vs "==" highlights both chars, not just "!" vs "=").
+	oldOp := "rq4CapPages > 0 && (useSealKV != (gl.rq4PageMeans != nil))"
+	newOp := "rq4CapPages > 0 && gl.pagedKV.ReleasedCount() == 0 &&"
+	_, b = ComputeWordDiff(oldOp, newOp)
+	foundFullEq := false
+	for _, sp := range b {
+		if sp.Start >= 0 && sp.End <= len(newOp) && strings.Contains(newOp[sp.Start:sp.End], "== 0") {
+			foundFullEq = true
+		}
+	}
+	if !foundFullEq {
+		t.Fatalf("expected full '== 0' highlighted atomically, got new spans=%v (%q)", b, newOp)
 	}
 
 	// Mostly unrelated paired lines suppress noisy solid red/green full-line blocks.
