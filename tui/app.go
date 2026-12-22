@@ -128,74 +128,76 @@ type App struct {
 	sidebarTreeMode     bool
 	sidebarRowsDirty    bool
 
-	showHelp            bool
-	showPalette         bool
-	paletteBuf          string
-	paletteIdx          int
-	paletteBox          [4]int
-	paletteStart        int
-	showAgentPicker     bool
-	agentSessions       []agents.Session
-	agentFilter         string
-	agentCursor         int
-	agentKind           sendPayloadKind
-	agentMessage        string
-	agentEditMsg        bool
-	agentBox            [4]int
-	agentTabHits        [3][3]int // [i] = {startX, endX, kind}
-	agentRowHits        []agentRowHit
-	showSearchModal     bool
-	searchScope         search.Scope
-	searchBuf           string
-	searchMatches       []search.Match
-	searchCursor        int
-	searchScroll        int
-	searchBackend       string
-	searchSeq           uint64
-	searchCancel        context.CancelFunc
-	activeMenu          menuID
-	menuCursor          int
-	menuScroll          int
-	menuBox             [4]int
-	quitRequested       bool
-	themePreviewOrig    string
-	themePreviewActive  bool
-	omarchyGen          string
-	omarchyCancel       context.CancelFunc
-	inputMode           inputMode
-	inputBuf            string
-	searchQuery         string
-	statusMsg           string
-	statusMsgLast       string
-	statusMsgAt         time.Time
-	notes               []changeset.Note
-	highlights          []session.Highlight
-	cov                 *coverage.Profile
-	showCoverage        bool
-	movedLines          map[diff.MovedLineKey]bool
-	movedBlocks         []diff.MovedBlock
-	showMoved           bool
-	renderingCursor     bool
-	activeMDSlot        *fileSlot
-	activeMDHunkIdx     int
-	activeMDLineIdx     int
-	activeMDSplit       bool
-	activeMDSplitOld    bool
-	activeMDSplitNum    int
-	activeMDRendered    bool
-	gapHits             []gapHit
-	linkHits            []linkHit
-	fileActionHits      []fileActionHit
-	fileBarHits         []fileBarHit
-	ghRepoBaseChecked   bool
-	ghRepoBase          string
-	blameHits           []blameHit
-	ctxMenuOpen         bool
-	ctxMenuX            int
-	ctxMenuY            int
+	showHelp              bool
+	showPalette           bool
+	paletteBuf            string
+	paletteIdx            int
+	paletteBox            [4]int
+	paletteStart          int
+	showAgentPicker       bool
+	agentSessions         []agents.Session
+	agentFilter           string
+	agentCursor           int
+	agentKind             sendPayloadKind
+	agentMessage          string
+	agentEditMsg          bool
+	agentBox              [4]int
+	agentTabHits          [3][3]int // [i] = {startX, endX, kind}
+	agentRowHits          []agentRowHit
+	showSearchModal       bool
+	searchScope           search.Scope
+	searchBuf             string
+	searchMatches         []search.Match
+	searchCursor          int
+	searchScroll          int
+	searchBackend         string
+	searchSeq             uint64
+	searchCancel          context.CancelFunc
+	activeMenu            menuID
+	menuCursor            int
+	menuScroll            int
+	menuBox               [4]int
+	quitRequested         bool
+	themePreviewOrig      string
+	themePreviewActive    bool
+	omarchyGen            string
+	omarchyCancel         context.CancelFunc
+	inputMode             inputMode
+	inputBuf              string
+	searchQuery           string
+	statusMsg             string
+	statusMsgLast         string
+	statusMsgAt           time.Time
+	notes                 []changeset.Note
+	highlights            []session.Highlight
+	cov                   *coverage.Profile
+	showCoverage          bool
+	movedLines            map[diff.MovedLineKey]bool
+	movedBlocks           []diff.MovedBlock
+	showMoved             bool
+	renderingCursor       bool
+	activeMDSlot          *fileSlot
+	activeMDHunkIdx       int
+	activeMDLineIdx       int
+	activeMDSplit         bool
+	activeMDSplitOld      bool
+	activeMDSplitNum      int
+	activeMDRendered      bool
+	gapHits               []gapHit
+	linkHits              []linkHit
+	fileActionHits        []fileActionHit
+	fileBarHits           []fileBarHit
+	ghRepoBaseChecked     bool
+	ghRepoBase            string
+	blameHits             []blameHit
+	ctxMenuOpen           bool
+	ctxMenuX              int
+	ctxMenuY              int
 	ctxMenuItems          []menuItem
 	ctxMenuCursor         int
 	ctxMenuBox            [4]int
+	hoveredMenu           menuID
+	modePillHits          []modePillHit
 	presetEffortOverrides map[string]string
 	agentSendOpts         agents.SendOptions
 	agentRespOpen         bool
@@ -209,105 +211,105 @@ type App struct {
 	agentRespBtns         []agentRespBtnHit
 	agentRespCtx          agentRespContext
 	modelVerbosity        string
-	lastBlameClickTime  time.Time
-	lastBlameClickY     int
-	lastBlameClickAuth  string
-	lastFileClickTime   time.Time
-	lastFileClickIdx    int
-	lastFileClickArea   byte
-	fileClickBtnDown    bool
-	sidebarBtnDown      bool
-	hasMousePos         bool
-	lastMouseX          int
-	lastMouseY          int
-	lastMouseBtns       tcell.ButtonMask
-	pdfTempDir          string
-	filterClearHit      [2]int
-	draggingScrollbar   bool
-	scrollbarGrabOffset int
-	scrollbarLastY      int
-	reviews             *reviewlog.Store
-	commitMeta          *git.CommitMeta
-	commitHash          string
-	commitShort         string
-	commitCopyHit       [2]int
-	fileTypeSummary     string
-	fileTypeItems       []fileTypeCount
-	fileTypeOther       int
-	selectedHunk        int
-	currentLine         int
-	termCaps            termCaps
-	lastTitleLabel      string
-	lastTitleFiles      int
-	sysStats            sysStats
-	pendingReloadState  string
-	searchBox           [4]int
-	searchTabHits       [2]searchTabHit
-	searchRowHits       []searchRowHit
-	showCommitsSidebar  bool
-	commits             []git.CommitMeta
+	lastBlameClickTime    time.Time
+	lastBlameClickY       int
+	lastBlameClickAuth    string
+	lastFileClickTime     time.Time
+	lastFileClickIdx      int
+	lastFileClickArea     byte
+	fileClickBtnDown      bool
+	sidebarBtnDown        bool
+	hasMousePos           bool
+	lastMouseX            int
+	lastMouseY            int
+	lastMouseBtns         tcell.ButtonMask
+	pdfTempDir            string
+	filterClearHit        [2]int
+	draggingScrollbar     bool
+	scrollbarGrabOffset   int
+	scrollbarLastY        int
+	reviews               *reviewlog.Store
+	commitMeta            *git.CommitMeta
+	commitHash            string
+	commitShort           string
+	commitCopyHit         [2]int
+	fileTypeSummary       string
+	fileTypeItems         []fileTypeCount
+	fileTypeOther         int
+	selectedHunk          int
+	currentLine           int
+	termCaps              termCaps
+	lastTitleLabel        string
+	lastTitleFiles        int
+	sysStats              sysStats
+	pendingReloadState    string
+	searchBox             [4]int
+	searchTabHits         [2]searchTabHit
+	searchRowHits         []searchRowHit
+	showCommitsSidebar    bool
+	commits               []git.CommitMeta
 	commitsCursor         int
 	commitsRangeAnchor    int
 	lastRewriteHead       string
-	commitsScroll       int
-	commitsManualScroll bool
-	commitsLoading      bool
-	commitsListSeq      uint64
-	commitsFetchLimit   int
-	commitFilterCache   []int
-	commitFilterDirty   bool
-	commitResolving     bool
-	commitResolveQuery  string
-	commitResolveCancel context.CancelFunc
-	commitHits          []commitHit
-	unreadCommits       map[string]bool
-	commitCache         map[string]*cachedCommitReview
-	commitCacheOrder    []string
-	commitLoadCancel    context.CancelFunc
-	commitLoadSeq       uint64
-	commitPromptBuf     string
-	commitPromptFocused bool
-	commitCardCache     map[string]cachedCommitCard
-	commitCardCacheW    int
-	commitHdrCacheHash  string
-	commitHdrCacheW     int
-	commitHdrCacheLines []string
-	commitHdrScroll     int
-	commitHdrCollapsed  bool
-	commitHdrCustomRows int
-	prevCommitHdrRows   int
-	lastCommitHdrClick  time.Time
-	draggingCommitHdr   bool
-	commitHdrBox        [4]int
-	savedReview         *savedReviewState
-	pendingDiffAnchor   diffScrollAnchor
-	commitRestore       commitViewAnchor
-	marqueeHash         string
-	marqueeText         string
-	marqueeTick         int
-	marqueeOffset       int
-	marqueeManual       bool
-	marqueePaused       bool
-	marqueeDragActive   bool
-	marqueeDragMoved    bool
-	marqueeDragStartX   int
-	marqueeDragStartOff int
-	marqueeGap          [2]int
-	marqueeActive       bool
-	marqueeStop         bool
-	activeMDLinks       []lineLink
-	activeBlameSlot     *fileSlot
-	activeTabW          int
-	codeRows            []renderedCodeRow
-	sel                 textSelection
-	pngCache            map[string][]byte
-	openViewerFn        func(string) error
-	nowFn               func() time.Time
-	lastAgesSig         string
-	sessionID           string
-	liveSession         *session.LiveClient
-	stateCh             chan session.SessionInfo
-	runCtx              context.Context
+	commitsScroll         int
+	commitsManualScroll   bool
+	commitsLoading        bool
+	commitsListSeq        uint64
+	commitsFetchLimit     int
+	commitFilterCache     []int
+	commitFilterDirty     bool
+	commitResolving       bool
+	commitResolveQuery    string
+	commitResolveCancel   context.CancelFunc
+	commitHits            []commitHit
+	unreadCommits         map[string]bool
+	commitCache           map[string]*cachedCommitReview
+	commitCacheOrder      []string
+	commitLoadCancel      context.CancelFunc
+	commitLoadSeq         uint64
+	commitPromptBuf       string
+	commitPromptFocused   bool
+	commitCardCache       map[string]cachedCommitCard
+	commitCardCacheW      int
+	commitHdrCacheHash    string
+	commitHdrCacheW       int
+	commitHdrCacheLines   []string
+	commitHdrScroll       int
+	commitHdrCollapsed    bool
+	commitHdrCustomRows   int
+	prevCommitHdrRows     int
+	lastCommitHdrClick    time.Time
+	draggingCommitHdr     bool
+	commitHdrBox          [4]int
+	savedReview           *savedReviewState
+	pendingDiffAnchor     diffScrollAnchor
+	commitRestore         commitViewAnchor
+	marqueeHash           string
+	marqueeText           string
+	marqueeTick           int
+	marqueeOffset         int
+	marqueeManual         bool
+	marqueePaused         bool
+	marqueeDragActive     bool
+	marqueeDragMoved      bool
+	marqueeDragStartX     int
+	marqueeDragStartOff   int
+	marqueeGap            [2]int
+	marqueeActive         bool
+	marqueeStop           bool
+	activeMDLinks         []lineLink
+	activeBlameSlot       *fileSlot
+	activeTabW            int
+	codeRows              []renderedCodeRow
+	sel                   textSelection
+	pngCache              map[string][]byte
+	openViewerFn          func(string) error
+	nowFn                 func() time.Time
+	lastAgesSig           string
+	sessionID             string
+	liveSession           *session.LiveClient
+	stateCh               chan session.SessionInfo
+	runCtx                context.Context
 
 	// Async patch loader state (synchronized under mu; workers never read UI fields directly).
 	mu            sync.Mutex
@@ -341,23 +343,23 @@ func New(opts changeset.Options) *App {
 	hl.SetItalicComments(opts.ItalicComments)
 	hl.SetPalette(paletteFromTheme(th))
 	return &App{
-		opts:              opts,
-		theme:             th,
-		hl:                hl,
-		termCaps:          detectTermCaps(),
-		showSidebar:       opts.ShowSidebar,
-		showMoved:         opts.ShowMoved,
+		opts:               opts,
+		theme:              th,
+		hl:                 hl,
+		termCaps:           detectTermCaps(),
+		showSidebar:        opts.ShowSidebar,
+		showMoved:          opts.ShowMoved,
 		commitsRangeAnchor: -1,
 		modelVerbosity:     config.LoadPreferences().ModelVerbosity,
 		layout:             layoutIndex{fileGap: opts.FileGap, hunkGap: opts.HunkGap, smart: opts.Mode == changeset.ModeSmart},
-		pathIndex:         make(map[string]int),
-		inFlight:          make(map[int]bool),
-		dirtyInFlight:     make(map[int]bool),
-		reqCh:             make(chan struct{}, 1),
-		bgSem:             make(chan struct{}, 4),
-		filterDirty:       true,
-		commitFilterDirty: true,
-		sidebarRowsDirty:  true,
+		pathIndex:          make(map[string]int),
+		inFlight:           make(map[int]bool),
+		dirtyInFlight:      make(map[int]bool),
+		reqCh:              make(chan struct{}, 1),
+		bgSem:              make(chan struct{}, 4),
+		filterDirty:        true,
+		commitFilterDirty:  true,
+		sidebarRowsDirty:   true,
 	}
 }
 
@@ -714,6 +716,7 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 				prevCtxCursor := a.ctxMenuCursor
 				prevMenuCursor := a.menuCursor
 				prevActiveMenu := a.activeMenu
+				prevHoveredMenu := a.hoveredMenu
 				a.handleMouse(e)
 				if a.quitRequested {
 					return nil
@@ -721,6 +724,7 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 				if e.Buttons() != tcell.ButtonNone || wasDragging ||
 					(a.ctxMenuOpen && a.ctxMenuCursor != prevCtxCursor) ||
 					a.activeMenu != prevActiveMenu ||
+					a.hoveredMenu != prevHoveredMenu ||
 					(a.activeMenu != menuNone && a.menuCursor != prevMenuCursor) {
 					dirty = true
 				}
@@ -2281,6 +2285,30 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 				return
 			}
 		}
+		for _, mp := range a.modePillHits {
+			if mx >= mp.startX && mx < mp.endX {
+				a.cancelThemePreview()
+				a.commitPromptFocused = false
+				a.inputMode = inputNone
+				a.inputBuf = ""
+				a.showPalette = false
+				a.showHelp = false
+				a.activeMenu = menuNone
+				switch mp.id {
+				case "diff":
+					if a.showCommitsSidebar {
+						a.toggleCommitsSidebar()
+					}
+				case "commits":
+					if !a.showCommitsSidebar {
+						a.toggleCommitsSidebar()
+					}
+				case "ast":
+					a.toggleStructural()
+				}
+				return
+			}
+		}
 		if a.commitHash != "" && a.commitCopyHit[1] > a.commitCopyHit[0] &&
 			mx >= a.commitCopyHit[0] && mx < a.commitCopyHit[1] {
 			_ = copyToClipboard(a.commitHash)
@@ -2306,6 +2334,19 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		a.cancelThemePreview()
 		a.activeMenu = menuNone
 		return
+	}
+	// Track hover over top menu labels when no dropdown is open.
+	if btns == tcell.ButtonNone && a.activeMenu == menuNone {
+		nextHover := menuNone
+		if my == 0 && a.width >= 60 {
+			for _, sp := range a.menuSpecs() {
+				if mx >= sp.left && mx < sp.left+sp.width {
+					nextHover = sp.id
+					break
+				}
+			}
+		}
+		a.hoveredMenu = nextHover
 	}
 	// Hover inside an open top dropdown menu updates the highlighted item immediately;
 	// hovering another menu label on row 0 switches straight to that menu (desktop behavior).
@@ -3150,6 +3191,12 @@ const (
 	fileActExpand
 	fileActCollapse
 )
+
+type modePillHit struct {
+	id     string
+	startX int
+	endX   int
+}
 
 type blameHit struct {
 	y      int

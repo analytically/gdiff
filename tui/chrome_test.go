@@ -2044,7 +2044,7 @@ func TestDoubleClickBlameAuthorCopiesFullName(t *testing.T) {
 
 func TestStatBlocks5GitHubFloor(t *testing.T) {
 	tests := []struct {
-		add, del   int
+		add, del     int
 		wantA, wantD int
 	}{
 		{0, 0, 0, 0},
@@ -2061,5 +2061,116 @@ func TestStatBlocks5GitHubFloor(t *testing.T) {
 		if gotA != tc.wantA || gotD != tc.wantD {
 			t.Fatalf("statBlocks5(%d, %d) = (%d, %d), want (%d, %d)", tc.add, tc.del, gotA, gotD, tc.wantA, tc.wantD)
 		}
+	}
+}
+
+func TestMenuBarModePillsHoverAndRadioIndicators(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		LineNumbers: true,
+		HunkHeaders: true,
+		Theme:       "tokyo-night",
+	})
+	app.screen = sim
+
+	// Narrow width (< 96): mode pills are hidden.
+	sim.SetSize(80, 20)
+	app.width, app.height = 80, 20
+	app.render()
+	if len(app.modePillHits) != 0 {
+		t.Fatalf("expected no mode pills at width 80, got %+v", app.modePillHits)
+	}
+
+	// Wide width (>= 96): Diff | Commits | AST pills are rendered and clickable.
+	sim.SetSize(120, 20)
+	app.width, app.height = 120, 20
+	app.render()
+	if len(app.modePillHits) != 3 {
+		t.Fatalf("expected 3 mode pills at width 120, got %+v", app.modePillHits)
+	}
+	pillByID := func(id string) modePillHit {
+		for _, mp := range app.modePillHits {
+			if mp.id == id {
+				return mp
+			}
+		}
+		t.Fatalf("missing mode pill %q in %+v", id, app.modePillHits)
+		return modePillHit{}
+	}
+
+	// Hovering a top menu label sets hoveredMenu and moving off row 0 clears it.
+	sp := app.menuSpecs()[0]
+	app.handleMouse(tcell.NewEventMouse(sp.left+1, 0, tcell.ButtonNone, tcell.ModNone))
+	if app.hoveredMenu != sp.id {
+		t.Fatalf("expected hoveredMenu=%v, got %v", sp.id, app.hoveredMenu)
+	}
+	app.handleMouse(tcell.NewEventMouse(sp.left+1, 5, tcell.ButtonNone, tcell.ModNone))
+	if app.hoveredMenu != menuNone {
+		t.Fatalf("expected hoveredMenu cleared off row 0, got %v", app.hoveredMenu)
+	}
+
+	// Pointer cursor over mode pills both idle and while a menu is open.
+	cp := pillByID("commits")
+	if got := app.cursorShapeAt(cp.startX+1, 0, tcell.ButtonNone); got != mouseCursorPointer {
+		t.Fatalf("expected pointer cursor on commits pill, got %q", got)
+	}
+	app.activeMenu = menuView
+	if got := app.cursorShapeAt(cp.startX+1, 0, tcell.ButtonNone); got != mouseCursorPointer {
+		t.Fatalf("expected pointer cursor on commits pill with open menu, got %q", got)
+	}
+
+	// Clicking Commits closes the open menu and enables commits sidebar.
+	app.handleMouse(tcell.NewEventMouse(cp.startX+1, 0, tcell.Button1, tcell.ModNone))
+	if app.activeMenu != menuNone || !app.showCommitsSidebar {
+		t.Fatalf("expected Commits click to close menu and open sidebar, activeMenu=%v showCommits=%v", app.activeMenu, app.showCommitsSidebar)
+	}
+
+	// Clicking Diff switches back to diff mode.
+	app.render()
+	dp := pillByID("diff")
+	app.handleMouse(tcell.NewEventMouse(dp.startX+1, 0, tcell.Button1, tcell.ModNone))
+	if app.showCommitsSidebar {
+		t.Fatalf("expected Diff click to close commits sidebar")
+	}
+
+	// Clicking AST toggles structural mode.
+	app.render()
+	ap := pillByID("ast")
+	app.handleMouse(tcell.NewEventMouse(ap.startX+1, 0, tcell.Button1, tcell.ModNone))
+	if !app.opts.Structural {
+		t.Fatalf("expected AST click to enable structural mode")
+	}
+
+	// View dropdown renders ● (Accent) for selected radio item and ○ (Muted) for unselected.
+	app.activeMenu = menuView
+	app.render()
+	bx, by, bw, bh := app.menuBox[0], app.menuBox[1], app.menuBox[2], app.menuBox[3]
+	foundFilled, foundEmpty := false, false
+	for y := by + 1; y < by+bh-1; y++ {
+		for x := bx + 1; x < bx+bw-1; x++ {
+			r, _, st, _ := sim.GetContent(x, y)
+			fg, _, _ := st.Decompose()
+			if r == '●' {
+				foundFilled = true
+				if fg != app.theme.Accent {
+					t.Fatalf("expected selected radio ● in Accent %v, got %v", app.theme.Accent, fg)
+				}
+			}
+			if r == '○' {
+				foundEmpty = true
+				if fg != app.theme.Muted {
+					t.Fatalf("expected unselected radio ○ in Muted %v, got %v", app.theme.Muted, fg)
+				}
+			}
+		}
+	}
+	if !foundFilled || !foundEmpty {
+		t.Fatalf("expected both ● and ○ radio glyphs in View menu (filled=%v empty=%v)", foundFilled, foundEmpty)
 	}
 }

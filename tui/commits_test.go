@@ -394,8 +394,8 @@ func TestMarqueeScrollClickDragAndCompactHelpMenu(t *testing.T) {
 	if app.marqueeGap != [2]int{} {
 		t.Fatalf("expected menu bar marquee disabled in commits mode, got %v", app.marqueeGap)
 	}
-	// Restore marquee gap directly to verify marquee helper interaction logic stays sound.
-	app.marqueeGap = [2]int{40, 60}
+	// Restore marquee gap directly (past the Diff | Commits | AST pills) to verify marquee helper interaction logic stays sound.
+	app.marqueeGap = [2]int{70, 90}
 	app.marqueeText = longMeta.Subject
 	midX := app.marqueeGap[0] + 2
 

@@ -34,8 +34,9 @@ type menuItem struct {
 	label        string
 	hint         string
 	checked      *bool
+	radio        bool
 	separator    bool
-	action       func(*App) bool // returns true to quit
+	action       func(*App) bool   // returns true to quit
 	onRightClick func(*App) string // optional: returns updated hint on right-click
 }
 
@@ -278,10 +279,10 @@ func (a *App) menuItems(id menuID) []menuItem {
 				a.rebuildLayoutPreservingActiveFile(nil)
 				return false
 			}},
-			{label: "Auto layout", hint: "m", checked: boolPtr(isAuto), action: func(a *App) bool { a.setMode(changeset.ModeAuto); return false }},
-			{label: "Unified view", hint: "1", checked: boolPtr(isUni), action: func(a *App) bool { a.setMode(changeset.ModeUnified); return false }},
-			{label: "Split view", hint: "2", checked: boolPtr(isSplit), action: func(a *App) bool { a.setMode(changeset.ModeSplit); return false }},
-			{label: "Smart (unified new/del)", hint: "3", checked: boolPtr(isSmart), action: func(a *App) bool { a.setMode(changeset.ModeSmart); return false }},
+			{label: "Auto layout", hint: "m", checked: boolPtr(isAuto), radio: true, action: func(a *App) bool { a.setMode(changeset.ModeAuto); return false }},
+			{label: "Unified view", hint: "1", checked: boolPtr(isUni), radio: true, action: func(a *App) bool { a.setMode(changeset.ModeUnified); return false }},
+			{label: "Split view", hint: "2", checked: boolPtr(isSplit), radio: true, action: func(a *App) bool { a.setMode(changeset.ModeSplit); return false }},
+			{label: "Smart (unified new/del)", hint: "3", checked: boolPtr(isSmart), radio: true, action: func(a *App) bool { a.setMode(changeset.ModeSmart); return false }},
 			{separator: true},
 			// Diff & Content Filters
 			{label: "Ignore: " + a.effectiveIgnoreMode().Label(), hint: "W", action: func(a *App) bool {
@@ -445,15 +446,15 @@ func (a *App) menuItems(id menuID) []menuItem {
 				return false
 			}},
 			{separator: true},
-			{label: "Verbosity: brief", checked: boolPtr(a.effectiveModelVerbosity() == "brief"), action: func(a *App) bool {
+			{label: "Verbosity: brief", checked: boolPtr(a.effectiveModelVerbosity() == "brief"), radio: true, action: func(a *App) bool {
 				a.setModelVerbosity("brief")
 				return false
 			}},
-			{label: "Verbosity: normal", checked: boolPtr(a.effectiveModelVerbosity() == "normal"), action: func(a *App) bool {
+			{label: "Verbosity: normal", checked: boolPtr(a.effectiveModelVerbosity() == "normal"), radio: true, action: func(a *App) bool {
 				a.setModelVerbosity("normal")
 				return false
 			}},
-			{label: "Verbosity: detailed", checked: boolPtr(a.effectiveModelVerbosity() == "detailed"), action: func(a *App) bool {
+			{label: "Verbosity: detailed", checked: boolPtr(a.effectiveModelVerbosity() == "detailed"), radio: true, action: func(a *App) bool {
 				a.setModelVerbosity("detailed")
 				return false
 			}},
@@ -554,8 +555,12 @@ func (a *App) drawMenuBar(w int) {
 
 	specs := a.menuSpecs()
 	x := 1
+	a.modePillHits = a.modePillHits[:0]
 	if w >= 60 {
-		btnSt := tcell.StyleDefault.Background(a.theme.SidebarAct).Foreground(a.theme.FG)
+		// Flat modern menu bar (VS Code / Zed style): clean idle labels on HeaderBG,
+		// highlighted only on hover or when open.
+		btnSt := tcell.StyleDefault.Background(bg).Foreground(a.theme.FooterFG)
+		hoverSt := tcell.StyleDefault.Background(a.theme.SidebarAct).Foreground(a.theme.HeaderFG)
 		activeSt := tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.Accent).Bold(true)
 		for i, sp := range specs {
 			if i > 0 {
@@ -564,6 +569,8 @@ func (a *App) drawMenuBar(w int) {
 			mst := btnSt
 			if a.activeMenu == sp.id {
 				mst = activeSt
+			} else if a.hoveredMenu == sp.id {
+				mst = hoverSt
 			}
 			x = drawText(a.screen, x, 0, w-1, " ", mst)
 			if sp.id != menuHelp && len(sp.label) > 0 {
@@ -573,6 +580,38 @@ func (a *App) drawMenuBar(w int) {
 				x = drawText(a.screen, x, 0, w-1, sp.label, mst)
 			}
 			x = drawText(a.screen, x, 0, w-1, " ", mst)
+		}
+		// Compact clickable segmented mode switcher (Diff | Commits | AST).
+		if w >= 96 {
+			x = drawText(a.screen, x, 0, w-1, " │ ", st.Foreground(a.theme.Border))
+			pills := []struct {
+				id     string
+				label  string
+				active bool
+			}{
+				{"diff", "Diff", !a.showCommitsSidebar},
+				{"commits", "Commits", a.showCommitsSidebar},
+				{"ast", "AST", a.opts.Structural},
+			}
+			for i, p := range pills {
+				if i > 0 {
+					x = drawText(a.screen, x, 0, w-1, " ", st)
+				}
+				pst := tcell.StyleDefault.Background(bg).Foreground(a.theme.Muted)
+				if p.active {
+					pst = tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.HeaderFG).Bold(true)
+					if p.id == "ast" {
+						pst = pst.Foreground(a.theme.Accent)
+					}
+				}
+				startX := x
+				x = drawText(a.screen, x, 0, w-1, " "+p.label+" ", pst)
+				a.modePillHits = append(a.modePillHits, modePillHit{
+					id:     p.id,
+					startX: startX,
+					endX:   x,
+				})
+			}
 		}
 	} else {
 		x = drawText(a.screen, x, 0, w-1, " F10 menu ", tcell.StyleDefault.Background(a.theme.SidebarAct).Foreground(a.theme.FG))
@@ -817,10 +856,19 @@ func (a *App) drawMenuDropdown(w, h int) {
 		cx := anchorX + 2
 		if hasChecks {
 			check := "  "
-			if it.checked != nil && *it.checked {
+			checkSt := st.Foreground(a.theme.AddFG)
+			if it.radio {
+				if it.checked != nil && *it.checked {
+					check = "● "
+					checkSt = st.Foreground(a.theme.Accent)
+				} else {
+					check = "○ "
+					checkSt = st.Foreground(a.theme.Muted)
+				}
+			} else if it.checked != nil && *it.checked {
 				check = "✓ "
 			}
-			cx = drawText(a.screen, cx, ry, anchorX+boxW-2, check, st.Foreground(a.theme.AddFG))
+			cx = drawText(a.screen, cx, ry, anchorX+boxW-2, check, checkSt)
 		}
 		hintW := textDisplayWidth(it.hint)
 		drawText(a.screen, cx, ry, anchorX+boxW-2-hintW-1, it.label, st)

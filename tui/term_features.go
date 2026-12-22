@@ -286,6 +286,11 @@ func (a *App) cursorShapeAt(mx, my int, btns tcell.ButtonMask) string {
 					return mouseCursorPointer
 				}
 			}
+			for _, mp := range a.modePillHits {
+				if mx >= mp.startX && mx < mp.endX {
+					return mouseCursorPointer
+				}
+			}
 		}
 		bx, by, bw, bh := a.menuBox[0], a.menuBox[1], a.menuBox[2], a.menuBox[3]
 		if bw > 0 && mx >= bx && mx < bx+bw && my >= by && my < by+bh {
@@ -303,6 +308,11 @@ func (a *App) cursorShapeAt(mx, my int, btns tcell.ButtonMask) string {
 		if a.width >= 60 {
 			for _, sp := range a.menuSpecs() {
 				if mx >= sp.left && mx < sp.left+sp.width {
+					return mouseCursorPointer
+				}
+			}
+			for _, mp := range a.modePillHits {
+				if mx >= mp.startX && mx < mp.endX {
 					return mouseCursorPointer
 				}
 			}
