@@ -51,69 +51,214 @@ func (a *App) githubRepoBase() string {
 	return a.ghRepoBase
 }
 
-// findIssueRefs locates GitHub issue/PR references (#1234) on clean boundaries,
-// skipping hex colors (#ff7b72) and identifier-attached hashes (foo#1234).
+func isWordBoundaryBefore(text string, i int) bool {
+	if i == 0 {
+		return true
+	}
+	prev := rune(text[i-1])
+	return !unicode.IsLetter(prev) && !unicode.IsDigit(prev) && prev != '_' && prev != '/' && prev != '&' && prev != '.'
+}
+
+func isWordBoundaryAfter(text string, j int) bool {
+	if j >= len(text) {
+		return true
+	}
+	next := rune(text[j])
+	return !unicode.IsLetter(next) && !unicode.IsDigit(next) && next != '_'
+}
+
+func isGHNameChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.'
+}
+
+func isLowerHex(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')
+}
+
+func refIssueOrPullKind(prefix string) string {
+	before := strings.ToLower(strings.TrimRight(prefix, " \t"))
+	match := func(kw string) bool {
+		if !strings.HasSuffix(before, kw) {
+			return false
+		}
+		start := len(before) - len(kw)
+		return start == 0 || (!unicode.IsLetter(rune(before[start-1])) && !unicode.IsDigit(rune(before[start-1])) && before[start-1] != '_')
+	}
+	if match("pr") || match("pull") || match("pull request") {
+		return "pull"
+	}
+	return "issues"
+}
+
+// findIssueRefs detects GitHub-standard autolinked references and URLs in text:
+//   - Raw http:// / https:// URLs
+//   - Cross-repo issue/PR refs: owner/repo#123
+//   - Cross-repo commit refs:   owner/repo@<7-40 hex sha>
+//   - Same-repo GH-123 refs
+//   - Same-repo #123 refs (linking /pull/123 when preceded by PR / pull / pull request)
+//   - Same-repo bare commit SHAs (7-40 lowercase hex chars containing a digit)
+//   - @username mentions (excluding email addresses)
 func findIssueRefs(text, repoBase string) []lineLink {
-	if repoBase == "" || !strings.ContainsRune(text, '#') {
+	if text == "" {
 		return nil
 	}
 	var out []lineLink
 	n := len(text)
-	for i := 0; i < n; i++ {
-		if text[i] != '#' {
-			continue
-		}
-		if i > 0 {
-			prev := rune(text[i-1])
-			if unicode.IsLetter(prev) || unicode.IsDigit(prev) || prev == '_' || prev == '/' || prev == '&' {
+	for i := 0; i < n; {
+		// 1. Raw HTTP/HTTPS URLs.
+		if (strings.HasPrefix(text[i:], "https://") || strings.HasPrefix(text[i:], "http://")) &&
+			(i == 0 || !unicode.IsLetter(rune(text[i-1]))) {
+			j := i
+			for j < n && !unicode.IsSpace(rune(text[j])) && text[j] != '>' && text[j] != '"' && text[j] != '\'' {
+				j++
+			}
+			for j > i && strings.ContainsRune(".,;:!?)", rune(text[j-1])) {
+				j--
+			}
+			if j > i+8 {
+				out = append(out, lineLink{startByte: i, endByte: j, url: text[i:j]})
+				i = j
 				continue
 			}
 		}
-		j := i + 1
-		for j < n && text[j] >= '0' && text[j] <= '9' {
-			j++
-		}
-		if j == i+1 {
-			continue
-		}
-		// Reject hex-like suffixes such as #123abc.
-		if j < n {
-			next := rune(text[j])
-			if unicode.IsLetter(next) || unicode.IsDigit(next) || next == '_' {
-				continue
+
+		// 2. Cross-repo owner/repo#123 and owner/repo@sha.
+		if isWordBoundaryBefore(text, i) && ((text[i] >= 'a' && text[i] <= 'z') || (text[i] >= 'A' && text[i] <= 'Z') || (text[i] >= '0' && text[i] <= '9')) {
+			j := i
+			for j < n && isGHNameChar(text[j]) {
+				j++
 			}
-		}
-		num := text[i+1 : j]
-		kind := "issues"
-		before := strings.ToLower(strings.TrimRight(text[:i], " \t"))
-		if strings.HasSuffix(before, "pr") || strings.HasSuffix(before, "pull") || strings.HasSuffix(before, "pull request") {
-			// Require word boundary before "pr" / "pull" so "expr #1" stays an issue link.
-			match := func(kw string) bool {
-				if !strings.HasSuffix(before, kw) {
-					return false
+			if j < n && text[j] == '/' && j > i {
+				k := j + 1
+				for k < n && isGHNameChar(text[k]) {
+					k++
 				}
-				start := len(before) - len(kw)
-				return start == 0 || !unicode.IsLetter(rune(before[start-1])) && !unicode.IsDigit(rune(before[start-1])) && before[start-1] != '_'
-			}
-			if match("pr") || match("pull") || match("pull request") {
-				kind = "pull"
+				if k > j+1 && k < n {
+					owner := text[i:j]
+					repo := text[j+1 : k]
+					if text[k] == '#' {
+						m := k + 1
+						for m < n && text[m] >= '0' && text[m] <= '9' {
+							m++
+						}
+						if m > k+1 && isWordBoundaryAfter(text, m) {
+							kind := refIssueOrPullKind(text[:i])
+							out = append(out, lineLink{
+								startByte: i,
+								endByte:   m,
+								url:       "https://github.com/" + owner + "/" + repo + "/" + kind + "/" + text[k+1:m],
+							})
+							i = m
+							continue
+						}
+					} else if text[k] == '@' {
+						m := k + 1
+						hasDigit := false
+						for m < n && isLowerHex(text[m]) {
+							if text[m] >= '0' && text[m] <= '9' {
+								hasDigit = true
+							}
+							m++
+						}
+						shaLen := m - (k + 1)
+						if hasDigit && shaLen >= 7 && shaLen <= 40 && isWordBoundaryAfter(text, m) {
+							out = append(out, lineLink{
+								startByte: i,
+								endByte:   m,
+								url:       "https://github.com/" + owner + "/" + repo + "/commit/" + text[k+1:m],
+							})
+							i = m
+							continue
+						}
+					}
+				}
 			}
 		}
-		out = append(out, lineLink{
-			startByte: i,
-			endByte:   j,
-			url:       repoBase + "/" + kind + "/" + num,
-		})
-		i = j - 1
+
+		// 3. Same-repo GH-123.
+		if repoBase != "" && isWordBoundaryBefore(text, i) && strings.HasPrefix(text[i:], "GH-") {
+			j := i + 3
+			for j < n && text[j] >= '0' && text[j] <= '9' {
+				j++
+			}
+			if j > i+3 && isWordBoundaryAfter(text, j) {
+				out = append(out, lineLink{
+					startByte: i,
+					endByte:   j,
+					url:       repoBase + "/issues/" + text[i+3:j],
+				})
+				i = j
+				continue
+			}
+		}
+
+		// 4. Same-repo #123 (skip #ff7b72 hex colors and foo#123).
+		if repoBase != "" && text[i] == '#' && isWordBoundaryBefore(text, i) {
+			j := i + 1
+			for j < n && text[j] >= '0' && text[j] <= '9' {
+				j++
+			}
+			if j > i+1 && isWordBoundaryAfter(text, j) {
+				kind := refIssueOrPullKind(text[:i])
+				out = append(out, lineLink{
+					startByte: i,
+					endByte:   j,
+					url:       repoBase + "/" + kind + "/" + text[i+1:j],
+				})
+				i = j
+				continue
+			}
+		}
+
+		// 5. Same-repo bare commit SHA (7-40 lowercase hex chars with at least one digit).
+		if repoBase != "" && isLowerHex(text[i]) && isWordBoundaryBefore(text, i) {
+			j := i
+			hasDigit := false
+			hasAlpha := false
+			for j < n && isLowerHex(text[j]) {
+				if text[j] >= '0' && text[j] <= '9' {
+					hasDigit = true
+				} else {
+					hasAlpha = true
+				}
+				j++
+			}
+			shaLen := j - i
+			if hasDigit && hasAlpha && shaLen >= 7 && shaLen <= 40 && isWordBoundaryAfter(text, j) {
+				out = append(out, lineLink{
+					startByte: i,
+					endByte:   j,
+					url:       repoBase + "/commit/" + text[i:j],
+				})
+				i = j
+				continue
+			}
+		}
+
+		// 6. @username mentions (skip email addresses like a@b.com).
+		if text[i] == '@' && isWordBoundaryBefore(text, i) {
+			j := i + 1
+			for j < n && ((text[j] >= 'a' && text[j] <= 'z') || (text[j] >= 'A' && text[j] <= 'Z') || (text[j] >= '0' && text[j] <= '9') || text[j] == '-') {
+				j++
+			}
+			if j > i+1 && text[i+1] != '-' && text[j-1] != '-' && isWordBoundaryAfter(text, j) && (j >= n || text[j] != '.') {
+				out = append(out, lineLink{
+					startByte: i,
+					endByte:   j,
+					url:       "https://github.com/" + text[i+1:j],
+				})
+				i = j
+				continue
+			}
+		}
+
+		i++
 	}
 	return out
 }
 
 func (a *App) registerIssueLinks(x, y, maxX int, text string) {
 	base := a.githubRepoBase()
-	if base == "" {
-		return
-	}
 	links := findIssueRefs(text, base)
 	for _, ln := range links {
 		sc := textDisplayWidth(text[:ln.startByte])
@@ -134,7 +279,7 @@ func (a *App) registerIssueLinks(x, y, maxX int, text string) {
 			endX:   end,
 			url:    ln.url,
 		})
-		// Tint and underline the #num token so it clearly looks clickable.
+		// Tint and underline each autolinked token so it clearly looks clickable.
 		for cx := x + sc; cx < end; cx++ {
 			ch, comb, st, w := a.screen.GetContent(cx, y)
 			if w == 0 || ch == 0 {
