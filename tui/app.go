@@ -637,19 +637,19 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 				return errHotReload
 
 			case *omarchyThemeChangedEvent:
-				if a.opts.Theme != theme.OmarchyThemeID || a.themePreviewActive {
+				if (a.opts.Theme != theme.OmarchyThemeID && a.opts.Theme != theme.SystemThemeID) || a.themePreviewActive {
 					break
 				}
-				if e.gen == a.omarchyGen {
+				if !e.force && e.gen == a.omarchyGen {
 					break
 				}
 				a.omarchyGen = e.gen
-				th := theme.Resolve(theme.OmarchyThemeID)
+				th := theme.Resolve(a.opts.Theme)
 				a.theme = th
 				a.hl.SetStyle(th.ChromaStyle)
 				a.hl.SetPalette(paletteFromTheme(th))
 				if name := theme.OmarchyThemeName(); name != "" {
-					a.statusMsg = "theme: omarchy (" + name + ")"
+					a.statusMsg = "theme: " + a.opts.Theme + " (" + name + ")"
 				}
 				dirty = true
 

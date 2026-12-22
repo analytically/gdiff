@@ -25,23 +25,8 @@ func TestParseMacOSAppearance(t *testing.T) {
 
 func TestLoadSystemFromOmarchyDir(t *testing.T) {
 	dir := t.TempDir()
-	themeDir := filepath.Join(dir, "current", "theme")
-	if err := os.MkdirAll(themeDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	colors := "background = \"#1e1e2e\"\nforeground = \"#cdd6f4\"\nmode = \"dark\"\n"
-	if err := os.WriteFile(filepath.Join(themeDir, "colors.toml"), []byte(colors), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "current", "theme.name"), []byte("catppuccin\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "current", "theme.generation"), []byte("gen-42\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
 	t.Setenv("XDG_STATE_HOME", dir)
-	// Point Omarchy dir directly via symlink/subdir named "omarchy".
 	omDir := filepath.Join(dir, "omarchy")
 	if err := os.MkdirAll(filepath.Join(omDir, "current", "theme"), 0o755); err != nil {
 		t.Fatal(err)

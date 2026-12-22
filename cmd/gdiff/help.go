@@ -239,6 +239,7 @@ Options:
   --vcs <id>                    select a VCS status provider
   --static                      print one snapshot, paging when needed
   --json                        emit a version 1 JSON snapshot
+  --summary                     print a single-line status summary for bars/tmux
   --color <mode>                color output: auto, always, never (default: "auto")
   --theme <theme>               named theme override
   -h, --help                    display help for command

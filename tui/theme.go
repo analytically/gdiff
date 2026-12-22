@@ -15,8 +15,9 @@ func resolveTheme(name string) Theme {
 }
 
 type omarchyThemeChangedEvent struct {
-	when time.Time
-	gen  string
+	when  time.Time
+	gen   string
+	force bool
 }
 
 func (e *omarchyThemeChangedEvent) When() time.Time { return e.when }
@@ -29,7 +30,9 @@ func (a *App) stopOmarchyWatch() {
 }
 
 func (a *App) ensureOmarchyWatch() {
-	if a.opts.Theme != theme.OmarchyThemeID || !theme.HasOmarchy() || a.runCtx == nil || a.screen == nil {
+	isSystem := a.opts.Theme == theme.SystemThemeID
+	isOmarchy := a.opts.Theme == theme.OmarchyThemeID
+	if (!isOmarchy && !isSystem) || !theme.HasOmarchy() || a.runCtx == nil || a.screen == nil {
 		return
 	}
 	if a.omarchyCancel != nil {
@@ -55,7 +58,7 @@ func (a *App) ensureOmarchyWatch() {
 				if cur != "" {
 					lastGen = cur
 				}
-				_ = screen.PostEvent(&omarchyThemeChangedEvent{when: time.Now(), gen: cur + ":sig"})
+				_ = screen.PostEvent(&omarchyThemeChangedEvent{when: time.Now(), gen: cur, force: true})
 			case <-t.C:
 				cur := theme.OmarchyGeneration()
 				if cur != "" && cur != lastGen {

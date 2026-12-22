@@ -240,7 +240,7 @@ func IsBuiltIn(id string) bool {
 	if id == "" {
 		return false
 	}
-	if id == OmarchyThemeID {
+	if id == OmarchyThemeID || id == SystemThemeID {
 		return true
 	}
 	if _, ok := catalog[id]; ok {
@@ -257,6 +257,12 @@ func IsBuiltIn(id string) bool {
 func Resolve(id string) Theme {
 	id = strings.TrimSpace(strings.ToLower(id))
 	if id == "" {
+		return fillDerivedColors(catalog[DefaultThemeID])
+	}
+	if id == SystemThemeID {
+		if info, ok := LoadSystem(); ok {
+			return info.Theme
+		}
 		return fillDerivedColors(catalog[DefaultThemeID])
 	}
 	if t, ok := catalog[id]; ok {
