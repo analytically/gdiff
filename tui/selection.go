@@ -50,6 +50,11 @@ type textSelection struct {
 	selectedWord  string
 	lastScrollY   int
 	inHeader      bool
+	// Full-block +/- selection (survives scrolling and includes off-screen lines).
+	blockFile   string
+	blockKind   changeset.LineKind
+	blockMinNum int
+	blockMaxNum int
 }
 
 func (s textSelection) normalized() (y0, x0, y1, x1 int) {
@@ -190,7 +195,39 @@ func (a *App) selectSignBlockAt(x, y int, now time.Time) bool {
 		}
 		return true
 	}
-	// Expand upward and downward across contiguous rows with the same side and +/- kind.
+	// Expand across the FULL contiguous +/- block in the file's diff hunk
+	// so off-screen lines above/below the viewport are included too.
+	blockFile := ""
+	blockKind := changeset.LineKind(0)
+	blockMin, blockMax := 0, 0
+	if fi, ok := a.pathIndex[r.filePath]; ok && fi >= 0 && fi < len(a.slots) && a.slots[fi].diff != nil {
+		for _, hk := range a.slots[fi].diff.Hunks {
+			hit := -1
+			for li, ln := range hk.Lines {
+				if ln.Kind == r.kind && lineNumForKind(ln) == r.lineNum {
+					hit = li
+					break
+				}
+			}
+			if hit < 0 {
+				continue
+			}
+			bLo, bHi := hit, hit
+			for bLo > 0 && hk.Lines[bLo-1].Kind == r.kind {
+				bLo--
+			}
+			for bHi+1 < len(hk.Lines) && hk.Lines[bHi+1].Kind == r.kind {
+				bHi++
+			}
+			blockFile = r.filePath
+			blockKind = r.kind
+			blockMin = lineNumForKind(hk.Lines[bLo])
+			blockMax = lineNumForKind(hk.Lines[bHi])
+			break
+		}
+	}
+
+	// Expand upward and downward across visible rows as well for immediate bounds.
 	lo, hi := idx, idx
 	for lo > 0 {
 		prev := a.codeRows[lo-1]
@@ -223,6 +260,10 @@ func (a *App) selectSignBlockAt(x, y int, now time.Time) bool {
 		clickCount:    2,
 		lastScrollY:   a.scrollY,
 		inHeader:      false,
+		blockFile:     blockFile,
+		blockKind:     blockKind,
+		blockMinNum:   blockMin,
+		blockMaxNum:   blockMax,
 	}
 	return true
 }
@@ -519,6 +560,24 @@ func (a *App) selectedText() string {
 	if !a.sel.active {
 		return ""
 	}
+	if a.sel.blockFile != "" && (a.sel.blockKind == changeset.LineAdd || a.sel.blockKind == changeset.LineDelete) {
+		if fi, ok := a.pathIndex[a.sel.blockFile]; ok && fi >= 0 && fi < len(a.slots) && a.slots[fi].diff != nil {
+			var lines []string
+			for _, hk := range a.slots[fi].diff.Hunks {
+				for _, ln := range hk.Lines {
+					if ln.Kind == a.sel.blockKind {
+						n := lineNumForKind(ln)
+						if n >= a.sel.blockMinNum && n <= a.sel.blockMaxNum {
+							lines = append(lines, ln.Text)
+						}
+					}
+				}
+			}
+			if len(lines) > 0 {
+				return strings.Join(lines, "\n")
+			}
+		}
+	}
 	y0, x0, y1, x1 := a.sel.normalized()
 	var lines []string
 	for _, r := range a.codeRows {
@@ -645,7 +704,9 @@ func (a *App) applySelectionHighlight() {
 	fs, isFast := a.screen.(*fastScreen)
 	diffTop := a.diffTopY()
 	for _, r := range a.codeRows {
-		if r.side != a.sel.side || r.y < y0 || r.y > y1 {
+		inBlock := a.sel.blockFile != "" && r.filePath == a.sel.blockFile && r.kind == a.sel.blockKind &&
+			r.lineNum >= a.sel.blockMinNum && r.lineNum <= a.sel.blockMaxNum
+		if !inBlock && (r.side != a.sel.side || r.y < y0 || r.y > y1) {
 			continue
 		}
 		if !a.sel.inHeader && r.y < diffTop {
@@ -660,11 +721,13 @@ func (a *App) applySelectionHighlight() {
 		if textEnd := r.startX + visLen; textEnd < ex {
 			ex = textEnd
 		}
-		if r.y == y0 && x0 > sx {
-			sx = x0
-		}
-		if r.y == y1 && x1+1 < ex {
-			ex = x1 + 1
+		if !inBlock {
+			if r.y == y0 && x0 > sx {
+				sx = x0
+			}
+			if r.y == y1 && x1+1 < ex {
+				ex = x1 + 1
+			}
 		}
 		if sx >= ex {
 			continue
