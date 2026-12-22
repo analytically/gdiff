@@ -500,11 +500,21 @@ func (a *App) applySelectionHighlight() {
 		}
 		sx := r.startX
 		ex := r.endX
+		visLen := textDisplayWidth(expandTabs(r.text, a.opts.TabWidth)) - r.scroll
+		if visLen < 0 {
+			visLen = 0
+		}
+		if textEnd := r.startX + visLen; textEnd < ex {
+			ex = textEnd
+		}
 		if r.y == y0 && x0 > sx {
 			sx = x0
 		}
 		if r.y == y1 && x1+1 < ex {
 			ex = x1 + 1
+		}
+		if sx >= ex {
+			continue
 		}
 		if isFast {
 			for x := sx; x < ex; x++ {
