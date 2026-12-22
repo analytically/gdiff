@@ -2359,8 +2359,8 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 						a.scrollbarLastY = my
 					}
 				} else {
-					_, thumbH, maxScroll := scrollbarMetrics(bodyH, total, a.scrollY)
-					maxScroll = max(maxScroll, maxScr)
+					_, thumbH, _ := scrollbarMetrics(bodyH, total, a.scrollY)
+					maxScroll := maxScr
 					travel := max(1, bodyH-thumbH)
 					targetPos := (my - a.diffTopY()) - a.scrollbarGrabOffset
 					if targetPos < 0 {
@@ -2393,8 +2393,8 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	// Click vertical scrollbar thumb to start dragging, or track to jump and drag.
 	if btns&tcell.Button1 != 0 && mx == sbX && my >= diffTop && my < diffEnd && maxScr > 0 && bodyH > 2 {
 		a.commitPromptFocused = false
-		thumbPos, thumbH, maxScroll := scrollbarMetrics(bodyH, total, a.scrollY)
-		maxScroll = max(maxScroll, a.maxDiffScroll(bodyH))
+		thumbPos, thumbH, _ := scrollbarMetrics(bodyH, total, a.scrollY)
+		maxScroll := a.maxDiffScroll(bodyH)
 		a.draggingScrollbar = true
 		a.scrollbarLastY = my
 		relY := my - diffTop
