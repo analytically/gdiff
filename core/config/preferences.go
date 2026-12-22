@@ -2,7 +2,6 @@ package config
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 )
 
@@ -50,17 +49,20 @@ func LoadPreferences() Preferences {
 }
 
 // LoadPreferencesFrom reads persisted UI preferences from an explicit path.
+// Returns an empty Preferences struct if absent, unreadable, oversized, non-regular, or invalid JSON.
 func LoadPreferencesFrom(path string) Preferences {
-	var p Preferences
 	if path == "" {
-		return p
+		return Preferences{}
 	}
-	data, err := os.ReadFile(path)
+	data, err := readBoundedRegularFile(path, maxConfigBytes)
 	if err != nil {
-		return p
+		return Preferences{}
 	}
-	_ = json.Unmarshal(data, &p)
-	return p
+	var parsed Preferences
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return Preferences{}
+	}
+	return parsed
 }
 
 // SavePreferences writes preferences atomically to PreferencesPath().
@@ -68,41 +70,14 @@ func SavePreferences(p Preferences) error {
 	return SavePreferencesTo(PreferencesPath(), p)
 }
 
-// SavePreferencesTo writes preferences atomically to an explicit path.
+// SavePreferencesTo writes preferences atomically (temp + fsync + rename) to an explicit path.
 func SavePreferencesTo(path string, p Preferences) error {
 	if path == "" {
 		return nil
-	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
 	}
 	data, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".prefs-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+	return atomicWriteFile(path, data, 0o600)
 }

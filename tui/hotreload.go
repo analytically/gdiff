@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -89,8 +90,18 @@ func consumeReloadState() *reloadState {
 	}
 	_ = os.Unsetenv(hotReloadStateEnv)
 	defer func() { _ = os.Remove(path) }()
-	data, err := os.ReadFile(path)
+	const maxReloadBytes = 2 << 20
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxReloadBytes {
+		return nil
+	}
+	f, err := os.Open(path)
 	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxReloadBytes+1))
+	if err != nil || len(data) > maxReloadBytes {
 		return nil
 	}
 	var st reloadState

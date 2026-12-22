@@ -7,12 +7,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/analytically/gdiff/agent/agents"
 	"github.com/analytically/gdiff/agent/session"
@@ -42,7 +40,7 @@ func main() {
 }
 
 func run(args []string) int {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := notifyShutdownContext(context.Background())
 	defer stop()
 
 	// Strip optional leading "--" (e.g. `gdiff -- pager`).

@@ -191,13 +191,21 @@ func isBuiltInThemeID(id string) bool {
 }
 
 func loadTOMLFile(path string, dst *Config) {
-	data, err := os.ReadFile(path)
+	data, err := readBoundedRegularFile(path, maxConfigBytes)
 	if err != nil {
+		if !os.IsNotExist(err) {
+			dst.Notices = append(dst.Notices, fmt.Sprintf("Failed to read %s: %v", path, err))
+		}
 		return
 	}
-	if _, err := toml.Decode(string(data), dst); err != nil {
+	// Decode into a fresh Config first so a corrupted repo-local config.toml never
+	// partially mutates an already-valid global Config.
+	var probe Config
+	if _, err := toml.Decode(string(data), &probe); err != nil {
 		dst.Notices = append(dst.Notices, fmt.Sprintf("Failed to parse %s: %v", path, err))
+		return
 	}
+	_, _ = toml.Decode(string(data), dst)
 }
 
 // WheelScrollLinesInt parses WheelScrollLines ("auto", integer, or numeric string; 0 = auto).
@@ -240,7 +248,7 @@ type ResumeRecord struct {
 	SavedAt   time.Time `json:"savedAt"`
 }
 
-// SaveResume writes a resume record to disk.
+// SaveResume writes a resume record atomically (temp + fsync + rename) to disk.
 func SaveResume(rec ResumeRecord) error {
 	if !IsValidSessionID(rec.SessionID) {
 		return fmt.Errorf("invalid session id %q", rec.SessionID)
@@ -249,9 +257,6 @@ func SaveResume(rec ResumeRecord) error {
 	if p == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return err
-	}
 	if rec.SavedAt.IsZero() {
 		rec.SavedAt = time.Now().UTC()
 	}
@@ -259,20 +264,26 @@ func SaveResume(rec ResumeRecord) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p, data, 0o600)
+	return atomicWriteFile(p, data, 0o600)
 }
 
-// LoadResume reads a resume record from disk.
+// LoadResume reads a resume record from disk (bounded regular file).
 func LoadResume(sessionID string) (ResumeRecord, error) {
 	var rec ResumeRecord
 	p := ResumeStatePath(sessionID)
 	if p == "" {
 		return rec, os.ErrNotExist
 	}
-	data, err := os.ReadFile(p)
+	data, err := readBoundedRegularFile(p, maxConfigBytes)
 	if err != nil {
 		return rec, err
 	}
-	err = json.Unmarshal(data, &rec)
-	return rec, err
+	var parsed ResumeRecord
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return rec, err
+	}
+	if parsed.SessionID != "" && !IsValidSessionID(parsed.SessionID) {
+		return rec, fmt.Errorf("invalid session id %q in resume file", parsed.SessionID)
+	}
+	return parsed, nil
 }
