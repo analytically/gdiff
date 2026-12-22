@@ -500,6 +500,7 @@ func runStatus(ctx context.Context, args []string, experimental bool) int {
 		return 0
 	}
 	asJSON := hasFlag(args, "--json")
+	asSummary := hasFlag(args, "--summary")
 	static := hasFlag(args, "--static")
 	vcsOverride := flagVal(args, "--vcs")
 	themeID := flagVal(args, "--theme")
@@ -514,6 +515,10 @@ func runStatus(ctx context.Context, args []string, experimental bool) int {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(snap)
+		return 0
+	}
+	if asSummary {
+		fmt.Fprint(os.Stdout, vcs.FormatStatusSummary(&snap))
 		return 0
 	}
 	isTTY := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
