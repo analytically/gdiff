@@ -174,7 +174,7 @@ func highlightMarkdownInline(text string, start, end int, pal Palette, baseFG tc
 			if closePos >= 0 {
 				flushPlain(i)
 				tokEnd := closePos + ticks
-				spans = append(spans, Span{Start: i, End: tokEnd, FG: pal.Type})
+				spans = append(spans, Span{Start: i, End: tokEnd, FG: pal.Number})
 				i = tokEnd
 				plainStart = i
 				continue
@@ -194,7 +194,7 @@ func highlightMarkdownInline(text string, start, end int, pal Palette, baseFG tc
 			if closeRel >= 0 {
 				flushPlain(i)
 				tokEnd := closeRel + 2
-				spans = append(spans, Span{Start: i, End: tokEnd, FG: pal.Type, Bold: true})
+				spans = append(spans, Span{Start: i, End: tokEnd, FG: pal.Number, Bold: true})
 				i = tokEnd
 				plainStart = i
 				continue

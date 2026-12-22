@@ -145,18 +145,20 @@ func enhanceGoLine(text string, base []Span, pal Palette) []Span {
 
 			switch {
 			case !isSelector && goKeywords[word]:
-				overlays = append(overlays, Span{Start: i, End: j, FG: pal.Keyword, Bold: true})
+				overlays = append(overlays, Span{Start: i, End: j, FG: pal.Keyword})
 			case !isSelector && goConsts[word]:
-				overlays = append(overlays, Span{Start: i, End: j, FG: pal.Number, Bold: true})
+				overlays = append(overlays, Span{Start: i, End: j, FG: pal.Number})
 			case !isSelector && goTypes[word]:
 				overlays = append(overlays, Span{Start: i, End: j, FG: pal.Type})
 			case !isSelector && isCall && goBuiltins[word]:
 				overlays = append(overlays, Span{Start: i, End: j, FG: pal.Warning})
-			case isCall:
-				overlays = append(overlays, Span{Start: i, End: j, FG: pal.Func, Bold: isFuncDeclName(text, i)})
+			case isCall && isFuncDeclName(text, i):
+				// Match GitHub Dark Default: function declarations are purple, call sites stay default FG.
+				overlays = append(overlays, Span{Start: i, End: j, FG: pal.Func})
 			case isSelector && len(word) > 0 && unicode.IsUpper(rune(word[0])):
-				// Exported symbol after dot (e.g. changeset.FileEntry, http.StatusOK).
-				overlays = append(overlays, Span{Start: i, End: j, FG: pal.Type})
+				// Exported selector after dot (e.g. t.VerifiedAt, c.Notes, http.StatusOK).
+				// Matches GitHub Dark Default's sky-blue variable.other.member color.
+				overlays = append(overlays, Span{Start: i, End: j, FG: pal.Number})
 			}
 			i = j
 			continue

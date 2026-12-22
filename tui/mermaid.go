@@ -9,9 +9,26 @@ import (
 	"github.com/analytically/gdiff/core/config"
 	"github.com/analytically/gdiff/diff"
 	"github.com/analytically/gdiff/diff/highlight"
+	"github.com/gdamore/tcell/v2"
 )
 
 func paletteFromTheme(th Theme) highlight.Palette {
+	if th.Name == "github-dark-default" {
+		// Exact GitHub Dark Default (--color-prettylights-syntax-*) palette.
+		return highlight.Palette{
+			FG:      tcell.NewRGBColor(0xc9, 0xd1, 0xd9),
+			Muted:   tcell.NewRGBColor(0x8b, 0x94, 0x9e),
+			Accent:  tcell.NewRGBColor(0x58, 0xa6, 0xff),
+			Keyword: tcell.NewRGBColor(0xff, 0x7b, 0x72), // --color-prettylights-syntax-keyword
+			Type:    tcell.NewRGBColor(0xff, 0x7b, 0x72), // Go built-in types on GitHub
+			Func:    tcell.NewRGBColor(0xd2, 0xa8, 0xff), // --color-prettylights-syntax-entity
+			String:  tcell.NewRGBColor(0xa5, 0xd6, 0xff), // --color-prettylights-syntax-string
+			Number:  tcell.NewRGBColor(0x79, 0xc0, 0xff), // --color-prettylights-syntax-constant
+			Warning: tcell.NewRGBColor(0xd2, 0xa8, 0xff), // builtins
+			Error:   tcell.NewRGBColor(0xf8, 0x51, 0x49),
+			Comment: tcell.NewRGBColor(0x8b, 0x94, 0x9e), // --color-prettylights-syntax-comment
+		}
+	}
 	return highlight.Palette{
 		FG:      th.FG,
 		Muted:   th.Muted,

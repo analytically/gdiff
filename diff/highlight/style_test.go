@@ -57,15 +57,15 @@ func TestMarkdownHighlighting(t *testing.T) {
 	code := h.Line("README.md", "State `core/llm/batch.go` and **P2**")
 	hasCode, hasBold := false, false
 	for _, sp := range code {
-		if sp.FG == pal.Type && !sp.Bold {
+		if sp.FG == pal.Number && !sp.Bold {
 			hasCode = true
 		}
-		if sp.FG == pal.Type && sp.Bold {
+		if sp.FG == pal.Number && sp.Bold {
 			hasBold = true
 		}
 	}
 	if !hasCode || !hasBold {
-		t.Fatalf("expected inline code and bold in Type color, got %+v", code)
+		t.Fatalf("expected inline code in Type color and bold in Number color, got %+v", code)
 	}
 }
 
@@ -74,12 +74,12 @@ func TestGoSemanticHighlighting(t *testing.T) {
 	pal := defaultPalette()
 	h.SetPalette(pal)
 
-	// Func declaration keyword + bold name + builtin + comment.
+	// Func declaration keyword + regular-weight name + builtin + comment.
 	decl := h.Line("app.go", "func Render(x int) string { // note")
-	hasFuncBold, hasCommentItalic, hasType := false, false, false
+	hasFunc, hasCommentItalic, hasType := false, false, false
 	for _, sp := range decl {
-		if sp.Bold && sp.FG == pal.Func {
-			hasFuncBold = true
+		if sp.FG == pal.Func {
+			hasFunc = true
 		}
 		if sp.Italic && sp.FG == pal.Comment {
 			hasCommentItalic = true
@@ -88,8 +88,8 @@ func TestGoSemanticHighlighting(t *testing.T) {
 			hasType = true
 		}
 	}
-	if !hasFuncBold || !hasCommentItalic || !hasType {
-		t.Fatalf("expected bold func, italic comment, and type highlight, got %+v", decl)
+	if !hasFunc || !hasCommentItalic || !hasType {
+		t.Fatalf("expected func, italic comment, and type highlight, got %+v", decl)
 	}
 
 	// Struct tag highlights in Type color.
@@ -102,5 +102,27 @@ func TestGoSemanticHighlighting(t *testing.T) {
 	}
 	if !hasTag {
 		t.Fatalf("expected struct tag highlighted in Type color, got %+v", tag)
+	}
+
+	// Exported selectors (e.g. t.VerifiedAt) use sky-blue Number color to match GitHub.
+	selLine := "VerifiedAt: t.VerifiedAt,"
+	sel := h.Line("app.go", selLine)
+	hasSelector := false
+	for _, sp := range sel {
+		if selLine[sp.Start:sp.End] == "VerifiedAt" && sp.Start > 10 && sp.FG == pal.Number {
+			hasSelector = true
+		}
+	}
+	if !hasSelector {
+		t.Fatalf("expected exported selector highlighted in Number color, got %+v", sel)
+	}
+
+	// Function call sites stay default FG (matching GitHub Dark Default).
+	callLine := "Items: checklistInstanceItemsToDB(c.Items),"
+	callSpans := h.Line("app.go", callLine)
+	for _, sp := range callSpans {
+		if callLine[sp.Start:sp.End] == "checklistInstanceItemsToDB" && sp.FG == pal.Func {
+			t.Fatalf("expected call site not highlighted as Func, got %+v", callSpans)
+		}
 	}
 }
