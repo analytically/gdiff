@@ -212,4 +212,11 @@ func TestSearchRepoPreviewAndFilePeekOverlay(t *testing.T) {
 	if app.peekOpen {
 		t.Fatal("expected 'q' to close peek overlay")
 	}
+
+	// '/' always opens Search even when the sidebar is focused ('f' handles filter).
+	app.focusSidebar = true
+	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyRune, '/', tcell.ModNone))
+	if !app.showSearchModal || app.inputMode == inputFilter {
+		t.Fatalf("expected '/' with sidebar focused to open search modal, search=%v inputMode=%v", app.showSearchModal, app.inputMode)
+	}
 }

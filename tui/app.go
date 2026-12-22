@@ -2129,13 +2129,7 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 			a.inputMode = inputFilter
 			a.inputBuf = a.sidebarFilter
 		case '/':
-			if a.focusSidebar {
-				a.filterStartScrollY = a.scrollY
-				a.inputMode = inputFilter
-				a.inputBuf = a.sidebarFilter
-			} else {
-				a.openSearchModal(ctx, search.ScopeModified)
-			}
+			a.openSearchModal(ctx, search.ScopeModified)
 		case 'n':
 			if a.searchQuery != "" {
 				a.jumpSearch(1)

@@ -2192,7 +2192,7 @@ func (a *App) drawHelpOverlay(w, h int) {
 	searchSec := helpSection{
 		title: "Search & Filter",
 		entries: []helpEntry{
-			{"/  Ctrl-F", "Search (filter in sidebar)"},
+			{"/  Ctrl-F", "Search code"},
 			{"Tab  ← →", "Modified / repo scope"},
 			{"n  N", "Next / prev match"},
 			{"f", "Live filter sidebar"},
