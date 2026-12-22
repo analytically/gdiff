@@ -194,15 +194,26 @@ func TestClickingBottomFilesInDiffModeSidebarSelectsAndScrollsToThem(t *testing.
 	app.render()
 
 	_, _, diffX, diffW := app.sidebarBounds(140)
-	diffPane := readSimScreen(sim, 140, app.height)
+	readDiffPane := func() string {
+		var b strings.Builder
+		for y := app.diffTopY(); y < app.height-1; y++ {
+			row := readSimRow(sim, y, 140)
+			if diffX+diffW <= len(row) {
+				b.WriteString(row[diffX : diffX+diffW])
+			} else if diffX < len(row) {
+				b.WriteString(row[diffX:])
+			}
+			b.WriteByte('\n')
+		}
+		return b.String()
+	}
+	diffPane := readDiffPane()
 	if !strings.Contains(diffPane, "wrapper.c") {
 		t.Fatalf("expected wrapper.c visible in diff pane after clicking wrapper.c:\n%s", diffPane)
 	}
 	if app.scrollY != app.maxDiffScroll(app.bodyH()) {
 		t.Fatalf("expected scrollY clamped flush to maxDiffScroll=%d, got %d", app.maxDiffScroll(app.bodyH()), app.scrollY)
 	}
-	_ = diffX
-	_ = diffW
 
 	// 2) Click wrapper.h in the left file bar (Button1 press + ButtonNone release).
 	whY := findSidebarRowY("wrapper.h")
@@ -211,7 +222,7 @@ func TestClickingBottomFilesInDiffModeSidebarSelectsAndScrollsToThem(t *testing.
 	app.handleMouse(tcell.NewEventMouse(12, whY, tcell.ButtonNone, tcell.ModNone))
 	app.render()
 
-	diffPaneH := readSimScreen(sim, 140, app.height)
+	diffPaneH := readDiffPane()
 	if !strings.Contains(diffPaneH, "wrapper.h") {
 		t.Fatalf("expected wrapper.h visible in diff pane after clicking wrapper.h:\n%s", diffPaneH)
 	}

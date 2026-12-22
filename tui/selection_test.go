@@ -193,3 +193,61 @@ func TestDoubleClickWordSelectionOccurrenceHighlightAndTripleClickLine(t *testin
 		t.Fatalf("triple-click selectedText() = %q, want %q", got, "    targetToken := compute(otherToken)")
 	}
 }
+
+func TestSelectionHighlightClampsToLineTextWidth(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	sim.SetSize(100, 20)
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		LineNumbers: true,
+	})
+	app.screen = sim
+	app.width, app.height = 100, 20
+	patch := []byte(`diff --git a/a.go b/a.go
+--- a/a.go
++++ b/a.go
+@@ -1,3 +1,3 @@
+ short
+ 
+ longer line here
+`)
+	e := changeset.FileEntry{Index: 0, Path: "a.go", Status: changeset.StatusModified}
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, diff.ParseSingleFile(patch, e))
+	app.render()
+
+	if len(app.codeRows) < 3 {
+		t.Fatalf("expected 3 codeRows, got %d", len(app.codeRows))
+	}
+	rShort, rEmpty, rLong := app.codeRows[0], app.codeRows[1], app.codeRows[2]
+	// Select from start of "short" down to far right edge of "longer line here".
+	app.sel = textSelection{
+		active:  true,
+		side:    selSideUnified,
+		anchorY: rShort.y,
+		anchorX: rShort.startX,
+		headY:   rLong.y,
+		headX:   rLong.endX - 1,
+	}
+	app.render()
+
+	// Text cells of "short" are highlighted, cells past "short" are NOT.
+	_, _, inSt, _ := sim.GetContent(rShort.startX+2, rShort.y)
+	if _, bg, _ := inSt.Decompose(); bg != app.theme.SidebarSel {
+		t.Fatalf("expected 'short' text cell highlighted with SidebarSel, got %v", bg)
+	}
+	_, _, pastSt, _ := sim.GetContent(rShort.startX+len("short")+2, rShort.y)
+	if _, bg, _ := pastSt.Decompose(); bg == app.theme.SidebarSel {
+		t.Fatalf("expected empty space past 'short' NOT highlighted with SidebarSel")
+	}
+	// Empty line has zero highlighted cells.
+	for x := rEmpty.startX; x < rEmpty.endX; x++ {
+		_, _, st, _ := sim.GetContent(x, rEmpty.y)
+		if _, bg, _ := st.Decompose(); bg == app.theme.SidebarSel {
+			t.Fatalf("expected empty row unhighlighted, found SidebarSel at x=%d", x)
+		}
+	}
+}
