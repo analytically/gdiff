@@ -90,6 +90,7 @@ func (a *App) render() {
 		}
 	}
 	// Draw pinned commit header card after sidebar border so its flush '├' tee junction is preserved.
+	a.codeRows = a.codeRows[:0]
 	a.commitHdrBox = [4]int{}
 	if pinH > 0 && a.commitMeta != nil {
 		a.drawCommitHeaderCardSlice(diffX, topBodyY, diffW, pinH, 0, *a.commitMeta)
@@ -245,7 +246,6 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 	a.fileActionHits = a.fileActionHits[:0]
 	a.fileBarHits = a.fileBarHits[:0]
 	a.blameHits = a.blameHits[:0]
-	a.codeRows = a.codeRows[:0]
 	pngPreviewShown := false
 	for drawn < h && streamRowIdx < a.layout.totalRows {
 		fileIdx, localRow := a.layout.locate(streamRowIdx)

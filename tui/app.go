@@ -2423,6 +2423,12 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			return
 		}
 	}
+	// Allow drag-selecting text inside the pinned commit header card.
+	if btns&tcell.Button1 != 0 && mx >= diffX && mx < diffX+diffW && my >= topBodyY && my < diffTop {
+		if a.startSelection(mx, my) {
+			return
+		}
+	}
 	// Click diff pane expand/collapse context gap bars (top ⇡, middle ↕, bottom ⇣, expanded ×).
 	if btns&tcell.Button1 != 0 && mx >= diffX && mx < sbX && my >= diffTop && my < diffEnd {
 		for _, fh := range a.fileActionHits {
