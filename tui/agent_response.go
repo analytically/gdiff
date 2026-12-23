@@ -579,16 +579,12 @@ func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 	accentSt := bg.Foreground(a.theme.Accent).Bold(true)
 	fillRow(a.screen, cx, y, cardW, bg)
 
-	// Collapsed persisted card: crisp single-row expandable pill.
+	// Collapsed persisted card: flat single-row expandable pill (no dangling box corners).
 	if collapsed && card != nil {
 		if inlineRow != 0 {
 			return
 		}
-		a.screen.SetContent(cx, y, '╭', nil, borderSt)
-		for c := 1; c < cardW-1; c++ {
-			a.screen.SetContent(cx+c, y, '─', nil, borderSt)
-		}
-		a.screen.SetContent(cx+cardW-1, y, '╮', nil, borderSt)
+		a.screen.SetContent(cx, y, '▎', nil, bg.Foreground(a.theme.Accent))
 		closeX := cx + cardW - 5
 		limitX := cx + cardW - 2
 		if closeX > cx+6 {
@@ -599,21 +595,21 @@ func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 			})
 			limitX = closeX - 1
 		}
-		label := " ▸ "
+		title := meta
 		if extractedTitle != "" {
-			label += extractedTitle
-		} else {
-			label += meta
+			title = extractedTitle
 		}
-		hx := drawTextEllipRight(a.screen, cx+2, y, limitX, label, accentSt)
-		suffix := fmt.Sprintf(" · %s · %d lines ", meta, len(lines))
+		hx := drawTextEllipRight(a.screen, cx+2, y, limitX, "▸ "+title, accentSt)
+		lineWord := "lines"
+		if len(lines) == 1 {
+			lineWord = "line"
+		}
+		suffix := fmt.Sprintf(" · %s · %d %s", meta, len(lines), lineWord)
 		if extractedTitle == "" {
-			suffix = fmt.Sprintf(" · %d lines ", len(lines))
+			suffix = fmt.Sprintf(" · %d %s", len(lines), lineWord)
 		}
-		if limitX-hx > textDisplayWidth(suffix) {
+		if limitX-hx > textDisplayWidth(suffix)+1 {
 			drawTextEllipRight(a.screen, hx, y, limitX, suffix, bg.Foreground(a.theme.Muted))
-		} else {
-			drawText(a.screen, hx, y, limitX, " ", accentSt)
 		}
 		a.agentRespBtns = append(a.agentRespBtns, agentRespBtnHit{
 			y: y, startX: cx, endX: limitX, key: 't', cardID: card.ID, action: "toggle",

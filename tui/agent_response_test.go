@@ -430,8 +430,13 @@ func TestPersistedAgentCardsAlwaysShowAndCollapse(t *testing.T) {
 	app2.togglePersistedAgentCard(id1)
 	app2.render()
 	collapsed := readSimScreen(sim, 110, 26)
-	if strings.Contains(collapsed, "Body one.") || !strings.Contains(collapsed, "▸ First card") || strings.Contains(collapsed, "▸ ✦") || !strings.Contains(collapsed, "Body two.") {
-		t.Fatalf("expected first card collapsed and second expanded:\n%s", collapsed)
+	if strings.Contains(collapsed, "Body one.") || !strings.Contains(collapsed, "▎ ▸ First card") || strings.Contains(collapsed, "▸ ✦") || !strings.Contains(collapsed, "Body two.") {
+		t.Fatalf("expected first card collapsed to clean flat pill and second expanded:\n%s", collapsed)
+	}
+	for _, row := range strings.Split(collapsed, "\n") {
+		if strings.Contains(row, "First card") && (strings.Contains(row, "╭") || strings.Contains(row, "╮")) {
+			t.Fatalf("expected collapsed card row without dangling top box corners, got %q", row)
+		}
 	}
 	if !app2.persistedCardByID(id1).Collapsed {
 		t.Fatal("expected first card Collapsed=true")
