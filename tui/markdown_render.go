@@ -964,6 +964,7 @@ func renderMarkdownStream(texts []string, pal highlight.Palette, hl *highlight.H
 	inFence := false
 	fenceMarker := ""
 	fenceLang := ""
+	fenceWidth := 0
 
 	// If a diff hunk starts mid-fence, its first fence delimiter is a bare closing
 	// marker (no language tag) with an odd total count of matching fence lines in
@@ -994,11 +995,17 @@ func renderMarkdownStream(texts []string, pal highlight.Palette, hl *highlight.H
 
 		if inFence {
 			if strings.HasPrefix(trimmed, fenceMarker) && strings.TrimSpace(strings.TrimLeft(trimmed, fenceMarker[:1])) == "" {
-				t, sp, _ := renderMarkdownLine(raw, pal)
-				res[i] = renderedMDLine{text: t, spans: sp}
+				if fenceWidth > 0 {
+					rule := indent + strings.Repeat("─", fenceWidth)
+					res[i] = renderedMDLine{text: rule, spans: []highlight.Span{{Start: len(indent), End: len(rule), FG: pal.Muted}}}
+				} else {
+					t, sp, _ := renderMarkdownLine(raw, pal)
+					res[i] = renderedMDLine{text: t, spans: sp}
+				}
 				inFence = false
 				fenceMarker = ""
 				fenceLang = ""
+				fenceWidth = 0
 				i++
 				continue
 			}
@@ -1026,6 +1033,7 @@ func renderMarkdownStream(texts []string, pal highlight.Palette, hl *highlight.H
 			}
 			fenceLang = lang
 			t, sp, _ := renderMarkdownLine(raw, pal)
+			fenceWidth = textDisplayWidth(strings.TrimPrefix(t, indent))
 			res[i] = renderedMDLine{text: t, spans: sp}
 			inFence = true
 			i++

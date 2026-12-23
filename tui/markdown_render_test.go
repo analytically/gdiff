@@ -494,3 +494,22 @@ func TestMarkdownMidFenceHunkRendersTrailingInlineCode(t *testing.T) {
 		t.Fatalf("expected tagged opening fence to keep subsequent lines as raw code, got %+v", gotTagged)
 	}
 }
+
+func TestMarkdownFenceClosingLineMatchesOpeningWidth(t *testing.T) {
+	pal := paletteFromTheme(New(changeset.Options{}).theme)
+	for _, lang := range []string{"go", "json", "typescript", ""} {
+		lines := []string{"```" + lang, "body", "```"}
+		got := renderMarkdownStream(lines, pal, nil)
+		topW := textDisplayWidth(got[0].text)
+		botW := textDisplayWidth(got[2].text)
+		if topW != botW {
+			t.Fatalf("fence lang=%q: top=%q (%d) bottom=%q (%d) widths differ", lang, got[0].text, topW, got[2].text, botW)
+		}
+	}
+	// Indented fenced block preserves indent and matches rule width (not including indent).
+	ind := []string{"  ```json", `  {"a": 1}`, "  ```"}
+	gotInd := renderMarkdownStream(ind, pal, nil)
+	if gotInd[2].text != "  "+strings.Repeat("─", textDisplayWidth("─── json ───")) {
+		t.Fatalf("indented json closing fence = %q, want %q", gotInd[2].text, "  "+strings.Repeat("─", textDisplayWidth("─── json ───")))
+	}
+}
