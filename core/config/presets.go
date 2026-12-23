@@ -47,7 +47,7 @@ func DefaultReviewPresets() []ReviewPreset {
 			Scopes: []string{"selection", "file"},
 			Effort: "low",
 			Inline: true,
-			Prompt: "Start with a single line: `Title: <4-7 word summary of what this code does>`. Then explain concisely what changed, why it matters, and any subtle risks.",
+			Prompt: "Start with a single line: `Title: <4-7 word summary of what this code does>`. Then explain concisely what changed, why it matters, and any subtle risks. Use markdown **bold** section labels and backticks around code identifiers.",
 		},
 		{
 			ID:     "summarize",
@@ -55,7 +55,7 @@ func DefaultReviewPresets() []ReviewPreset {
 			Scopes: []string{"range", "commit"},
 			Effort: "low",
 			Inline: true,
-			Prompt: "Start with a single line: `Title: <4-7 word summary of these changes>`. Then summarize what changed across these commits, the core intent, and any notable risks or follow-ups.",
+			Prompt: "Start with a single line: `Title: <4-7 word summary of these changes>`. Then summarize what changed across these commits, the core intent, and any notable risks or follow-ups. Use markdown **bold** section labels and backticks around code identifiers.",
 		},
 		{
 			ID:     "bugs",

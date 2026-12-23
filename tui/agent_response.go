@@ -520,24 +520,172 @@ func (a *App) renderAgentMarkdownLines(body string, innerW int) []styledRespLine
 			continue
 		}
 		spans := rl.spans
-		// Use calm Accent blue for section headings inside the inline card instead of coral Keyword/Type.
-		if !inFence && rawTr != "" && isMarkdownHeadingLine(rawTr) && len(spans) > 0 {
-			cp := make([]highlight.Span, len(spans))
-			copy(cp, spans)
-			for si := range cp {
-				cp[si].FG = a.theme.Accent
+		// Use calm Accent blue for section headings and bullet lead-in labels inside the inline card.
+		if !inFence && rawTr != "" {
+			if isMarkdownHeadingLine(rawTr) && len(spans) > 0 {
+				cp := make([]highlight.Span, len(spans))
+				copy(cp, spans)
+				for si := range cp {
+					cp[si].FG = a.theme.Accent
+				}
+				spans = cp
+			} else {
+				spans = styleBulletLeadIn(rl.text, spans, a.theme.Accent)
 			}
-			spans = cp
 		}
 		if textDisplayWidth(rl.text) <= innerW {
 			out = append(out, styledRespLine{text: rl.text, spans: spans})
 			continue
 		}
-		// Wrap long lines cleanly while keeping short styled lines intact.
-		for _, wline := range wordWrapLines(rl.text, innerW, 200) {
-			out = append(out, styledRespLine{text: wline})
+		// Wrap long lines on word boundaries while preserving inline syntax/bold/code spans.
+		out = append(out, wrapStyledLine(rl.text, spans, innerW)...)
+	}
+	return out
+}
+
+// styleBulletLeadIn colors short bullet labels like "• What changed:" or
+// "• Subtle risk (async copy):" in Accent bold while preserving all other spans.
+func styleBulletLeadIn(text string, spans []highlight.Span, accent tcell.Color) []highlight.Span {
+	i := 0
+	for i < len(text) && (text[i] == ' ' || text[i] == '\t') {
+		i++
+	}
+	const bullet = "• "
+	if !strings.HasPrefix(text[i:], bullet) {
+		return spans
+	}
+	labelStart := i + len(bullet)
+	rest := text[labelStart:]
+	colonRel := strings.IndexByte(rest, ':')
+	if colonRel <= 0 || colonRel > 64 {
+		return spans
+	}
+	// Require end-of-line or space after ':' so URLs ("https://") and C++ scopes ("a::b") don't match.
+	afterColon := colonRel + 1
+	if afterColon < len(rest) && rest[afterColon] != ' ' && rest[afterColon] != '\t' {
+		return spans
+	}
+	label := rest[:colonRel]
+	if strings.Contains(label, ". ") || len([]rune(label)) > 48 {
+		return spans
+	}
+	labelEnd := labelStart + afterColon
+	out := make([]highlight.Span, 0, len(spans)+2)
+	inserted := false
+	lead := highlight.Span{Start: labelStart, End: labelEnd, FG: accent, Bold: true}
+	for _, sp := range spans {
+		if sp.End <= labelStart {
+			out = append(out, sp)
+			continue
+		}
+		if sp.Start >= labelEnd {
+			if !inserted {
+				out = append(out, lead)
+				inserted = true
+			}
+			out = append(out, sp)
+			continue
+		}
+		if sp.Start < labelStart {
+			left := sp
+			left.End = labelStart
+			out = append(out, left)
+		}
+		if !inserted {
+			out = append(out, lead)
+			inserted = true
+		}
+		if sp.End > labelEnd {
+			right := sp
+			right.Start = labelEnd
+			out = append(out, right)
 		}
 	}
+	if !inserted {
+		out = append(out, lead)
+	}
+	return out
+}
+
+// wrapStyledLine wraps text on whitespace boundaries to maxW display columns while
+// projecting every highlight.Span onto the corresponding wrapped output lines.
+func wrapStyledLine(text string, spans []highlight.Span, maxW int) []styledRespLine {
+	if maxW < 4 {
+		maxW = 4
+	}
+	sliceSpans := func(start, end int) []highlight.Span {
+		if len(spans) == 0 || end <= start {
+			return nil
+		}
+		var out []highlight.Span
+		for _, sp := range spans {
+			if sp.End <= start {
+				continue
+			}
+			if sp.Start >= end {
+				break
+			}
+			ovS := max(sp.Start, start)
+			ovE := min(sp.End, end)
+			if ovE > ovS {
+				out = append(out, highlight.Span{
+					Start:     ovS - start,
+					End:       ovE - start,
+					FG:        sp.FG,
+					Bold:      sp.Bold,
+					Italic:    sp.Italic,
+					Underline: sp.Underline,
+				})
+			}
+		}
+		return out
+	}
+
+	type wordRange struct {
+		start int
+		end   int
+		w     int
+	}
+	n := len(text)
+	var words []wordRange
+	for i := 0; i < n; {
+		for i < n && (text[i] == ' ' || text[i] == '\t') {
+			i++
+		}
+		if i >= n {
+			break
+		}
+		s := i
+		for i < n && text[i] != ' ' && text[i] != '\t' {
+			i++
+		}
+		words = append(words, wordRange{start: s, end: i, w: textDisplayWidth(text[s:i])})
+	}
+	if len(words) == 0 {
+		return []styledRespLine{{text: ""}}
+	}
+
+	var out []styledRespLine
+	emitRange := func(s, e int) {
+		out = append(out, styledRespLine{text: text[s:e], spans: sliceSpans(s, e)})
+	}
+	lineStart := words[0].start
+	lineEnd := words[0].end
+	lineW := words[0].w
+	for i := 1; i < len(words); i++ {
+		wd := words[i]
+		gapW := textDisplayWidth(text[lineEnd:wd.start])
+		if lineW+gapW+wd.w <= maxW {
+			lineEnd = wd.end
+			lineW += gapW + wd.w
+			continue
+		}
+		emitRange(lineStart, lineEnd)
+		lineStart = wd.start
+		lineEnd = wd.end
+		lineW = wd.w
+	}
+	emitRange(lineStart, lineEnd)
 	return out
 }
 

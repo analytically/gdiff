@@ -342,6 +342,43 @@ func TestExtractAgentTitleAndAccentHeadings(t *testing.T) {
 		t.Fatalf("expected standalone bold 'Why it matters' colored Accent %v, got %+v", app.theme.Accent, lines[1].spans)
 	}
 
+	// Long wrapped bullets preserve inline code spans and color short bullet lead-in labels Accent bold.
+	pal := paletteFromTheme(app.theme)
+	bulletBody := "- **What changed:** Added `verifySpecBatchOpts` inside `gpu_speculate_cuda.go` to upload `d.dQSAPosSlots` asynchronously with `UploadAsync`.\n" +
+		"- Subtle risk (async copy): stack frame may become invalid before transfer finishes."
+	wlines := app.renderAgentMarkdownLines(bulletBody, 55)
+	if len(wlines) < 4 {
+		t.Fatalf("expected wrapped bullet lines (>=4), got %d: %+v", len(wlines), wlines)
+	}
+	foundLeadAccent := false
+	foundEarlyCode := false
+	foundLateCode := false
+	foundPlainLead := false
+	for li, wl := range wlines {
+		for _, sp := range wl.spans {
+			if sp.Start < 0 || sp.End > len(wl.text) || sp.Start >= sp.End {
+				t.Fatalf("wrapped span out of bounds on line %d %q: %+v", li, wl.text, sp)
+			}
+			tok := wl.text[sp.Start:sp.End]
+			if li == 0 && strings.Contains(tok, "What changed:") && sp.FG == app.theme.Accent && sp.Bold {
+				foundLeadAccent = true
+			}
+			if tok == "verifySpecBatchOpts" && sp.FG == pal.Type {
+				foundEarlyCode = true
+			}
+			if li >= 1 && tok == "UploadAsync" && sp.FG == pal.Type {
+				foundLateCode = true
+			}
+			if strings.Contains(tok, "Subtle risk (async copy):") && sp.FG == app.theme.Accent && sp.Bold {
+				foundPlainLead = true
+			}
+		}
+	}
+	if !foundLeadAccent || !foundEarlyCode || !foundLateCode || !foundPlainLead {
+		t.Fatalf("expected wrapped spans preserved (lead=%v earlyCode=%v lateCode=%v plainLead=%v), got:\n%+v",
+			foundLeadAccent, foundEarlyCode, foundLateCode, foundPlainLead, wlines)
+	}
+
 	app.drawInlineAgentRow(0, 0, 100, "", 0)
 	hdr := readSimScreen(sim, 100, 1)
 	if !strings.Contains(hdr, "CUDA port of V centroid kernel") || !strings.Contains(hdr, "agy (low)") {
