@@ -434,7 +434,7 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 	cardBG := a.surface(a.commitHeaderCardBG())
 	st := tcell.StyleDefault.Background(cardBG).Foreground(a.theme.FG)
 	borderSt := st.Foreground(a.theme.Border)
-	accentRuleSt := st.Foreground(a.theme.Accent)
+	ruleSt := borderSt
 	flush := pinned && x > 0
 	contentL := x + 2
 	contentR := x + w - 2
@@ -548,10 +548,14 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 		case cardH - 1:
 			if flush {
 				for c := 0; c < w; c++ {
-					a.screen.SetContent(x+c, ry, '─', nil, accentRuleSt)
+					a.screen.SetContent(x+c, ry, '─', nil, ruleSt)
 				}
-				// Connect blue bottom divider seamlessly into the vertical sidebar bar.
-				a.screen.SetContent(x-1, ry, '├', nil, tcell.StyleDefault.Background(a.surface(a.theme.BG)).Foreground(a.theme.Accent))
+				// Match the shared vertical splitter color so ├ never floats on a mismatched line.
+				teeFG := a.theme.Border
+				if !a.commitPromptFocused || a.draggingSidebar {
+					teeFG = a.theme.Accent
+				}
+				a.screen.SetContent(x-1, ry, '├', nil, tcell.StyleDefault.Background(a.surface(a.theme.BG)).Foreground(teeFG))
 				scrollStart := contentR
 				if scrollable {
 					scrollInd := fmt.Sprintf(" %d–%d / %d ", bodyScroll+1, bodyScroll+visibleBody, len(allLines))
@@ -565,18 +569,18 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 				gripW := textDisplayWidth(grip)
 				gripX := x + (w-gripW)/2
 				if gripX > contentL+1 && gripX+gripW < scrollStart-1 {
-					gripSt := accentRuleSt
+					gripSt := ruleSt
 					if a.draggingCommitHdr {
-						gripSt = accentRuleSt.Bold(true)
+						gripSt = ruleSt.Bold(true)
 					}
 					drawText(a.screen, gripX, ry, scrollStart, grip, gripSt)
 				}
 			} else {
 				for c := 1; c < w-1; c++ {
-					a.screen.SetContent(x+c, ry, '─', nil, accentRuleSt)
+					a.screen.SetContent(x+c, ry, '─', nil, ruleSt)
 				}
-				a.screen.SetContent(x, ry, '╰', nil, accentRuleSt)
-				a.screen.SetContent(x+w-1, ry, '╯', nil, accentRuleSt)
+				a.screen.SetContent(x, ry, '╰', nil, ruleSt)
+				a.screen.SetContent(x+w-1, ry, '╯', nil, ruleSt)
 				if scrollable {
 					scrollInd := fmt.Sprintf(" %d–%d / %d ", bodyScroll+1, bodyScroll+visibleBody, len(allLines))
 					sw := textDisplayWidth(scrollInd)

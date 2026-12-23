@@ -1751,27 +1751,28 @@ func TestCommitHeaderCardElevatedBackgroundAndBlueBottomLine(t *testing.T) {
 			opaqueBG, app.theme.BG, app.theme.HeaderBG)
 	}
 
-	// 2) Bottom border rule of the commit message card (and tee junction at bx-1) must be Accent blue.
+	// 2) Bottom border rule of the commit message card stays calm Border (so only the focused
+	//    pane border is Accent), while the ├ junction matches the Accent shared vertical splitter.
 	botY := by + bh - 1
 	teeCh, _, teeSt, _ := sim.GetContent(bx-1, botY)
 	teeFG, _, _ := teeSt.Decompose()
 	if teeCh != '├' || teeFG != app.theme.Accent {
-		t.Fatalf("expected blue Accent '├' junction at (%d,%d), got %q fg=%v (want %v)",
+		t.Fatalf("expected Accent '├' junction at (%d,%d), got %q fg=%v (want %v)",
 			bx-1, botY, string(teeCh), teeFG, app.theme.Accent)
 	}
-	foundBlueRule := false
+	foundRule := false
 	for x := bx; x < bx+bw; x++ {
 		ch, _, st, _ := sim.GetContent(x, botY)
 		if ch == '─' {
 			fg, _, _ := st.Decompose()
-			if fg != app.theme.Accent {
-				t.Fatalf("expected bottom commit card rule '─' at x=%d to use Accent (%v), got %v",
-					x, app.theme.Accent, fg)
+			if fg != app.theme.Border {
+				t.Fatalf("expected bottom commit card rule '─' at x=%d to use Border (%v), got %v",
+					x, app.theme.Border, fg)
 			}
-			foundBlueRule = true
+			foundRule = true
 		}
 	}
-	if !foundBlueRule {
+	if !foundRule {
 		t.Fatalf("expected visible '─' rule segments on bottom row of commit message card")
 	}
 }
@@ -2426,8 +2427,12 @@ func TestCommitsModeFocusVisualIndicators(t *testing.T) {
 		t.Fatalf("focused diff expected right top rule Accent (%v), got %v", app.theme.Accent, fg)
 	}
 	teeCh, _, teeSt, _ = sim.GetContent(borderX, 1)
-	if fg, _, _ := teeSt.Decompose(); teeCh != '┬' || fg != app.theme.Border {
-		t.Fatalf("focused diff expected top tee '┬' Border (%v), got %q fg=%v", app.theme.Border, string(teeCh), fg)
+	if fg, _, _ := teeSt.Decompose(); teeCh != '┌' || fg != app.theme.Accent {
+		t.Fatalf("focused diff expected top corner '┌' Accent (%v), got %q fg=%v", app.theme.Accent, string(teeCh), fg)
+	}
+	_, _, vSplitSt, _ := sim.GetContent(borderX, 3)
+	if fg, _, _ := vSplitSt.Decompose(); fg != app.theme.Accent {
+		t.Fatalf("focused diff expected shared vertical splitter Accent (%v), got %v", app.theme.Accent, fg)
 	}
 	if scr := readSimScreen(sim, w, h); !strings.Contains(scr, "j k scroll") {
 		t.Fatalf("focused diff pane in commits mode expected footer hint 'j k scroll':\n%s", scr)
@@ -2449,5 +2454,13 @@ func TestCommitsModeFocusVisualIndicators(t *testing.T) {
 	_, _, rightRuleSt, _ = sim.GetContent(borderX+2, 1)
 	if fg, _, _ := rightRuleSt.Decompose(); fg != app.theme.Border {
 		t.Fatalf("prompt-focused expected right top rule Border (%v), got %v", app.theme.Border, fg)
+	}
+	teeCh, _, teeSt, _ = sim.GetContent(borderX, 1)
+	if fg, _, _ := teeSt.Decompose(); teeCh != '┬' || fg != app.theme.Border {
+		t.Fatalf("prompt-focused expected top tee '┬' Border (%v), got %q fg=%v", app.theme.Border, string(teeCh), fg)
+	}
+	_, _, vSplitSt, _ = sim.GetContent(borderX, 3)
+	if fg, _, _ := vSplitSt.Decompose(); fg != app.theme.Border {
+		t.Fatalf("prompt-focused expected vertical splitter Border (%v), got %v", app.theme.Border, fg)
 	}
 }

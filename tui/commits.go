@@ -2666,10 +2666,9 @@ func (a *App) drawCommitPromptBar(w, y int) {
 	}
 	ruleSt := tcell.StyleDefault.Background(bg).Foreground(ruleColor)
 	if startX > 0 && borderX >= 0 {
-		borderSt := tcell.StyleDefault.Background(bg).Foreground(a.theme.Border)
-		if (a.focusSidebar && !a.commitPromptFocused) || a.draggingSidebar {
-			borderSt = borderSt.Foreground(a.theme.Accent)
-		}
+		// Always Accent here: frames the prompt box left edge when focused, and continues
+		// the shared Accent vertical splitter cleanly when sidebar or diff owns focus.
+		borderSt := tcell.StyleDefault.Background(bg).Foreground(a.theme.Accent)
 		a.screen.SetContent(borderX, y, '├', nil, borderSt)
 		a.screen.SetContent(borderX, y+1, '│', nil, borderSt)
 		a.screen.SetContent(borderX, y+2, '├', nil, borderSt)

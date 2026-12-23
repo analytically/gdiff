@@ -68,7 +68,8 @@ func (a *App) render() {
 			}
 		}
 		borderStyle := tcell.StyleDefault.Background(a.surface(a.theme.BG)).Foreground(a.theme.Border)
-		if (a.focusSidebar && !a.commitPromptFocused) || a.draggingSidebar {
+		// The shared vertical splitter belongs to whichever pane owns focus (sidebar or diff).
+		if !a.commitPromptFocused || a.draggingSidebar {
 			borderStyle = borderStyle.Foreground(a.theme.Accent)
 		}
 		if a.draggingSidebar {

@@ -805,8 +805,12 @@ func (a *App) drawMenuBar(w int) {
 			tee := "┬"
 			teeSt := ruleSt
 			if sidebarFocused {
-				// Use ┐ so the blue horizontal arm never overhangs into the unfocused diff pane.
+				// Use ┐ / ┌ so the focused pane's top edge turns cleanly into the shared
+				// vertical splitter with zero half-cell overhang or gap on the opposite side.
 				tee = "┐"
+				teeSt = accentRuleSt
+			} else if diffFocused {
+				tee = "┌"
 				teeSt = accentRuleSt
 			}
 			a.screen.Put(borderX, 1, tee, teeSt)
