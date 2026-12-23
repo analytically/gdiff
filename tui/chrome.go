@@ -69,7 +69,7 @@ func (a *App) sidebarPanelH() int {
 }
 
 func (a *App) bodyH() int {
-	sub := topBodyY + 1 + a.commitPromptBarHeight() + a.pinnedCommitHeaderHeight()
+	sub := topBodyY + 1 + a.commitPromptBarHeight() + a.pinnedCommitHeaderHeight() + a.agentDrawerHeight()
 	bc := a.effectiveBreadcrumbs()
 	if bc == "top" || bc == "bottom" {
 		sub++

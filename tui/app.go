@@ -17,6 +17,7 @@ import (
 	"github.com/analytically/gdiff/agent/session"
 	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/core/config"
+	"github.com/analytically/gdiff/core/diag"
 	"github.com/analytically/gdiff/core/theme"
 	"github.com/analytically/gdiff/diff"
 	"github.com/analytically/gdiff/diff/coverage"
@@ -243,6 +244,12 @@ type App struct {
 	agentRespLastScrollY     int
 	agentRespBox             [4]int
 	agentRespBtns            []agentRespBtnHit
+	agentDrawerCustomH       int
+	prevAgentDrawerH         int
+	agentDrawerCollapsed     bool
+	draggingAgentDrawer      bool
+	lastAgentDrawerClick     time.Time
+	pendingAgentDocked       bool
 	persistedAgentCards      []persistedAgentCard
 	persistedCardLinesCache  map[string]cachedCardLines
 	agentRespCtx             agentRespContext
@@ -262,6 +269,7 @@ type App struct {
 	acpSessionID             string
 	acpSpawnAgent            string
 	acpSpawnSandbox          bool
+	acpEffectiveMode         string
 	acpActiveGen             uint64
 	acpTurnText              *strings.Builder
 	acpCommands              []acp.CommandInfo
@@ -850,7 +858,7 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 					commitsOnly = true
 					break
 				}
-				wasDragging := a.marqueeDragActive || a.draggingScrollbar || a.draggingCommitHdr || a.draggingSidebar || a.sel.dragging
+				wasDragging := a.marqueeDragActive || a.draggingScrollbar || a.draggingCommitHdr || a.draggingAgentDrawer || a.draggingSidebar || a.sel.dragging
 				prevCtxCursor := a.ctxMenuCursor
 				prevMenuCursor := a.menuCursor
 				prevActiveMenu := a.activeMenu
@@ -1031,6 +1039,7 @@ func (a *App) applyPendingDiffAnchor(hdrH int) bool {
 	return true
 }
 func (a *App) onPatchLoaded(idx int, fd changeset.FileDiff) {
+	diag.RecordPatchLoaded()
 	slot := &a.slots[idx]
 	wasLoaded := slot.diff != nil && slot.diff.Loaded
 	// Keep aggregate stats accurate when untracked files reveal exact line counts.
@@ -1540,6 +1549,7 @@ func (a *App) filteredIndices() []int {
 const doubleCtrlCWindow = time.Second
 
 func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
+	diag.RecordKeyEvent()
 	if ev.Key() == tcell.KeyCtrlC {
 		now := a.currentNow()
 		if !a.lastCtrlCAt.IsZero() && now.Sub(a.lastCtrlCAt) <= doubleCtrlCWindow {
@@ -2348,6 +2358,7 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 }
 
 func (a *App) handleMouse(ev *tcell.EventMouse) {
+	diag.RecordMouseEvent()
 	mx, my := ev.Position()
 	btns := ev.Buttons()
 	a.hasMousePos = true
@@ -2527,7 +2538,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		return
 	}
 	// Click top menu bar labels (ignore while an active drag is in progress).
-	if btns&tcell.Button1 != 0 && my == 0 && !a.draggingScrollbar && !a.draggingCommitHdr && !a.draggingSidebar && !a.sel.dragging {
+	if btns&tcell.Button1 != 0 && my == 0 && !a.draggingScrollbar && !a.draggingCommitHdr && !a.draggingAgentDrawer && !a.draggingSidebar && !a.sel.dragging {
 		for _, sp := range a.menuSpecs() {
 			if mx >= sp.left && mx < sp.left+sp.width {
 				a.cancelThemePreview()
@@ -2754,6 +2765,28 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		}
 		return
 	}
+	// Handle dragging the top border of the docked bottom agent response drawer.
+	if a.draggingAgentDrawer {
+		if btns&tcell.Button1 == 0 {
+			a.draggingAgentDrawer = false
+		} else {
+			promptTop := a.height - 1 - a.commitPromptBarHeight()
+			avail := promptTop - topBodyY - a.pinnedCommitHeaderHeight()
+			maxH := max(4, avail-5)
+			desired := promptTop - my
+			if desired <= 2 {
+				a.agentDrawerCollapsed = true
+			} else {
+				if desired > maxH {
+					desired = maxH
+				}
+				a.agentDrawerCollapsed = false
+				a.agentDrawerCustomH = desired
+			}
+			a.clampScroll(a.bodyH())
+		}
+		return
+	}
 	// Handle dragging the bottom border of the pinned commit comment/header card.
 	if a.draggingCommitHdr {
 		if btns&tcell.Button1 == 0 {
@@ -2850,6 +2883,29 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			}
 			a.lastSidebarClick = now
 			a.draggingSidebar = true
+			return
+		}
+	}
+	// Start dragging the top border of the docked bottom agent response drawer.
+	if btns&tcell.Button1 != 0 && a.agentRespOpen && !a.agentRespAnchored && a.agentRespBox[2] > 0 && a.agentRespBox[3] > 0 {
+		bx, by, bw := a.agentRespBox[0], a.agentRespBox[1], a.agentRespBox[2]
+		if my == by && mx >= bx && mx < bx+bw {
+			a.commitPromptFocused = false
+			now := a.currentNow()
+			if !a.lastAgentDrawerClick.IsZero() && now.Sub(a.lastAgentDrawerClick) <= 400*time.Millisecond {
+				a.lastAgentDrawerClick = time.Time{}
+				if a.agentDrawerCollapsed {
+					a.agentDrawerCollapsed = false
+					a.agentDrawerCustomH = a.prevAgentDrawerH
+				} else {
+					a.prevAgentDrawerH = a.agentDrawerCustomH
+					a.agentDrawerCollapsed = true
+				}
+				a.clampScroll(a.bodyH())
+				return
+			}
+			a.lastAgentDrawerClick = now
+			a.draggingAgentDrawer = true
 			return
 		}
 	}

@@ -2722,6 +2722,7 @@ func (a *App) handleCommitPromptKey(ctx context.Context, ev *tcell.EventKey) boo
 		}
 		a.commitPromptFocused = false
 		a.promptSlashDismissed = false
+		a.pendingAgentDocked = true
 		kind := sendKindCommit
 		if !a.showCommitsSidebar && a.opts.Source != changeset.SourceShow {
 			if msg != "" || hasSel {

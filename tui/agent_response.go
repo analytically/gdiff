@@ -370,6 +370,8 @@ func (a *App) closeAgentResponse() {
 	a.agentRespExtractedTitle = ""
 	a.agentRespOpen = false
 	a.agentRespAnchored = false
+	a.agentDrawerCollapsed = false
+	a.agentRespBox = [4]int{}
 	a.agentRespAnchor = inlineAgentAnchor{}
 	a.agentRespScroll = 0
 	a.agentRespBtns = nil
@@ -1104,64 +1106,71 @@ func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 	}
 }
 
+func (a *App) agentDrawerHeight() int {
+	if !a.agentRespOpen || a.agentRespAnchored || a.width < 28 || a.height < 12 {
+		return 0
+	}
+	if a.agentDrawerCollapsed {
+		return 2
+	}
+	promptH := a.commitPromptBarHeight()
+	avail := a.height - topBodyY - 1 - promptH - a.pinnedCommitHeaderHeight()
+	maxH := max(4, avail-5)
+	if avail < 6 {
+		return 0
+	}
+	if a.agentDrawerCustomH > 0 {
+		h := a.agentDrawerCustomH
+		if h < 4 {
+			h = 4
+		}
+		if h > maxH {
+			h = maxH
+		}
+		return h
+	}
+	_, _, _, diffW := a.sidebarBounds(a.width)
+	innerW := max(10, diffW-4)
+	lines := a.agentResponseStyledLinesCached(innerW)
+	want := len(lines) + 3 // top border + header + body + action row
+	if want < 7 {
+		want = 7
+	}
+	capH := min(14, maxH)
+	if want > capH {
+		want = capH
+	}
+	return want
+}
+
 func (a *App) drawAgentResponseOverlay(w, h int) {
 	a.agentRespBtns = a.agentRespBtns[:0]
-	if !a.agentRespOpen || w < 28 || h < 10 {
+	boxH := a.agentDrawerHeight()
+	if boxH <= 0 || !a.agentRespOpen || w < 28 || h < 12 {
+		a.agentRespBox = [4]int{}
 		return
 	}
-	_, _, diffX, diffW := a.sidebarBounds(w)
-	boxW := max(40, diffW-2)
-	if boxW > w-2 {
-		boxW = w - 2
+	_, borderX, diffX, diffW := a.sidebarBounds(w)
+	bx := diffX
+	boxW := diffW
+	if boxW < 12 {
+		bx = 0
+		boxW = w
 	}
-	bx := diffX + 1
-	if bx+boxW > w {
-		bx = max(0, w-boxW)
-	}
-	innerW := boxW - 4
-	lines := a.agentResponseStyledLines(innerW)
-
-	// Anchor inline directly below the explained line/selection inside the diff pane
-	// so the code stays visible right above the card. Track diff scroll so the card
-	// moves smoothly with the code when scrolling outside it.
-	if a.scrollY != a.agentRespLastScrollY {
-		a.agentRespAnchorY -= a.scrollY - a.agentRespLastScrollY
-		a.agentRespLastScrollY = a.scrollY
-	}
-	diffTop := a.diffTopY()
 	promptH := a.commitPromptBarHeight()
-	diffBot := h - 1 - promptH
-	if diffBot <= diffTop+6 {
-		diffBot = h - 1
-	}
-	anchorY := a.agentRespAnchorY
-	if anchorY < diffTop {
-		anchorY = diffTop
-	}
-	if anchorY >= diffBot {
-		anchorY = diffBot - 1
-	}
-	availBelow := diffBot - anchorY
-	availAbove := anchorY - diffTop
-	wantH := min(max(8, len(lines)+6), min(20, diffBot-diffTop))
-	var by, boxH int
-	if availBelow >= 8 || availBelow >= availAbove {
-		by = anchorY
-		boxH = min(wantH, availBelow)
-	} else {
-		boxH = min(wantH, availAbove)
-		by = anchorY - boxH
-	}
-	if boxH < 7 {
-		boxH = min(7, h-2)
-		by = max(1, diffBot-boxH)
-	}
-	bodyH := boxH - 6 // header(2) + sep(1) + body + footer sep(1) + action bar(1) + bottom border(1)
-	if bodyH < 1 {
-		bodyH = 1
-	}
+	by := h - 1 - promptH - boxH
+	innerW := max(10, boxW-4)
+	lines := a.agentResponseStyledLinesCached(innerW)
+
 	a.agentRespBox = [4]int{bx, by, boxW, boxH}
-	maxScroll := max(0, len(lines)-bodyH)
+	bodyH := max(0, boxH-3) // top border(1) + header(1) + body + action bar(1)
+	if a.agentDrawerCollapsed {
+		bodyH = 0
+	}
+	maxScroll := 0
+	if bodyH > 0 {
+		maxScroll = max(0, len(lines)-bodyH)
+	}
 	if a.agentRespScroll > maxScroll {
 		a.agentRespScroll = maxScroll
 	}
@@ -1169,54 +1178,124 @@ func (a *App) drawAgentResponseOverlay(w, h int) {
 		a.agentRespScroll = 0
 	}
 
-	bg := tcell.StyleDefault.Background(a.theme.HeaderBG).Foreground(a.theme.FG)
-	borderSt := bg.Foreground(a.theme.Accent)
-	sepSt := bg.Foreground(a.theme.Border)
+	drawerBG := a.surface(a.theme.InfoBG)
+	bg := tcell.StyleDefault.Background(drawerBG).Foreground(a.theme.FG)
+	borderColor := a.theme.Border
+	if a.draggingAgentDrawer {
+		borderColor = a.theme.Accent
+	}
+	borderSt := tcell.StyleDefault.Background(a.surface(a.theme.BG)).Foreground(borderColor)
+	sideSt := bg.Foreground(borderColor)
 	mutedSt := bg.Foreground(a.theme.Muted)
 
-	for r := 0; r < boxH; r++ {
-		fillRow(a.screen, bx, by+r, boxW, bg)
-		a.screen.SetContent(bx, by+r, '│', nil, borderSt)
-		a.screen.SetContent(bx+boxW-1, by+r, '│', nil, borderSt)
+	// Top border with centered ↕ drag handle and optional scroll range indicator.
+	for c := bx; c < bx+boxW-1; c++ {
+		a.screen.SetContent(c, by, '─', nil, borderSt)
 	}
-	sepBotY := by + boxH - 3
-	for c := 0; c < boxW; c++ {
-		a.screen.SetContent(bx+c, by, '─', nil, borderSt)
-		a.screen.SetContent(bx+c, by+2, '─', nil, sepSt)
-		a.screen.SetContent(bx+c, sepBotY, '─', nil, sepSt)
-		a.screen.SetContent(bx+c, by+boxH-1, '─', nil, borderSt)
+	a.screen.SetContent(bx+boxW-1, by, '┐', nil, borderSt)
+	if bx > 0 && borderX >= 0 {
+		teeFG := a.theme.Border
+		if !a.commitPromptFocused || a.draggingSidebar {
+			teeFG = a.theme.Accent
+		}
+		if a.draggingAgentDrawer {
+			teeFG = a.theme.Accent
+		}
+		a.screen.SetContent(borderX, by, '├', nil, tcell.StyleDefault.Background(a.surface(a.theme.BG)).Foreground(teeFG))
+	} else {
+		a.screen.SetContent(bx, by, '┌', nil, borderSt)
 	}
-	a.screen.SetContent(bx, by, '╭', nil, borderSt)
-	a.screen.SetContent(bx+boxW-1, by, '╮', nil, borderSt)
-	a.screen.SetContent(bx, by+2, '├', nil, borderSt)
-	a.screen.SetContent(bx+boxW-1, by+2, '┤', nil, borderSt)
-	a.screen.SetContent(bx, sepBotY, '├', nil, borderSt)
-	a.screen.SetContent(bx+boxW-1, sepBotY, '┤', nil, borderSt)
-	a.screen.SetContent(bx, by+boxH-1, '╰', nil, borderSt)
-	a.screen.SetContent(bx+boxW-1, by+boxH-1, '╯', nil, borderSt)
+	if boxW >= 18 {
+		grip := " ↕ "
+		gripSt := borderSt.Foreground(a.theme.Muted)
+		if a.draggingAgentDrawer {
+			gripSt = borderSt.Foreground(a.theme.Accent).Bold(true)
+		}
+		gx := bx + (boxW-textDisplayWidth(grip))/2
+		drawText(a.screen, gx, by, bx+boxW-2, grip, gripSt)
+	}
+	if bodyH > 0 && len(lines) > bodyH {
+		ind := fmt.Sprintf(" %d–%d / %d ", a.agentRespScroll+1, min(len(lines), a.agentRespScroll+bodyH), len(lines))
+		ix := bx + boxW - 2 - textDisplayWidth(ind)
+		if ix > bx+boxW/2+4 {
+			drawText(a.screen, ix, by, bx+boxW-2, ind, borderSt.Foreground(a.theme.FooterFG))
+		}
+	}
 
-	title := a.agentRespTitle
+	// Fill background & side borders.
+	for r := 1; r < boxH; r++ {
+		fillRow(a.screen, bx, by+r, boxW, bg)
+		if bx == 0 {
+			a.screen.SetContent(bx, by+r, '│', nil, sideSt)
+		}
+		a.screen.SetContent(bx+boxW-1, by+r, '│', nil, sideSt)
+	}
+
+	// Header row (or collapsed single-row bar).
+	headerY := by + 1
+	closeX := bx + boxW - 5
+	limitX := bx + boxW - 2
+	closeSt := tcell.StyleDefault.Background(a.theme.CursorBG).Foreground(a.theme.Muted)
+	if closeX > bx+8 {
+		sx := drawText(a.screen, closeX, headerY, bx+boxW-1, " × ", closeSt)
+		a.agentRespBtns = append(a.agentRespBtns, agentRespBtnHit{
+			y: headerY, startX: closeX, endX: sx, key: 'q',
+		})
+		limitX = closeX - 1
+	}
+	title := a.agentRespExtractedTitle
+	if title == "" {
+		title = a.agentRespTitle
+	}
 	if title == "" {
 		title = "Agent response"
 	}
-	drawTextEllipRight(a.screen, bx+2, by+1, bx+boxW-20, title, bg.Foreground(a.theme.Accent).Bold(true))
-	scrollHint := "j/k scroll"
-	if hx := bx + boxW - 2 - textDisplayWidth(scrollHint); hx > bx+20 {
-		drawText(a.screen, hx, by+1, bx+boxW-2, scrollHint, mutedSt)
+	titleSt := bg.Foreground(a.theme.HeaderFG).Bold(true)
+	if a.agentDrawerCollapsed {
+		hx := drawTextEllipRight(a.screen, bx+2, headerY, limitX, "▸ "+title, titleSt)
+		lineWord := "lines"
+		if len(lines) == 1 {
+			lineWord = "line"
+		}
+		suffix := fmt.Sprintf(" · %d %s", len(lines), lineWord)
+		if limitX-hx > textDisplayWidth(suffix)+1 {
+			drawTextEllipRight(a.screen, hx, headerY, limitX, suffix, mutedSt)
+		}
+		return
+	}
+	if a.agentRespLoading {
+		elapsed := a.agyElapsedLabel()
+		hdr := a.agySpinnerGlyph() + " " + title
+		if a.agentRespExtractedTitle == "" {
+			hdr = a.agySpinnerGlyph() + " Working…"
+		}
+		hx := drawTextEllipRight(a.screen, bx+2, headerY, limitX, hdr, titleSt)
+		if elapsed != "" && limitX-hx > textDisplayWidth(" · "+elapsed)+1 {
+			drawText(a.screen, hx, headerY, limitX, " · "+elapsed, mutedSt)
+		}
+	} else {
+		drawTextEllipRight(a.screen, bx+2, headerY, limitX, "▾ "+title, titleSt)
 	}
 
+	// Scrollable body rows.
 	for i := 0; i < bodyH; i++ {
 		li := a.agentRespScroll + i
 		if li >= len(lines) {
 			break
 		}
 		sl := lines[li]
-		drawStyledLine(a.screen, bx+2, by+3+i, bx+boxW-2, sl.text, sl.spans, bg)
+		ry := by + 2 + i
+		drawStyledLine(a.screen, bx+2, ry, bx+boxW-2, sl.text, sl.spans, bg)
+		if a.agentRespLoading && (strings.HasPrefix(sl.text, "▸ Thought") || sl.text == "▾ Thought") {
+			a.agentRespBtns = append(a.agentRespBtns, agentRespBtnHit{
+				y: ry, startX: bx + 2, endX: bx + boxW - 2, action: "toggle_thought",
+			})
+		}
 	}
 
-	// Bottom clickable action bar.
-	barY := by + boxH - 2
-	btnSt := tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.HeaderFG)
+	// Bottom clickable action bar (sits flush above the prompt bar).
+	barY := by + boxH - 1
+	btnSt := tcell.StyleDefault.Background(a.theme.CursorBG).Foreground(a.theme.FooterFG)
 	btns := []struct {
 		key   rune
 		label string
@@ -1226,10 +1305,16 @@ func (a *App) drawAgentResponseOverlay(w, h int) {
 		{'y', " y Copy "},
 		{'q', " Esc Close "},
 	}
+	if a.agentRespLoading {
+		btns = []struct {
+			key   rune
+			label string
+		}{{'q', " Esc Cancel "}}
+	}
 	totalBtnW := 0
 	for i, b := range btns {
 		if i > 0 {
-			totalBtnW += 2
+			totalBtnW++
 		}
 		totalBtnW += textDisplayWidth(b.label)
 	}
@@ -1239,7 +1324,7 @@ func (a *App) drawAgentResponseOverlay(w, h int) {
 	}
 	for i, b := range btns {
 		if i > 0 {
-			cx += 2
+			cx++
 		}
 		if cx+textDisplayWidth(b.label) >= bx+boxW-1 {
 			break
@@ -1320,33 +1405,18 @@ func (a *App) handleAgentResponseAction(key rune) {
 }
 
 func (a *App) maxAgentRespOverlayScroll() int {
-	w, h := a.width, a.height
-	if w < 28 || h < 10 {
+	boxH := a.agentDrawerHeight()
+	if boxH <= 3 || a.agentDrawerCollapsed {
 		return 0
 	}
-	_, _, _, diffW := a.sidebarBounds(w)
-	boxW := max(40, diffW-2)
-	if boxW > w-2 {
-		boxW = w - 2
+	_, _, _, diffW := a.sidebarBounds(a.width)
+	boxW := diffW
+	if boxW < 12 {
+		boxW = a.width
 	}
-	innerW := boxW - 4
-	lines := a.agentResponseStyledLines(innerW)
-	diffTop := a.diffTopY()
-	diffBot := h - 1 - a.commitPromptBarHeight()
-	if diffBot <= diffTop+6 {
-		diffBot = h - 1
-	}
-	wantH := min(max(8, len(lines)+6), min(20, diffBot-diffTop))
-	if wantH < 7 {
-		wantH = min(7, h-2)
-	}
-	bodyH := a.agentRespBox[3] - 6
-	if a.agentRespBox[3] <= 0 {
-		bodyH = wantH - 6
-	}
-	if bodyH < 1 {
-		bodyH = 1
-	}
+	innerW := max(10, boxW-4)
+	lines := a.agentResponseStyledLinesCached(innerW)
+	bodyH := boxH - 3
 	return max(0, len(lines)-bodyH)
 }
 
@@ -1479,10 +1549,10 @@ func (a *App) handleAgentResponseMouse(ev *tcell.EventMouse) bool {
 		}
 		return true
 	}
-	if btns&tcell.Button1 != 0 && inside {
+	if btns&tcell.Button1 != 0 && inside && my > by {
 		for _, bh := range a.agentRespBtns {
 			if bh.y == my && mx >= bh.startX && mx < bh.endX {
-				a.handleAgentResponseAction(bh.key)
+				a.handleAgentCardButton(bh)
 				return true
 			}
 		}

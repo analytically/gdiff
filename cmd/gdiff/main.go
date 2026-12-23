@@ -22,6 +22,7 @@ import (
 	"github.com/analytically/gdiff/cli/update"
 	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/core/config"
+	"github.com/analytically/gdiff/core/diag"
 	"github.com/analytically/gdiff/core/theme"
 	"github.com/analytically/gdiff/core/version"
 	"github.com/analytically/gdiff/diff"
@@ -51,6 +52,21 @@ func run(args []string) int {
 	// Handle leading global flags before checking bare/piped stdin so `git diff | gdiff --experimental` works.
 	experimental := false
 	noExtensions := false
+	diagOpts := diag.OptionsFromEnv()
+	var diagSess *diag.Session
+	startDiag := func() error {
+		if diagSess != nil {
+			return nil
+		}
+		var err error
+		diagSess, err = diag.Start(diagOpts)
+		return err
+	}
+	defer func() {
+		if diagSess != nil {
+			_ = diagSess.Close()
+		}
+	}()
 	var enableExts []string
 	var disableExts []string
 	for len(args) > 0 {
@@ -67,6 +83,34 @@ func run(args []string) int {
 		case "--no-extensions":
 			noExtensions = true
 			args = args[1:]
+		case "--pprof":
+			if len(args) < 2 || strings.HasPrefix(args[1], "-") {
+				fmt.Fprintln(os.Stderr, "`--pprof` requires an address (e.g. 127.0.0.1:6060 or :0).")
+				return 1
+			}
+			diagOpts.PprofAddr = args[1]
+			args = args[2:]
+		case "--debug-log":
+			if len(args) < 2 || strings.HasPrefix(args[1], "-") {
+				fmt.Fprintln(os.Stderr, "`--debug-log` requires a file path (or `1`).")
+				return 1
+			}
+			diagOpts.LogPath = args[1]
+			args = args[2:]
+		case "--cpu-profile":
+			if len(args) < 2 || strings.HasPrefix(args[1], "-") {
+				fmt.Fprintln(os.Stderr, "`--cpu-profile` requires an output file path.")
+				return 1
+			}
+			diagOpts.CPUProfile = args[1]
+			args = args[2:]
+		case "--trace":
+			if len(args) < 2 || strings.HasPrefix(args[1], "-") {
+				fmt.Fprintln(os.Stderr, "`--trace` requires an output file path.")
+				return 1
+			}
+			diagOpts.TracePath = args[1]
+			args = args[2:]
 		case "--extension":
 			if len(args) < 2 || strings.HasPrefix(args[1], "-") {
 				fmt.Fprintln(os.Stderr, "`--extension` requires an extension entry path.")
@@ -93,6 +137,10 @@ func run(args []string) int {
 	}
 
 	// Bare `gdiff` (or only global flags): print help unless stdin is piped with a diff/patch.
+	if err := startDiag(); err != nil {
+		fmt.Fprintf(os.Stderr, "gdiff: %v\n", err)
+		return 1
+	}
 	if fi, err := os.Stdin.Stat(); err == nil && (fi.Mode()&os.ModeCharDevice) == 0 {
 		data, err := io.ReadAll(os.Stdin)
 		if err != nil {
@@ -128,6 +176,10 @@ func run(args []string) int {
 	return 0
 
 dispatch:
+	if err := startDiag(); err != nil {
+		fmt.Fprintf(os.Stderr, "gdiff: %v\n", err)
+		return 1
+	}
 	_ = noExtensions
 	_ = disableExts
 	_ = enableExts

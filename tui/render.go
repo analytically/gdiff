@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/core/diag"
 	"github.com/analytically/gdiff/diff"
 	"github.com/analytically/gdiff/diff/highlight"
 	"github.com/gdamore/tcell/v2"
@@ -18,6 +20,8 @@ func (a *App) render() {
 	if a.screen == nil {
 		return
 	}
+	renderStart := time.Now()
+	defer func() { diag.RecordRender(time.Since(renderStart)) }()
 	w, h := a.screen.Size()
 	if w <= 0 || h <= 0 {
 		return
@@ -110,21 +114,25 @@ func (a *App) render() {
 	if showSB {
 		a.drawScrollbar(diffX+paneW, bodyY, bodyH)
 	}
+	if a.agentRespOpen && !a.agentRespAnchored {
+		a.drawAgentResponseOverlay(w, h)
+	}
 	if promptH > 0 {
 		a.drawCommitPromptBar(w, h-1-promptH)
+		anchorY := h - 1 - promptH
+		if a.agentRespOpen && !a.agentRespAnchored && a.agentRespBox[1] > 0 {
+			anchorY = a.agentRespBox[1]
+		}
 		if a.acpPermReq != nil {
-			a.drawACPPermissionBar(w, h-1-promptH)
+			a.drawACPPermissionBar(w, anchorY)
 		} else if a.commitPromptFocused {
-			a.drawPromptSlashPopup(w, h-1-promptH)
+			a.drawPromptSlashPopup(w, anchorY)
 		}
 	}
 	a.drawFooter(w, h-1)
 
 	if a.activeMenu != menuNone {
 		a.drawMenuDropdown(w, h)
-	}
-	if a.agentRespOpen && !a.agentRespAnchored {
-		a.drawAgentResponseOverlay(w, h)
 	}
 	if a.showSearchModal {
 		a.drawSearchModal(w, h)

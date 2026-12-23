@@ -8,6 +8,7 @@ import (
 
 	"github.com/analytically/gdiff/agent/acp"
 	"github.com/analytically/gdiff/agent/agents"
+	"github.com/analytically/gdiff/core/diag"
 	"github.com/gdamore/tcell/v2"
 )
 
@@ -146,10 +147,6 @@ func (a *App) cancelACPTurn() {
 }
 
 func (a *App) resolvePendingACPPerm(outcome acp.PermissionOutcome) {
-	if p := a.acpPermReq; p != nil && a.agentRespOpen && a.agentRespAnchored {
-		// Permission prompt renders directly inside the inline agent card when open.
-		return
-	}
 	p := a.acpPermReq
 	if p == nil {
 		return
@@ -215,6 +212,18 @@ func (a *App) ensureACPClient(ctx context.Context, opts agents.SendOptions) (*ac
 			})
 		},
 		OnPermission: func(pctx context.Context, req acp.PermissionRequestParams) acp.PermissionOutcome {
+			a.acpMu.Lock()
+			mode := a.acpEffectiveMode
+			a.acpMu.Unlock()
+			if mode == "" {
+				mode = "auto"
+			}
+			if out, ok := autoAllowReadPermission(mode, req); ok {
+				diag.Log("acp_perm_auto_allow", map[string]any{"kind": req.ToolCall.Kind, "title": req.ToolCall.Title})
+				return out
+			}
+			diag.RecordACPPermPrompt()
+			diag.Log("acp_perm_prompt", map[string]any{"kind": req.ToolCall.Kind, "title": req.ToolCall.Title})
 			if screen == nil {
 				return acp.PermissionOutcome{Outcome: "cancelled"}
 			}
@@ -249,6 +258,9 @@ func (a *App) applyACPOptionsLive(opts agents.SendOptions) {
 	a.acpMu.Lock()
 	c := a.acpClient
 	sid := a.acpSessionID
+	if opts.Mode != "" {
+		a.acpEffectiveMode = opts.Mode
+	}
 	a.acpMu.Unlock()
 	if c == nil || !c.Alive() || sid == "" || a.runCtx == nil {
 		return
@@ -263,11 +275,40 @@ func (a *App) applyACPOptionsLive(opts agents.SendOptions) {
 	}()
 }
 
-func applySessionOpts(ctx context.Context, c *acp.Client, sid string, opts agents.SendOptions) {
-	if opts.Mode != "" {
-		if applied, _ := c.ApplyConfigByHint(ctx, sid, "mode", opts.Mode); !applied {
-			_ = c.SetMode(ctx, sid, opts.Mode)
+func isReadOnlyToolKind(kind string) bool {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "read", "search", "think", "fetch":
+		return true
+	}
+	return false
+}
+
+func autoAllowReadPermission(mode string, req acp.PermissionRequestParams) (acp.PermissionOutcome, bool) {
+	if !strings.EqualFold(strings.TrimSpace(mode), "auto") || !isReadOnlyToolKind(req.ToolCall.Kind) {
+		return acp.PermissionOutcome{}, false
+	}
+	for _, o := range req.Options {
+		if o.Kind == "allow_once" {
+			return acp.PermissionOutcome{Outcome: "selected", OptionID: o.OptionID}, true
 		}
+	}
+	for _, o := range req.Options {
+		if strings.HasPrefix(o.Kind, "allow") {
+			return acp.PermissionOutcome{Outcome: "selected", OptionID: o.OptionID}, true
+		}
+	}
+	return acp.PermissionOutcome{}, false
+}
+
+func applySessionOpts(ctx context.Context, c *acp.Client, sid string, opts agents.SendOptions) {
+	mode := opts.Mode
+	if mode == "" {
+		// Match the amber "auto" status bar default so agy acp doesn't stay in "default" mode
+		// and prompt for permission on safe read-only inspection.
+		mode = "auto"
+	}
+	if applied, _ := c.ApplyConfigByHint(ctx, sid, "mode", mode); !applied {
+		_ = c.SetMode(ctx, sid, mode)
 	}
 	if opts.Effort != "" {
 		if applied, _ := c.ApplyConfigByHint(ctx, sid, "effort", opts.Effort); !applied {
@@ -291,6 +332,7 @@ func (a *App) sendAGYAsync(reqCtx context.Context, gen uint64, target agents.Ses
 	a.acpActiveGen = gen
 	a.acpMu.Unlock()
 	a.wg.Add(1)
+	diag.RecordACPTurn()
 	go func() {
 		defer a.wg.Done()
 		body, err, usedACP := a.runAGYTurnACP(reqCtx, gen, target, payload, sendOpts, repoDir)
@@ -299,10 +341,14 @@ func (a *App) sendAGYAsync(reqCtx context.Context, gen uint64, target agents.Ses
 				return
 			}
 			acpErr := err
+			diag.Log("acp_fallback", map[string]any{"err": fmt.Sprint(acpErr), "payloadBytes": len(payload)})
 			body, err = agents.SendCapturing(reqCtx, target, payload, sendOpts)
 			if err != nil && acpErr != nil {
 				err = fmt.Errorf("acp: %v; fallback: %w", acpErr, err)
 			}
+		}
+		if err != nil {
+			diag.RecordACPError(err)
 		}
 		if reqCtx.Err() != nil {
 			return
@@ -349,6 +395,10 @@ func (a *App) runAGYTurnACP(ctx context.Context, gen uint64, target agents.Sessi
 	a.acpMu.Lock()
 	a.acpSessionID = sid
 	a.acpActiveGen = gen
+	a.acpEffectiveMode = opts.Mode
+	if a.acpEffectiveMode == "" {
+		a.acpEffectiveMode = "auto"
+	}
 	a.acpMu.Unlock()
 
 	applySessionOpts(ctx, c, sid, opts)
@@ -388,6 +438,7 @@ func (a *App) handleACPStreamEvent(e *acpStreamEvent) {
 	}
 	switch ev.Kind {
 	case acp.UpdateThought:
+		diag.RecordACPChunk()
 		a.agentRespThought += ev.Text
 		if len(a.agentRespThought) > 2000 {
 			a.agentRespThought = a.agentRespThought[len(a.agentRespThought)-2000:]
@@ -397,6 +448,7 @@ func (a *App) handleACPStreamEvent(e *acpStreamEvent) {
 			a.syncInlineAgentLayout(a.diffPaneWidth())
 		}
 	case acp.UpdateToolCall:
+		diag.RecordACPToolCall()
 		a.upsertToolCall(ev.ToolCallID, ev.ToolTitle, ev.ToolStatus)
 		label := strings.TrimSpace(ev.ToolTitle)
 		if label != "" {
@@ -411,6 +463,7 @@ func (a *App) handleACPStreamEvent(e *acpStreamEvent) {
 			a.syncInlineAgentLayout(a.diffPaneWidth())
 		}
 	case acp.UpdateText:
+		diag.RecordACPChunk()
 		a.agentRespStreamBuf += ev.Text
 		if strings.TrimSpace(a.agentRespStreamBase) != "" {
 			a.agentRespBody = a.agentRespStreamBase + "\n\n---\n\n" + a.agentRespStreamBuf

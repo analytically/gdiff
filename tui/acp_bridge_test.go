@@ -57,6 +57,10 @@ func TestHelperTUIACPServer(t *testing.T) {
 					},
 				},
 			})
+		case "session/set_mode":
+			_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": env.ID, "result": map[string]any{}})
+		case "session/set_config_option":
+			_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": env.ID, "result": map[string]any{}})
 		case "session/prompt":
 			_ = enc.Encode(map[string]any{
 				"jsonrpc": "2.0",
@@ -226,5 +230,27 @@ func TestACPBridgeStreamingCommandsAndPermissionBar(t *testing.T) {
 	}
 	if app.acpPermReq != nil {
 		t.Fatal("expected acpPermReq cleared after selection")
+	}
+
+	// Read-only tool kinds auto-allow only in auto mode; execute/edit/empty still prompt.
+	readReq := acp.PermissionRequestParams{
+		ToolCall: acp.PermissionToolCall{Title: "Read file", Kind: "read"},
+		Options: []acp.PermissionOption{
+			{OptionID: "allow_once", Name: "Allow once", Kind: "allow_once"},
+			{OptionID: "reject_once", Name: "Reject once", Kind: "reject_once"},
+		},
+	}
+	if out, ok := autoAllowReadPermission("auto", readReq); !ok || out.Outcome != "selected" || out.OptionID != "allow_once" {
+		t.Fatalf("expected read tool auto-allowed in auto mode, got out=%+v ok=%v", out, ok)
+	}
+	if _, ok := autoAllowReadPermission("plan", readReq); ok {
+		t.Fatal("did not expect read tool auto-allowed in plan mode")
+	}
+	for _, kind := range []string{"execute", "edit", "delete", ""} {
+		req := readReq
+		req.ToolCall.Kind = kind
+		if _, ok := autoAllowReadPermission("auto", req); ok {
+			t.Fatalf("did not expect tool kind %q auto-allowed", kind)
+		}
 	}
 }

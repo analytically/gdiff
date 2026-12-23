@@ -315,7 +315,8 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 			title += " (" + strings.Join(metaParts, ", ") + ")"
 		}
 		anchor := a.captureAgentRespAnchor()
-		anchored := anchor.filePath != ""
+		anchored := anchor.filePath != "" && !a.pendingAgentDocked
+		a.pendingAgentDocked = false
 		if anchored {
 			if _, ok := a.pathIndex[anchor.filePath]; !ok {
 				anchored = false

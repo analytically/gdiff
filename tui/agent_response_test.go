@@ -37,12 +37,12 @@ func TestAgentResponseOverlayRendersMarkdownAndActionButtons(t *testing.T) {
 			t.Fatalf("expected action button %q in overlay:\n%s", want, frame)
 		}
 	}
-	if len(app.agentRespBtns) != 4 {
-		t.Fatalf("expected 4 clickable action buttons, got %d", len(app.agentRespBtns))
+	if len(app.agentRespBtns) != 5 {
+		t.Fatalf("expected 5 clickable buttons (header × + 4 bottom actions), got %d", len(app.agentRespBtns))
 	}
 
-	// Clicking "Esc Close" closes the overlay.
-	closeBtn := app.agentRespBtns[3]
+	// Clicking "Esc Close" closes the drawer.
+	closeBtn := app.agentRespBtns[4]
 	app.handleMouse(tcell.NewEventMouse(closeBtn.startX+1, closeBtn.y, tcell.Button1, tcell.ModNone))
 	if app.agentRespOpen {
 		t.Fatal("expected clicking Close button to close overlay")
@@ -61,29 +61,48 @@ func TestAgentResponseWheelPassthroughAndAnchorTracking(t *testing.T) {
 	})
 	app.screen = sim
 	app.width, app.height = 110, 28
+	baseBodyH := app.bodyH()
 	app.agentRespOpen = true
 	app.agentRespBody = strings.Repeat("line\n", 40)
-	app.agentRespAnchorY = 10
-	app.agentRespLastScrollY = 0
 	app.render()
 
-	bx, by, _, _ := app.agentRespBox[0], app.agentRespBox[1], app.agentRespBox[2], app.agentRespBox[3]
-	// Wheel inside card scrolls card body.
-	if !app.handleAgentResponseMouse(tcell.NewEventMouse(bx+2, by+4, tcell.WheelDown, tcell.ModNone)) {
-		t.Fatal("expected wheel inside inline card to be consumed")
+	bx, by, bw, bh := app.agentRespBox[0], app.agentRespBox[1], app.agentRespBox[2], app.agentRespBox[3]
+	promptTop := app.height - 1 - app.commitPromptBarHeight()
+	if bx != 0 || bw != 110 || by+bh != promptTop {
+		t.Fatalf("expected full-width docked drawer directly above prompt bar (top=%d), got box=%v", promptTop, app.agentRespBox)
+	}
+	if app.bodyH() != baseBodyH-bh {
+		t.Fatalf("expected diff bodyH shrunk by drawer height (%d->%d), got %d", baseBodyH, baseBodyH-bh, app.bodyH())
+	}
+	if !strings.Contains(readSimRow(sim, by, 110), "↕") {
+		t.Fatalf("expected '↕' drag handle on docked drawer top border, got %q", readSimRow(sim, by, 110))
+	}
+	// Wheel inside drawer scrolls drawer body.
+	if !app.handleAgentResponseMouse(tcell.NewEventMouse(bx+2, by+3, tcell.WheelDown, tcell.ModNone)) {
+		t.Fatal("expected wheel inside docked drawer to be consumed")
 	}
 	if app.agentRespScroll == 0 {
-		t.Fatal("expected agentRespScroll to advance on wheel down inside card")
+		t.Fatal("expected agentRespScroll to advance on wheel down inside drawer")
 	}
-	// Wheel outside card returns false so diff pane scrolls normally.
-	if app.handleAgentResponseMouse(tcell.NewEventMouse(0, 0, tcell.WheelDown, tcell.ModNone)) {
-		t.Fatal("expected wheel outside inline card to pass through")
+	// Wheel above drawer returns false so diff pane scrolls normally.
+	if app.handleAgentResponseMouse(tcell.NewEventMouse(bx+2, 2, tcell.WheelDown, tcell.ModNone)) {
+		t.Fatal("expected wheel above docked drawer to pass through")
 	}
-	// Anchor shifts smoothly with diff scroll.
+	// Dragging top border resizes drawer height cleanly.
+	app.handleMouse(tcell.NewEventMouse(bx+20, by, tcell.Button1, tcell.ModNone))
+	if !app.draggingAgentDrawer {
+		t.Fatal("expected mouse down on top border to start draggingAgentDrawer")
+	}
+	app.handleMouse(tcell.NewEventMouse(bx+20, by-3, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(bx+20, by-3, tcell.ButtonNone, tcell.ModNone))
+	if app.draggingAgentDrawer || app.agentDrawerCustomH != bh+3 {
+		t.Fatalf("expected drawer resized to %d after drag, got dragging=%v customH=%d", bh+3, app.draggingAgentDrawer, app.agentDrawerCustomH)
+	}
+	// Diff scrolling leaves the docked drawer anchored above the prompt bar.
 	app.scrollY = 3
 	app.render()
-	if app.agentRespAnchorY != 7 {
-		t.Fatalf("expected agentRespAnchorY shifted 10->7 after scrollY=+3, got %d", app.agentRespAnchorY)
+	if app.agentRespBox[1]+app.agentRespBox[3] != promptTop {
+		t.Fatalf("expected docked drawer pinned above prompt bar after diff scroll, got %v", app.agentRespBox)
 	}
 }
 
