@@ -67,7 +67,7 @@ func isHeredocDelimChar(b byte) bool {
 
 // inferHeredocEmbedFile picks an embedded synthetic filename from the heredoc delimiter
 // or opener command/redirect (e.g. `cat <<'C'` -> "heredoc.c", `> out.py` -> "heredoc.py").
-func inferHeredocEmbedFile(openerLine, delim string) string {
+func inferHeredocEmbedFile(openerLine, delim string, opIdx int) string {
 	switch strings.ToUpper(delim) {
 	case "C", "ANSI_C", "SRC_C":
 		return "heredoc.c"
@@ -105,46 +105,83 @@ func inferHeredocEmbedFile(openerLine, delim string) string {
 		return "heredoc.md"
 	}
 
-	// Check redirect target extension (e.g. `cat <<'EOF' > "$tmp/test.c"`).
-	if gt := strings.IndexByte(openerLine, '>'); gt >= 0 {
-		rest := strings.TrimSpace(openerLine[gt+1:])
+	// Scan all `>` redirects (skipping fd dups like `2>&1` and `2>/dev/null` when
+	// followed by a real target like `> "$tmp/test.c"`).
+	search := openerLine
+	for {
+		gt := strings.IndexByte(search, '>')
+		if gt < 0 {
+			break
+		}
+		rest := search[gt+1:]
+		if strings.HasPrefix(rest, "&") {
+			search = rest[1:]
+			continue
+		}
 		rest = strings.TrimLeft(rest, ">")
 		rest = strings.TrimSpace(rest)
-		if rest != "" {
-			tok := rest
-			if tok[0] == '"' || tok[0] == '\'' {
-				q := tok[0]
-				if end := strings.IndexByte(tok[1:], q); end >= 0 {
-					tok = tok[1 : 1+end]
-				}
-			} else if sp := strings.IndexAny(tok, " \t;|)&"); sp >= 0 {
-				tok = tok[:sp]
-			}
-			ext := strings.ToLower(filepath.Ext(tok))
-			switch ext {
-			case ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".cu", ".cuh",
-				".go", ".py", ".js", ".ts", ".rs", ".sh", ".bash",
-				".json", ".yaml", ".yml", ".toml", ".sql", ".html", ".xml", ".css", ".md":
-				return "heredoc" + ext
-			}
+		if rest == "" {
+			break
 		}
+		tok := rest
+		advance := 0
+		if tok[0] == '"' || tok[0] == '\'' {
+			q := tok[0]
+			if end := strings.IndexByte(tok[1:], q); end >= 0 {
+				tok = tok[1 : 1+end]
+				advance = end + 2
+			}
+		} else if sp := strings.IndexAny(tok, " \t;|)&"); sp >= 0 {
+			tok = tok[:sp]
+			advance = sp
+		} else {
+			advance = len(tok)
+		}
+		ext := strings.ToLower(filepath.Ext(tok))
+		switch ext {
+		case ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".cu", ".cuh",
+			".go", ".py", ".js", ".ts", ".rs", ".sh", ".bash",
+			".json", ".yaml", ".yml", ".toml", ".sql", ".html", ".xml", ".css", ".md":
+			return "heredoc" + ext
+		}
+		if advance <= 0 || advance >= len(rest) {
+			break
+		}
+		search = rest[advance:]
 	}
 
-	// Check command hints (e.g. `python3 - <<'EOF'`, `node - <<EOF`, `gcc -x c - <<EOF`).
-	low := strings.ToLower(openerLine)
-	switch {
-	case strings.Contains(low, "python3") || strings.Contains(low, "python "):
-		return "heredoc.py"
-	case strings.Contains(low, "node ") || strings.Contains(low, "node\t"):
-		return "heredoc.js"
-	case strings.Contains(low, "gcc -x c++") || strings.Contains(low, "g++ -x c++") || strings.Contains(low, "clang++ -x c++"):
-		return "heredoc.cpp"
-	case strings.Contains(low, "gcc -x c") || strings.Contains(low, "clang -x c") || strings.Contains(low, "cc -x c"):
-		return "heredoc.c"
-	case strings.Contains(low, "psql ") || strings.Contains(low, "sqlite3 "):
-		return "heredoc.sql"
-	case strings.Contains(low, "bash ") || strings.Contains(low, "sh -s"):
-		return "heredoc.sh"
+	// Match command hints strictly against the command prefix before `<<`
+	// (never against redirect targets or trailing `#` comments).
+	prefix := openerLine
+	if opIdx >= 0 && opIdx <= len(openerLine) {
+		prefix = openerLine[:opIdx]
+	}
+	fields := strings.Fields(strings.ToLower(prefix))
+	for i, f := range fields {
+		base := strings.ToLower(filepath.Base(f))
+		switch base {
+		case "python", "python3":
+			return "heredoc.py"
+		case "node":
+			return "heredoc.js"
+		case "psql", "sqlite3":
+			return "heredoc.sql"
+		case "bash":
+			return "heredoc.sh"
+		case "sh":
+			if i+1 < len(fields) && fields[i+1] == "-s" {
+				return "heredoc.sh"
+			}
+		case "gcc", "clang", "cc", "g++", "clang++":
+			if i+2 < len(fields) && fields[i+1] == "-x" {
+				switch fields[i+2] {
+				case "c++", "cpp":
+					return "heredoc.cpp"
+				case "c":
+					return "heredoc.c"
+				}
+			}
+		}
 	}
 	return ""
 }
@@ -259,7 +296,7 @@ func parseShellHeredocOpener(line string) (shellHeredocSpec, bool) {
 		return shellHeredocSpec{
 			delim:     delim,
 			stripTabs: stripTabs,
-			embedFile: inferHeredocEmbedFile(line, delim),
+			embedFile: inferHeredocEmbedFile(line, delim, i),
 		}, true
 	}
 	return shellHeredocSpec{}, false

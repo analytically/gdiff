@@ -103,7 +103,32 @@ func TestShellHeredocEmbeddedCAndFallbackString(t *testing.T) {
 		t.Fatalf("expected redirect to .py to highlight heredoc as Python, got %+v", pySp)
 	}
 
-	// 5) Here-strings (`<<<`) and comments with `<<` do NOT open a heredoc.
+	// 5) Multiple redirects skip `2>/dev/null` / `2>&1` and still infer `.py` / `.c`.
+	_, multiPySt := h.LineState("gen.sh", `cat <<'EOF' 2>/dev/null > "$tmp/check.py"`, StateNormal)
+	multiPySp, _ := h.LineState("gen.sh", "def bar(): return 2", multiPySt)
+	var sawMultiDef bool
+	for _, sp := range multiPySp {
+		if "def bar(): return 2"[sp.Start:sp.End] == "def" && sp.FG == pal.Keyword {
+			sawMultiDef = true
+		}
+	}
+	if !sawMultiDef {
+		t.Fatalf("expected second redirect .py after 2>/dev/null to highlight as Python, got %+v", multiPySp)
+	}
+
+	// 6) Command keywords inside redirect filenames or trailing comments do NOT false-infer language.
+	for _, plain := range []string{
+		`cat <<'EOF' > /tmp/python3_notes.txt`,
+		`cat <<'EOF' # see node docs`,
+	} {
+		_, pst := h.LineState("gen.sh", plain, StateNormal)
+		psp, _ := h.LineState("gen.sh", "def not_python():", pst)
+		if len(psp) != 1 || psp[0].FG != pal.String {
+			t.Fatalf("expected %q to fall back to plain String heredoc, got %+v", plain, psp)
+		}
+	}
+
+	// 7) Here-strings (`<<<`) and comments with `<<` do NOT open a heredoc.
 	for _, non := range []string{
 		`grep foo <<< "$var"`,
 		`# cat <<'EOF'`,
