@@ -292,6 +292,7 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 		a.agentRespAnchored = anchored
 		a.agentRespAnchor = anchor
 		a.agentRespTitle = title
+		a.agentRespExtractedTitle = ""
 		a.agentRespBody = ""
 		a.agentRespScroll = 0
 		a.agentRespLastScrollY = a.scrollY

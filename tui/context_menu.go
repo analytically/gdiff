@@ -85,7 +85,7 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 					Label:  "Explain code",
 					Effort: "low",
 					Inline: true,
-					Prompt: "Explain concisely what this code does, why it matters, and any subtle risks.",
+					Prompt: "Start with a single line: `Title: <4-7 word summary of what this code does>`. Then explain concisely what this code does, why it matters, and any subtle risks.",
 				}
 				for _, p := range config.Load(a.opts.RepoDir).EffectiveReviewPresets() {
 					if strings.EqualFold(p.ID, "explain") {

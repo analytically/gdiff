@@ -298,3 +298,52 @@ func TestInlineAgentFileHeaderAnchorAndCollapse(t *testing.T) {
 		t.Fatalf("expected inline card hidden when file collapsed:\n%s", collapsedFrame)
 	}
 }
+
+func TestExtractAgentTitleAndAccentHeadings(t *testing.T) {
+	title, rest := extractAgentTitle("Title: CUDA port of V centroid kernel\n\n### What changed\nAdded wrapper.")
+	if title != "CUDA port of V centroid kernel" || !strings.HasPrefix(rest, "### What changed") {
+		t.Fatalf("unexpected Title: extraction: title=%q rest=%q", title, rest)
+	}
+	title2, rest2 := extractAgentTitle("# Fix retry backoff\n\nDetails here.")
+	if title2 != "Fix retry backoff" || rest2 != "Details here." {
+		t.Fatalf("unexpected # extraction: title=%q rest=%q", title2, rest2)
+	}
+	// Generic section heading is NOT consumed as a card title.
+	if t3, _ := extractAgentTitle("# What changed\n\nDetails."); t3 != "" {
+		t.Fatalf("did not expect generic heading consumed as title, got %q", t3)
+	}
+
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(100, 16)
+
+	app := New(changeset.Options{Mode: changeset.ModeUnified, Theme: "github-dark-default"})
+	app.screen = sim
+	app.width, app.height = 100, 16
+	app.agentRespTitle = "agy (low)"
+	app.agentRespExtractedTitle = title
+	app.agentRespBody = rest
+	app.agentRespOpen = true
+	app.agentRespAnchored = true
+	app.agentRespAnchor = inlineAgentAnchor{filePath: "a.go", isFileHeader: true}
+
+	lines := app.renderAgentMarkdownLines("### What changed\n**Why it matters**\nBody text.", 80)
+	if len(lines) < 3 {
+		t.Fatalf("expected 3 styled lines, got %d", len(lines))
+	}
+	if len(lines[0].spans) == 0 || lines[0].spans[0].FG != app.theme.Accent {
+		t.Fatalf("expected heading 'What changed' colored Accent %v, got %+v", app.theme.Accent, lines[0].spans)
+	}
+	if len(lines[1].spans) == 0 || lines[1].spans[0].FG != app.theme.Accent {
+		t.Fatalf("expected standalone bold 'Why it matters' colored Accent %v, got %+v", app.theme.Accent, lines[1].spans)
+	}
+
+	app.drawInlineAgentRow(0, 0, 100, 0)
+	hdr := readSimScreen(sim, 100, 1)
+	if !strings.Contains(hdr, "CUDA port of V centroid kernel") || !strings.Contains(hdr, "agy (low)") {
+		t.Fatalf("expected extracted title and model metadata in inline card header, got %q", hdr)
+	}
+}

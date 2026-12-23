@@ -293,6 +293,8 @@ func (a *App) closeAgentResponse() {
 	wasLoading := a.agentRespLoading
 	title := a.agentRespTitle
 	a.cancelAgentResponse()
+	a.agentRespTitle = ""
+	a.agentRespExtractedTitle = ""
 	a.agentRespOpen = false
 	a.agentRespAnchored = false
 	a.agentRespAnchor = inlineAgentAnchor{}
@@ -369,6 +371,62 @@ func (a *App) agentResponseStyledLines(innerW int) []styledRespLine {
 	return a.renderAgentMarkdownLines(a.agentRespBody, innerW)
 }
 
+// extractAgentTitle strips an optional leading "Title: ..." (or short "# ...") line
+// from an agent response so the inline card can display it in the header bar.
+func extractAgentTitle(body string) (title, rest string) {
+	norm := strings.ReplaceAll(body, "\r\n", "\n")
+	lines := strings.Split(norm, "\n")
+	first := 0
+	for first < len(lines) && strings.TrimSpace(lines[first]) == "" {
+		first++
+	}
+	if first >= len(lines) {
+		return "", body
+	}
+	trimmed := strings.TrimSpace(lines[first])
+	low := strings.ToLower(trimmed)
+	var cand string
+	switch {
+	case strings.HasPrefix(low, "title:"):
+		cand = strings.TrimSpace(trimmed[len("title:"):])
+	case strings.HasPrefix(low, "**title:**"):
+		cand = strings.TrimSpace(trimmed[len("**title:**"):])
+	case strings.HasPrefix(trimmed, "# ") && len(trimmed) <= 72:
+		c := strings.TrimSpace(trimmed[2:])
+		cl := strings.ToLower(c)
+		if cl != "what changed" && cl != "summary" && cl != "overview" && cl != "why it matters" {
+			cand = c
+		}
+	}
+	cand = strings.Trim(cand, "`\"'*")
+	if cand == "" || len([]rune(cand)) > 72 {
+		return "", body
+	}
+	next := first + 1
+	for next < len(lines) && strings.TrimSpace(lines[next]) == "" {
+		next++
+	}
+	if next >= len(lines) {
+		return "", body
+	}
+	return cand, strings.Join(lines[next:], "\n")
+}
+
+func isMarkdownHeadingLine(s string) bool {
+	tr := strings.TrimSpace(s)
+	if tr == "" {
+		return false
+	}
+	if tr[0] == '#' {
+		i := 0
+		for i < len(tr) && i < 6 && tr[i] == '#' {
+			i++
+		}
+		return i > 0 && i < len(tr) && (tr[i] == ' ' || tr[i] == '\t')
+	}
+	return len(tr) >= 5 && strings.HasPrefix(tr, "**") && strings.HasSuffix(tr, "**") && strings.Count(tr, "**") == 2
+}
+
 func (a *App) renderAgentMarkdownLines(body string, innerW int) []styledRespLine {
 	if innerW < 10 {
 		innerW = 10
@@ -378,13 +436,23 @@ func (a *App) renderAgentMarkdownLines(body string, innerW int) []styledRespLine
 	pal := paletteFromTheme(a.theme)
 	rendered := renderMarkdownStream(rawLines, pal, a.hl)
 	out := make([]styledRespLine, 0, len(rendered))
-	for _, rl := range rendered {
+	for i, rl := range rendered {
 		if rl.text == "" {
 			out = append(out, styledRespLine{text: ""})
 			continue
 		}
+		spans := rl.spans
+		// Use calm Accent blue for section headings inside the inline card instead of coral Keyword/Type.
+		if i < len(rawLines) && isMarkdownHeadingLine(rawLines[i]) && len(spans) > 0 {
+			cp := make([]highlight.Span, len(spans))
+			copy(cp, spans)
+			for si := range cp {
+				cp[si].FG = a.theme.Accent
+			}
+			spans = cp
+		}
 		if textDisplayWidth(rl.text) <= innerW {
-			out = append(out, styledRespLine{text: rl.text, spans: rl.spans})
+			out = append(out, styledRespLine{text: rl.text, spans: spans})
 			continue
 		}
 		// Wrap long lines cleanly while keeping short styled lines intact.
@@ -427,15 +495,12 @@ func (a *App) drawInlineAgentRow(x, y, w, inlineRow int) {
 			a.screen.SetContent(cx+c, y, '─', nil, borderSt)
 		}
 		a.screen.SetContent(cx+cardW-1, y, '╮', nil, borderSt)
-		title := a.agentRespTitle
-		if title == "" {
-			title = "agent"
-		}
-		header := " ✦ " + title + " "
-		if a.agentRespLoading {
-			header = " ✦ " + title + " · thinking… "
+		meta := a.agentRespTitle
+		if meta == "" {
+			meta = "agent"
 		}
 		closeX := cx + cardW - 5
+		limitX := cx + cardW - 2
 		if closeX > cx+6 {
 			lbl := " ✕ "
 			sx := drawText(a.screen, closeX, y, cx+cardW-1, lbl, bg.Foreground(a.theme.Muted))
@@ -445,9 +510,21 @@ func (a *App) drawInlineAgentRow(x, y, w, inlineRow int) {
 				endX:   sx,
 				key:    'q',
 			})
-			drawTextEllipRight(a.screen, cx+2, y, closeX-1, header, accentSt)
+			limitX = closeX - 1
+		}
+		if a.agentRespExtractedTitle != "" && !a.agentRespLoading {
+			hx := drawTextEllipRight(a.screen, cx+2, y, limitX, " ✦ "+a.agentRespExtractedTitle, accentSt)
+			if limitX-hx > textDisplayWidth(meta)+4 {
+				drawTextEllipRight(a.screen, hx, y, limitX, " · "+meta+" ", bg.Foreground(a.theme.Muted))
+			} else {
+				drawText(a.screen, hx, y, limitX, " ", accentSt)
+			}
 		} else {
-			drawTextEllipRight(a.screen, cx+2, y, cx+cardW-2, header, accentSt)
+			header := " ✦ " + meta + " "
+			if a.agentRespLoading {
+				header = " ✦ " + meta + " · thinking… "
+			}
+			drawTextEllipRight(a.screen, cx+2, y, limitX, header, accentSt)
 		}
 
 	case inlineRow == totalH-1:
