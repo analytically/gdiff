@@ -342,7 +342,7 @@ func TestExtractAgentTitleAndAccentHeadings(t *testing.T) {
 		t.Fatalf("expected standalone bold 'Why it matters' colored Accent %v, got %+v", app.theme.Accent, lines[1].spans)
 	}
 
-	app.drawInlineAgentRow(0, 0, 100, 0)
+	app.drawInlineAgentRow(0, 0, 100, "", 0)
 	hdr := readSimScreen(sim, 100, 1)
 	if !strings.Contains(hdr, "CUDA port of V centroid kernel") || !strings.Contains(hdr, "agy (low)") {
 		t.Fatalf("expected extracted title and model metadata in inline card header, got %q", hdr)
@@ -384,5 +384,81 @@ func TestNewCommitArrivalKeepsActiveCommitAndInlineCardAnchored(t *testing.T) {
 	app.syncInlineAgentLayout(90)
 	if app.slots[0].inlineBlock.hunkIdx != 1 || app.slots[0].inlineBlock.lineIdx != 10 {
 		t.Fatalf("expected inline card anchor preserved while unloaded, got %+v", app.slots[0].inlineBlock)
+	}
+}
+
+func TestPersistedAgentCardsAlwaysShowAndCollapse(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	repo := t.TempDir()
+
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(110, 26)
+
+	app := New(changeset.Options{RepoDir: repo, Mode: changeset.ModeUnified, Theme: "github-dark-default"})
+	app.screen = sim
+	app.width, app.height = 110, 26
+	app.commitHash = "abc123"
+	e := changeset.FileEntry{Index: 0, Path: "a.go", Status: changeset.StatusModified, Added: 2}
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, diff.ParseSingleFile([]byte("diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1,2 +1,4 @@\n line1\n+line2\n+line3\n line4\n"), e))
+
+	id1 := app.upsertPersistedAgentCard(inlineAgentAnchor{filePath: "a.go", side: "new", lineNum: 2, commitHash: "abc123"}, "agy (low)", "First card", "Body one.")
+	id2 := app.upsertPersistedAgentCard(inlineAgentAnchor{filePath: "a.go", side: "new", lineNum: 3, commitHash: "abc123"}, "agy (low)", "Second card", "Body two.")
+
+	// Fresh App instance loads both persisted cards automatically and displays both.
+	app2 := New(changeset.Options{RepoDir: repo, Mode: changeset.ModeUnified, Theme: "github-dark-default"})
+	app2.screen = sim
+	app2.width, app2.height = 110, 26
+	app2.commitHash = "abc123"
+	app2.applyEntries([]changeset.FileEntry{e})
+	app2.onPatchLoaded(0, diff.ParseSingleFile([]byte("diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1,2 +1,4 @@\n line1\n+line2\n+line3\n line4\n"), e))
+	app2.loadPersistedAgentCards()
+	app2.render()
+
+	frame := readSimScreen(sim, 110, 26)
+	for _, want := range []string{"First card", "Body one.", "Second card", "Body two."} {
+		if !strings.Contains(frame, want) {
+			t.Fatalf("expected %q in rendered persisted cards:\n%s", want, frame)
+		}
+	}
+
+	// Collapse first card -> body hides, 1-row pill remains, state persisted to disk.
+	app2.togglePersistedAgentCard(id1)
+	app2.render()
+	collapsed := readSimScreen(sim, 110, 26)
+	if strings.Contains(collapsed, "Body one.") || !strings.Contains(collapsed, "▸ ✦ First card") || !strings.Contains(collapsed, "Body two.") {
+		t.Fatalf("expected first card collapsed and second expanded:\n%s", collapsed)
+	}
+	if !app2.persistedCardByID(id1).Collapsed {
+		t.Fatal("expected first card Collapsed=true")
+	}
+
+	// Switching commits hides commit abc123's cards; switching back shows them again.
+	app2.commitHash = "other"
+	app2.render()
+	otherFrame := readSimScreen(sim, 110, 26)
+	if strings.Contains(otherFrame, "Second card") {
+		t.Fatalf("did not expect abc123 card on different commit:\n%s", otherFrame)
+	}
+	app2.commitHash = "abc123"
+	app2.render()
+	if !strings.Contains(readSimScreen(sim, 110, 26), "Second card") {
+		t.Fatal("expected persisted card restored when switching back to abc123")
+	}
+
+	// Deleting second card removes it permanently from memory and disk.
+	app2.deletePersistedAgentCard(id2)
+	app2.render()
+	if strings.Contains(readSimScreen(sim, 110, 26), "Second card") {
+		t.Fatal("expected deleted card gone from view")
+	}
+	app3 := New(changeset.Options{RepoDir: repo})
+	app3.loadPersistedAgentCards()
+	if len(app3.persistedAgentCards) != 1 || app3.persistedAgentCards[0].ID != id1 || !app3.persistedAgentCards[0].Collapsed {
+		t.Fatalf("expected only collapsed card %s persisted on disk, got %+v", id1, app3.persistedAgentCards)
 	}
 }

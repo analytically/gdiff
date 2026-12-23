@@ -239,6 +239,8 @@ type App struct {
 	agentRespLastScrollY    int
 	agentRespBox            [4]int
 	agentRespBtns           []agentRespBtnHit
+	persistedAgentCards     []persistedAgentCard
+	persistedCardLinesCache map[string]cachedCardLines
 	agentRespCtx            agentRespContext
 	agentRespCacheBody      string
 	agentRespCacheLoading   bool
@@ -442,6 +444,7 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 	}()
 
 	a.applyEntries(entries)
+	a.loadPersistedAgentCards()
 	a.notes = loadAgentContextNotes(a.opts.AgentContextPath)
 	if !a.opts.NoCoverage {
 		covPath := a.opts.CoveragePath
@@ -747,7 +750,12 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 							a.agentRespBody = e.body
 						}
 					}
-					a.statusMsg = e.title + " replied"
+					if a.agentRespAnchored && a.agentRespAnchor.filePath != "" {
+						a.upsertPersistedAgentCard(a.agentRespAnchor, e.title, a.agentRespExtractedTitle, a.agentRespBody)
+						// Card is now persisted and always shown; clear active transient state.
+						a.agentRespOpen = false
+					}
+					a.statusMsg = e.title + " replied (saved)"
 				}
 				if a.agentRespAnchored {
 					a.syncInlineAgentLayout(a.diffPaneWidth())
@@ -1034,6 +1042,7 @@ func (a *App) onIndexRefreshed(entries []changeset.FileEntry) {
 		localOffset = a.scrollY - (a.streamCommitHeaderHeight() + a.layout.offsets[cur])
 	}
 	a.applyEntries(entries)
+	a.loadPersistedAgentCards()
 	a.scrollX = prevScrollX
 	a.sidebarCursor = prevSidebarCursor
 	a.sidebarScroll = prevSidebarScroll
@@ -2353,7 +2362,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			return
 		}
 	}
-	if a.agentRespOpen {
+	if a.agentRespOpen || len(a.agentRespBtns) > 0 {
 		if a.handleAgentResponseMouse(ev) {
 			return
 		}

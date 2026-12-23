@@ -257,7 +257,7 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 	a.fileActionHits = a.fileActionHits[:0]
 	a.fileBarHits = a.fileBarHits[:0]
 	a.blameHits = a.blameHits[:0]
-	if a.agentRespAnchored {
+	if a.agentRespAnchored || !a.agentRespOpen {
 		a.agentRespBtns = a.agentRespBtns[:0]
 	}
 	pngPreviewShown := false
@@ -379,7 +379,7 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 			drawn++
 
 		case rowInlineAgent:
-			a.drawInlineAgentRow(x, y+drawn, w, sr.lineIdx)
+			a.drawInlineAgentRow(x, y+drawn, w, sr.cardID, sr.lineIdx)
 			drawn++
 
 		case rowUnifiedLine:

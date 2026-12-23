@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -27,6 +28,8 @@ type agentRespBtnHit struct {
 	startX int
 	endX   int
 	key    rune
+	cardID string
+	action string // "" | "toggle" | "delete" | "deeper" | "add" | "copy"
 }
 
 type agentRespContext struct {
@@ -193,8 +196,9 @@ func (a *App) clearInlineAgentBlocks() {
 	split := a.currentSplit()
 	cleared := false
 	for i := range a.slots {
-		if a.slots[i].inlineBlock.active {
+		if a.slots[i].inlineBlock.active || len(a.slots[i].inlineBlocks) > 0 {
 			a.slots[i].inlineBlock = inlineAgentBlock{}
+			a.slots[i].inlineBlocks = nil
 			if i < len(a.layout.offsets) {
 				a.layout.updateFile(a.slots, i, split, a.opts.HunkHeaders)
 			}
@@ -238,49 +242,91 @@ func (a *App) inlineCardBounds(x, w int) (cx, cardW, innerW int) {
 }
 
 func (a *App) syncInlineAgentLayout(paneW int) {
-	if !a.agentRespOpen || !a.agentRespAnchored {
-		a.clearInlineAgentBlocks()
-		return
-	}
-	if a.agentRespAnchor.commitHash != "" && a.agentRespAnchor.commitHash != a.commitHash {
-		a.clearInlineAgentBlocks()
-		return
-	}
-	idx, ok := a.pathIndex[a.agentRespAnchor.filePath]
-	if !ok || idx < 0 || idx >= len(a.slots) {
-		a.clearInlineAgentBlocks()
-		return
-	}
-	slot := &a.slots[idx]
-	// Don't jump a line-anchored card up to the file header while its patch is still loading.
-	if !a.agentRespAnchor.isFileHeader && a.agentRespAnchor.lineNum > 0 && (slot.diff == nil || !slot.diff.Loaded) {
-		return
-	}
-	_, _, innerW := a.inlineCardBounds(0, paneW)
-	lines := a.agentResponseStyledLinesCached(innerW)
-	wantH := len(lines) + 2 // compact: 1 header border + body lines + 1 bottom action border
 	split := a.currentSplit()
-	fileSplit := splitForFile(slot, split, a.layout.smart)
-	hunkIdx, lineIdx, _ := resolveInlineAnchorInSlot(slot, fileSplit, a.agentRespAnchor)
-	want := inlineAgentBlock{
-		active:  true,
-		hunkIdx: hunkIdx,
-		lineIdx: lineIdx,
-		height:  wantH,
+	_, _, innerW := a.inlineCardBounds(0, paneW)
+
+	// Collect persisted cards for the active commit keyed by file slot index.
+	perSlot := make(map[int][]inlineAgentBlock)
+	for i := range a.persistedAgentCards {
+		c := &a.persistedAgentCards[i]
+		if c.CommitHash != a.commitHash {
+			continue
+		}
+		idx, ok := a.pathIndex[c.FilePath]
+		if !ok || idx < 0 || idx >= len(a.slots) {
+			continue
+		}
+		slot := &a.slots[idx]
+		fileSplit := splitForFile(slot, split, a.layout.smart)
+		if !c.IsHeader && c.LineNum > 0 && (slot.diff == nil || !slot.diff.Loaded) {
+			// Preserve existing anchor while reloading so cards never jump to the file header.
+			for _, prev := range slot.inlineBlocks {
+				if prev.cardID == c.ID {
+					perSlot[idx] = append(perSlot[idx], prev)
+					break
+				}
+			}
+			continue
+		}
+		hunkIdx, lineIdx, _ := resolveInlineAnchorInSlot(slot, fileSplit, c.anchor())
+		wantH := 1
+		if !c.Collapsed {
+			wantH = len(a.persistedCardStyledLinesCached(c, innerW)) + 2
+		}
+		perSlot[idx] = append(perSlot[idx], inlineAgentBlock{
+			active:  true,
+			hunkIdx: hunkIdx,
+			lineIdx: lineIdx,
+			height:  wantH,
+			cardID:  c.ID,
+		})
 	}
-	if a.agentRespInlineSlot >= 0 && a.agentRespInlineSlot != idx && a.agentRespInlineSlot < len(a.slots) {
-		if a.slots[a.agentRespInlineSlot].inlineBlock.active {
-			a.slots[a.agentRespInlineSlot].inlineBlock = inlineAgentBlock{}
-			if a.agentRespInlineSlot < len(a.layout.offsets) {
-				a.layout.updateFile(a.slots, a.agentRespInlineSlot, split, a.opts.HunkHeaders)
+
+	// Include the live transient request card when active and matching this commit.
+	if a.agentRespOpen && a.agentRespAnchored &&
+		(a.agentRespAnchor.commitHash == "" || a.agentRespAnchor.commitHash == a.commitHash) {
+		if idx, ok := a.pathIndex[a.agentRespAnchor.filePath]; ok && idx >= 0 && idx < len(a.slots) {
+			slot := &a.slots[idx]
+			if !a.agentRespAnchor.isFileHeader && a.agentRespAnchor.lineNum > 0 && (slot.diff == nil || !slot.diff.Loaded) {
+				// Preserve existing single-slot block while reloading (existing behavior).
+				if slot.inlineBlock.active {
+					a.agentRespInlineSlot = idx
+					return
+				}
+			} else {
+				lines := a.agentResponseStyledLinesCached(innerW)
+				wantH := len(lines) + 2
+				fileSplit := splitForFile(slot, split, a.layout.smart)
+				hunkIdx, lineIdx, _ := resolveInlineAnchorInSlot(slot, fileSplit, a.agentRespAnchor)
+				want := inlineAgentBlock{
+					active:  true,
+					hunkIdx: hunkIdx,
+					lineIdx: lineIdx,
+					height:  wantH,
+					cardID:  liveAgentCardID,
+				}
+				perSlot[idx] = append(perSlot[idx], want)
+				a.agentRespInlineSlot = idx
 			}
 		}
 	}
-	a.agentRespInlineSlot = idx
-	if a.slots[idx].inlineBlock != want {
-		a.slots[idx].inlineBlock = want
-		if idx < len(a.layout.offsets) {
-			a.layout.updateFile(a.slots, idx, split, a.opts.HunkHeaders)
+
+	for i := range a.slots {
+		want := perSlot[i]
+		// If a test directly populated slot.inlineBlock without persisted/live state, preserve it.
+		if len(want) == 0 && len(a.slots[i].inlineBlocks) == 0 && a.slots[i].inlineBlock.active {
+			continue
+		}
+		if !equalInlineBlocks(a.slots[i].inlineBlocks, want) {
+			a.slots[i].inlineBlocks = want
+			if len(want) == 1 {
+				a.slots[i].inlineBlock = want[0]
+			} else if len(want) == 0 {
+				a.slots[i].inlineBlock = inlineAgentBlock{}
+			}
+			if i < len(a.layout.offsets) {
+				a.layout.updateFile(a.slots, i, split, a.opts.HunkHeaders)
+			}
 		}
 	}
 }
@@ -468,7 +514,7 @@ func (a *App) renderAgentMarkdownLines(body string, innerW int) []styledRespLine
 	return out
 }
 
-func (a *App) drawInlineAgentRow(x, y, w, inlineRow int) {
+func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 	if w <= 0 {
 		return
 	}
@@ -480,10 +526,24 @@ func (a *App) drawInlineAgentRow(x, y, w, inlineRow int) {
 	if cardW < 8 {
 		return
 	}
-	lines := a.agentResponseStyledLinesCached(innerW)
-	totalH := len(lines) + 2
-	if inlineRow < 0 || inlineRow >= totalH {
-		return
+	card := a.persistedCardByID(cardID)
+	var lines []styledRespLine
+	var meta, extractedTitle string
+	loading := false
+	collapsed := false
+	if card != nil {
+		lines = a.persistedCardStyledLinesCached(card, innerW)
+		meta = card.Meta
+		extractedTitle = card.Title
+		collapsed = card.Collapsed
+	} else {
+		lines = a.agentResponseStyledLinesCached(innerW)
+		meta = a.agentRespTitle
+		extractedTitle = a.agentRespExtractedTitle
+		loading = a.agentRespLoading
+	}
+	if meta == "" {
+		meta = "agent"
 	}
 
 	cardBG := a.surface(a.theme.InfoBG)
@@ -492,44 +552,103 @@ func (a *App) drawInlineAgentRow(x, y, w, inlineRow int) {
 	accentSt := bg.Foreground(a.theme.Accent).Bold(true)
 	fillRow(a.screen, cx, y, cardW, bg)
 
-	switch {
-	case inlineRow == 0:
-		// Top rounded border with inline title and clickable close glyph.
+	// Collapsed persisted card: crisp single-row expandable pill.
+	if collapsed && card != nil {
+		if inlineRow != 0 {
+			return
+		}
 		a.screen.SetContent(cx, y, '╭', nil, borderSt)
 		for c := 1; c < cardW-1; c++ {
 			a.screen.SetContent(cx+c, y, '─', nil, borderSt)
 		}
 		a.screen.SetContent(cx+cardW-1, y, '╮', nil, borderSt)
-		meta := a.agentRespTitle
-		if meta == "" {
-			meta = "agent"
+		closeX := cx + cardW - 5
+		limitX := cx + cardW - 2
+		if closeX > cx+6 {
+			sx := drawText(a.screen, closeX, y, cx+cardW-1, " ✕ ", bg.Foreground(a.theme.Muted))
+			a.agentRespBtns = append(a.agentRespBtns, agentRespBtnHit{
+				y: y, startX: closeX, endX: sx, key: 'q', cardID: card.ID, action: "delete",
+			})
+			limitX = closeX - 1
 		}
+		label := " ▸ ✦ "
+		if extractedTitle != "" {
+			label += extractedTitle
+		} else {
+			label += meta
+		}
+		hx := drawTextEllipRight(a.screen, cx+2, y, limitX, label, accentSt)
+		suffix := fmt.Sprintf(" · %s · %d lines ", meta, len(lines))
+		if extractedTitle == "" {
+			suffix = fmt.Sprintf(" · %d lines ", len(lines))
+		}
+		if limitX-hx > textDisplayWidth(suffix) {
+			drawTextEllipRight(a.screen, hx, y, limitX, suffix, bg.Foreground(a.theme.Muted))
+		} else {
+			drawText(a.screen, hx, y, limitX, " ", accentSt)
+		}
+		a.agentRespBtns = append(a.agentRespBtns, agentRespBtnHit{
+			y: y, startX: cx, endX: limitX, key: 't', cardID: card.ID, action: "toggle",
+		})
+		return
+	}
+
+	totalH := len(lines) + 2
+	if inlineRow < 0 || inlineRow >= totalH {
+		return
+	}
+
+	switch {
+	case inlineRow == 0:
+		// Top rounded border with inline title, collapse toggle, and clickable delete/close glyph.
+		a.screen.SetContent(cx, y, '╭', nil, borderSt)
+		for c := 1; c < cardW-1; c++ {
+			a.screen.SetContent(cx+c, y, '─', nil, borderSt)
+		}
+		a.screen.SetContent(cx+cardW-1, y, '╮', nil, borderSt)
 		closeX := cx + cardW - 5
 		limitX := cx + cardW - 2
 		if closeX > cx+6 {
 			lbl := " ✕ "
 			sx := drawText(a.screen, closeX, y, cx+cardW-1, lbl, bg.Foreground(a.theme.Muted))
+			delAction := ""
+			cid := ""
+			if card != nil {
+				delAction = "delete"
+				cid = card.ID
+			}
 			a.agentRespBtns = append(a.agentRespBtns, agentRespBtnHit{
 				y:      y,
 				startX: closeX,
 				endX:   sx,
 				key:    'q',
+				cardID: cid,
+				action: delAction,
 			})
 			limitX = closeX - 1
 		}
-		if a.agentRespExtractedTitle != "" && !a.agentRespLoading {
-			hx := drawTextEllipRight(a.screen, cx+2, y, limitX, " ✦ "+a.agentRespExtractedTitle, accentSt)
+		caret := ""
+		if card != nil {
+			caret = "▾ "
+		}
+		if extractedTitle != "" && !loading {
+			hx := drawTextEllipRight(a.screen, cx+2, y, limitX, " "+caret+"✦ "+extractedTitle, accentSt)
 			if limitX-hx > textDisplayWidth(meta)+4 {
 				drawTextEllipRight(a.screen, hx, y, limitX, " · "+meta+" ", bg.Foreground(a.theme.Muted))
 			} else {
 				drawText(a.screen, hx, y, limitX, " ", accentSt)
 			}
 		} else {
-			header := " ✦ " + meta + " "
-			if a.agentRespLoading {
+			header := " " + caret + "✦ " + meta + " "
+			if loading {
 				header = " ✦ " + meta + " · thinking… "
 			}
 			drawTextEllipRight(a.screen, cx+2, y, limitX, header, accentSt)
+		}
+		if card != nil {
+			a.agentRespBtns = append(a.agentRespBtns, agentRespBtnHit{
+				y: y, startX: cx, endX: limitX, key: 't', cardID: card.ID, action: "toggle",
+			})
 		}
 
 	case inlineRow == totalH-1:
@@ -540,29 +659,34 @@ func (a *App) drawInlineAgentRow(x, y, w, inlineRow int) {
 		}
 		a.screen.SetContent(cx+cardW-1, y, '╯', nil, borderSt)
 		btnSt := tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.HeaderFG)
-		var btns []struct {
-			key   rune
-			label string
+		type btnSpec struct {
+			key    rune
+			action string
+			label  string
 		}
-		if a.agentRespLoading {
-			btns = []struct {
-				key   rune
-				label string
-			}{
-				{'q', " Cancel "},
+		var btns []btnSpec
+		if loading {
+			btns = []btnSpec{{'q', "", " Cancel "}}
+		} else if card != nil {
+			btns = []btnSpec{
+				{'d', "deeper", " Deeper "},
+				{'a', "add", " Add to source "},
+				{'y', "copy", " Copy "},
+				{'t', "toggle", " Collapse "},
 			}
 		} else {
-			btns = []struct {
-				key   rune
-				label string
-			}{
-				{'d', " Deeper "},
-				{'a', " Add to source "},
-				{'y', " Copy "},
-				{'q', " Close "},
+			btns = []btnSpec{
+				{'d', "", " Deeper "},
+				{'a', "", " Add to source "},
+				{'y', "", " Copy "},
+				{'q', "", " Close "},
 			}
 		}
 		bx := cx + 2
+		cid := ""
+		if card != nil {
+			cid = card.ID
+		}
 		for i, b := range btns {
 			if i > 0 {
 				bx++
@@ -577,6 +701,8 @@ func (a *App) drawInlineAgentRow(x, y, w, inlineRow int) {
 				startX: startX,
 				endX:   bx,
 				key:    b.key,
+				cardID: cid,
+				action: b.action,
 			})
 		}
 
@@ -823,15 +949,51 @@ func (a *App) handleAgentResponseKey(ev *tcell.EventKey) bool {
 	return false
 }
 
+func (a *App) handleAgentCardButton(bh agentRespBtnHit) {
+	if bh.cardID == "" || bh.action == "" {
+		a.handleAgentResponseAction(bh.key)
+		return
+	}
+	switch bh.action {
+	case "toggle":
+		a.togglePersistedAgentCard(bh.cardID)
+	case "delete":
+		a.deletePersistedAgentCard(bh.cardID)
+	case "copy":
+		if c := a.persistedCardByID(bh.cardID); c != nil {
+			_ = copyToClipboard(c.Body)
+			a.statusMsg = "copied agent response"
+		}
+	case "deeper":
+		if c := a.persistedCardByID(bh.cardID); c != nil {
+			a.agentRespAnchor = c.anchor()
+			a.agentRespAnchored = true
+			a.agentRespTitle = c.Meta
+			a.agentRespExtractedTitle = c.Title
+			a.agentRespBody = c.Body
+			a.agentRespOpen = true
+			a.handleAgentResponseAction('d')
+		}
+	case "add":
+		if c := a.persistedCardByID(bh.cardID); c != nil {
+			a.agentRespBody = c.Body
+			a.agentRespAnchor = c.anchor()
+			a.handleAgentResponseAction('a')
+		}
+	default:
+		a.handleAgentResponseAction(bh.key)
+	}
+}
+
 func (a *App) handleAgentResponseMouse(ev *tcell.EventMouse) bool {
 	mx, my := ev.Position()
 	btns := ev.Buttons()
-	if a.agentRespAnchored {
+	if a.agentRespAnchored || !a.agentRespOpen {
 		// Truly inline in the diff stream: never swallow wheel events or diff clicks.
 		if btns&tcell.Button1 != 0 {
 			for _, bh := range a.agentRespBtns {
 				if bh.y == my && mx >= bh.startX && mx < bh.endX {
-					a.handleAgentResponseAction(bh.key)
+					a.handleAgentCardButton(bh)
 					return true
 				}
 			}

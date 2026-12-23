@@ -60,8 +60,9 @@ type fileSlot struct {
 	structuralDiff    *changeset.FileDiff
 	structuralReady   bool
 	structuralLoading bool
-	// Optional truly-inline agent explanation block embedded directly in the diff stream.
-	inlineBlock inlineAgentBlock
+	// Inline agent explanation blocks embedded directly in the diff stream.
+	inlineBlock  inlineAgentBlock
+	inlineBlocks []inlineAgentBlock
 }
 
 type inlineAgentBlock struct {
@@ -69,6 +70,37 @@ type inlineAgentBlock struct {
 	hunkIdx int // -1 = directly after file header; >= 0 = after lineIdx inside hunkIdx
 	lineIdx int
 	height  int
+	cardID  string
+}
+
+func (s *fileSlot) effectiveInlineBlocks() []inlineAgentBlock {
+	if len(s.inlineBlocks) > 0 {
+		return s.inlineBlocks
+	}
+	if s.inlineBlock.active && s.inlineBlock.height > 0 {
+		return []inlineAgentBlock{s.inlineBlock}
+	}
+	return nil
+}
+
+func (s *fileSlot) inlineHeaderHeight() int {
+	h := 0
+	for _, b := range s.effectiveInlineBlocks() {
+		if b.active && b.hunkIdx == -1 && b.height > 0 {
+			h += b.height
+		}
+	}
+	return h
+}
+
+func (s *fileSlot) inlineHunkHeight(hi int) int {
+	h := 0
+	for _, b := range s.effectiveInlineBlocks() {
+		if b.active && b.hunkIdx == hi && b.height > 0 {
+			h += b.height
+		}
+	}
+	return h
 }
 
 func (s *fileSlot) getWordDiff(hunkIdx, rowIdx int, row changeset.SplitRow, hunkLines []changeset.DiffLine, mdRendered bool, pal highlight.Palette) wordPair {
@@ -248,6 +280,7 @@ type streamRow struct {
 	gapExpanded bool
 	message     string
 	hunkHeader  string // optional inline @@ header merged into a collapsed gap bar
+	cardID      string // optional persisted inline agent card ID
 }
 
 // hunkHasInlineGap reports whether hunk hi is preceded by a positive line gap
@@ -326,10 +359,7 @@ func computeFileRows(slot *fileSlot, split bool, hunkHeaders bool, fileGap, hunk
 	}
 	fd := slot.diff
 	isAST := slot.structuralReady && slot.structuralDiff != nil && fd == slot.structuralDiff
-	headerBlock := 0
-	if slot.inlineBlock.active && slot.inlineBlock.hunkIdx == -1 && slot.inlineBlock.height > 0 {
-		headerBlock = slot.inlineBlock.height
-	}
+	headerBlock := slot.inlineHeaderHeight()
 	if fd.LoadErr != nil || fd.Skipped || fd.Binary || len(fd.Hunks) == 0 {
 		slot.hunkOffsets = nil
 		return 1 + headerBlock + 1 + fileGap // header + optional inline block + message + gap
@@ -369,9 +399,7 @@ func computeFileRows(slot *fileSlot, split bool, hunkHeaders bool, fileGap, hunk
 		} else {
 			rows += len(fd.Hunks[hi].Lines)
 		}
-		if slot.inlineBlock.active && slot.inlineBlock.hunkIdx == hi && slot.inlineBlock.height > 0 {
-			rows += slot.inlineBlock.height
-		}
+		rows += slot.inlineHunkHeight(hi)
 	}
 	slot.hunkOffsets = offsets
 	if len(fd.Hunks) > 0 && slot.totalLines > 0 && !isAST {
@@ -398,12 +426,18 @@ func resolveStreamRow(slot *fileSlot, fileIdx, localRow int, split, hunkHeaders 
 	if localRow == 0 {
 		return streamRow{kind: rowFileHeader, fileIdx: fileIdx}
 	}
-	headerBlock := 0
-	if slot.inlineBlock.active && slot.inlineBlock.hunkIdx == -1 && slot.inlineBlock.height > 0 {
-		headerBlock = slot.inlineBlock.height
-	}
+	headerBlock := slot.inlineHeaderHeight()
 	if headerBlock > 0 && localRow >= 1 && localRow <= headerBlock {
-		return streamRow{kind: rowInlineAgent, fileIdx: fileIdx, hunkIdx: -1, lineIdx: localRow - 1}
+		off := localRow - 1
+		for _, b := range slot.effectiveInlineBlocks() {
+			if !b.active || b.hunkIdx != -1 || b.height <= 0 {
+				continue
+			}
+			if off < b.height {
+				return streamRow{kind: rowInlineAgent, fileIdx: fileIdx, hunkIdx: -1, lineIdx: off, cardID: b.cardID}
+			}
+			off -= b.height
+		}
 	}
 	if localRow >= slot.rowCount-fileGap {
 		return streamRow{kind: rowFileGap, fileIdx: fileIdx}
@@ -479,9 +513,7 @@ func resolveStreamRow(slot *fileSlot, fileIdx, localRow int, split, hunkHeaders 
 		if split {
 			hunkBodyLen = len(prev.SplitRows)
 		}
-		if slot.inlineBlock.active && slot.inlineBlock.hunkIdx == hi && slot.inlineBlock.height > 0 {
-			hunkBodyLen += slot.inlineBlock.height
-		}
+		hunkBodyLen += slot.inlineHunkHeight(hi)
 		hunkEnd := slot.hunkOffsets[hi] + hunkBodyLen
 		if hunkHeaders && !hunkHasInlineGap(slot, hi) {
 			hunkEnd++
@@ -548,20 +580,27 @@ func resolveStreamRow(slot *fileSlot, fileIdx, localRow int, split, hunkHeaders 
 	if split {
 		hunkLen = len(fd.Hunks[hi].SplitRows)
 	}
-	if hunkLen > 0 && slot.inlineBlock.active && slot.inlineBlock.hunkIdx == hi && slot.inlineBlock.height > 0 {
-		anchor := slot.inlineBlock.lineIdx
-		if anchor < 0 {
-			anchor = 0
+	if hunkLen > 0 {
+		shift := 0
+		for _, b := range slot.effectiveInlineBlocks() {
+			if !b.active || b.hunkIdx != hi || b.height <= 0 {
+				continue
+			}
+			anchor := b.lineIdx + shift
+			if anchor < 0 {
+				anchor = 0
+			}
+			if anchor >= hunkLen+shift {
+				anchor = hunkLen + shift - 1
+			}
+			if inner > anchor && inner <= anchor+b.height {
+				return streamRow{kind: rowInlineAgent, fileIdx: fileIdx, hunkIdx: hi, lineIdx: inner - (anchor + 1), cardID: b.cardID}
+			}
+			if inner > anchor {
+				shift += b.height
+			}
 		}
-		if anchor >= hunkLen {
-			anchor = hunkLen - 1
-		}
-		if inner > anchor && inner <= anchor+slot.inlineBlock.height {
-			return streamRow{kind: rowInlineAgent, fileIdx: fileIdx, hunkIdx: hi, lineIdx: inner - (anchor + 1)}
-		}
-		if inner > anchor+slot.inlineBlock.height {
-			inner -= slot.inlineBlock.height
-		}
+		inner -= shift
 	}
 	if split {
 		if inner >= 0 && inner < len(fd.Hunks[hi].SplitRows) {
@@ -580,9 +619,7 @@ func resolveStreamRow(slot *fileSlot, fileIdx, localRow int, split, hunkHeaders 
 		if split {
 			hunkBodyLen = len(last.SplitRows)
 		}
-		if slot.inlineBlock.active && slot.inlineBlock.hunkIdx == hi && slot.inlineBlock.height > 0 {
-			hunkBodyLen += slot.inlineBlock.height
-		}
+		hunkBodyLen += slot.inlineHunkHeight(hi)
 		afterHunk := slot.hunkOffsets[hi] + hunkBodyLen
 		if hunkHeaders && !hunkHasInlineGap(slot, hi) {
 			afterHunk++

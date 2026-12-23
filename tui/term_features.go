@@ -396,6 +396,12 @@ func (a *App) cursorShapeAt(mx, my int, btns tcell.ButtonMask) string {
 		return mouseCursorDefault
 	}
 
+	// Pointer cursor over inline agent card controls (toggle, delete, copy, deeper, add).
+	for _, bh := range a.agentRespBtns {
+		if bh.y == my && mx >= bh.startX && mx < bh.endX {
+			return mouseCursorPointer
+		}
+	}
 	// Right diff pane.
 	for _, lh := range a.linkHits {
 		if lh.y == my && mx >= lh.startX && mx < lh.endX {
