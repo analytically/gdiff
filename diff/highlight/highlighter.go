@@ -300,8 +300,8 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 		lex, lCached := h.extLexerCache[lexKey]
 		if !lCached {
 			matchName := filePath
-			if ext == ".pascal" {
-				matchName = "file.pas"
+			if alias := chromaMatchAlias(ext); alias != "" {
+				matchName = alias
 			}
 			lex = lexers.Match(matchName)
 			if lex != nil {
@@ -377,6 +377,27 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 	}
 	fc.lines[text] = spans
 	return spans, StateNormal
+}
+
+func chromaMatchAlias(ext string) string {
+	switch ext {
+	case ".pascal":
+		return "file.pas"
+	case ".props", ".targets", ".xaml", ".slnx":
+		return "file.xml"
+	case ".gitconfig":
+		return "file.ini"
+	case ".nimble":
+		return "file.nim"
+	case ".vy":
+		return "file.py"
+	case ".less":
+		return "file.css"
+	case ".jinja2":
+		return "file.html"
+	default:
+		return ""
+	}
 }
 
 func (h *Highlighter) resolveStyle(tt chroma.TokenType) (tcell.Color, bool, bool, bool) {

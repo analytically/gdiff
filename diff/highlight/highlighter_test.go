@@ -257,3 +257,32 @@ func TestMultilineLexStateAndLineLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestExtensionAliases(t *testing.T) {
+	h := New("github-dark")
+	pal := defaultPalette()
+	h.SetPalette(pal)
+
+	cases := []struct {
+		file string
+		line string
+	}{
+		{"events.ndjson", `{"foo": 17, "ok": true}`},
+		{"view.mm", `#include <stdio.h>`},
+		{"Directory.Build.props", `<PropertyGroup><Target>net8</Target></PropertyGroup>`},
+		{"build.targets", `<Project Sdk="Microsoft.NET.Sdk" />`},
+		{"ItemPage.xaml", `<Grid x:Name="Root" />`},
+		{"solution.slnx", `<Solution><Project Path="a.csproj" /></Solution>`},
+		{"config.gitconfig", `[core]`},
+		{"pkg.nimble", `version = "1.0.0"`},
+		{"crowdsale.vy", `def foo(x: uint256) -> bool:`},
+		{"theme.less", `.btn { color: #ff0000; }`},
+		{"tmpl.jinja2", `<div class="x">{{ name }}</div>`},
+		{"hello.pascal", `program Hello; begin end.`},
+	}
+	for _, tc := range cases {
+		if spans := h.Line(tc.file, tc.line); len(spans) == 0 {
+			t.Fatalf("expected non-empty highlight spans for %s (%q)", tc.file, tc.line)
+		}
+	}
+}

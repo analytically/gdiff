@@ -23,7 +23,7 @@ func detectFastLang(ext string) fastLang {
 	switch ext {
 	case ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts":
 		return langJS
-	case ".json", ".jsonc":
+	case ".json", ".jsonc", ".ndjson":
 		return langJSON
 	case ".yaml", ".yml":
 		return langYAML
@@ -38,7 +38,7 @@ func detectFastLang(ext string) fastLang {
 	case ".rs":
 		return langRust
 	case ".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx",
-		".cu", ".cuh", ".cl", ".metal", ".glsl", ".vert", ".frag", ".comp":
+		".mm", ".cu", ".cuh", ".cl", ".metal", ".glsl", ".vert", ".frag", ".comp":
 		return langC
 	case ".s", ".asm", ".nasm":
 		return langAsm

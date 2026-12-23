@@ -1401,7 +1401,7 @@ func isMultilineLexFile(path string) bool {
 	case ".go", ".rs",
 		".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts",
 		".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx",
-		".cu", ".cuh", ".cl", ".metal", ".glsl", ".vert", ".frag", ".comp":
+		".mm", ".cu", ".cuh", ".cl", ".metal", ".glsl", ".vert", ".frag", ".comp":
 		return true
 	}
 	return false
