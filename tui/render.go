@@ -515,6 +515,17 @@ func (a *App) drawFileBar(x, y, w int, slot *fileSlot) {
 	}
 	covText, covFG := a.formatFileCovBadge(slot)
 	proofText, proofFG := a.formatFileProofBadge(slot)
+	if a.opts.Structural && !slot.entry.Binary && diff.SupportsStructuralDiff(slot.entry.Path) {
+		if slot.structuralLoading {
+			if proofText == "" {
+				proofText, proofFG = "AST…", a.theme.Muted
+			}
+		} else if slot.structuralReady && slot.structuralDiff == nil {
+			if proofText == "" {
+				proofText, proofFG = "line", a.theme.Muted
+			}
+		}
+	}
 	badgeText := ""
 	covW := 0
 	if covText != "" {

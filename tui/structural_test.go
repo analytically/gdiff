@@ -80,3 +80,53 @@ func TestStructuralASTModeToggleAndRendering(t *testing.T) {
 		t.Fatalf("expected raw diff restored after disabling AST mode, got:\n%s", raw)
 	}
 }
+
+func TestASTSuppressedSkipsWordDiffAndShowsFallbackBadge(t *testing.T) {
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: false,
+		LineNumbers: true,
+		HunkHeaders: true,
+		TabWidth:    4,
+		Theme:       "github-dark-default",
+		Structural:  true,
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(110, 20)
+	app.screen = sim
+	app.width, app.height = 110, 20
+
+	// 1. ASTSuppressed must prevent fallback to ComputeWordDiff in both unified and split modes.
+	slot := &fileSlot{entry: changeset.FileEntry{Path: "a.go", Status: changeset.StatusModified}}
+	lines := []changeset.DiffLine{
+		{Kind: changeset.LineDelete, OldNum: 1, Text: "foo_bar = 1 + alpha_value", ASTSuppressed: true},
+		{Kind: changeset.LineAdd, NewNum: 1, Text: "foo_bar = 2 + alpha_value", ASTSuppressed: true},
+	}
+	if spans := slot.getUnifiedWordDiff(0, 0, lines, false, paletteFromTheme(app.theme)); len(spans) != 0 {
+		t.Fatalf("expected unified ASTSuppressed line to skip ComputeWordDiff, got %+v", spans)
+	}
+	row := changeset.SplitRow{
+		HasOld: true, OldKind: changeset.LineDelete, OldNum: 1, OldText: lines[0].Text, OldASTSuppressed: true,
+		HasNew: true, NewKind: changeset.LineAdd, NewNum: 1, NewText: lines[1].Text, NewASTSuppressed: true,
+		Paired: true,
+	}
+	wp := slot.getWordDiff(0, 0, row, lines, false, paletteFromTheme(app.theme))
+	if len(wp.oldSpans) != 0 || len(wp.newSpans) != 0 {
+		t.Fatalf("expected split ASTSuppressed row to skip ComputeWordDiff, got %+v", wp)
+	}
+
+	// 2. When Structural is on and a supported file fell back (ready=true, diff=nil), show a 'line' badge.
+	e := changeset.FileEntry{Index: 0, Path: "fallback.go", Status: changeset.StatusModified, Added: 1, Deleted: 1}
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, diff.ParseSingleFile([]byte("diff --git a/fallback.go b/fallback.go\n--- a/fallback.go\n+++ b/fallback.go\n@@ -1,1 +1,1 @@\n-var a = 1\n+var a = 2\n"), e))
+	app.onStructuralLoaded(0, changeset.FileDiff{}, false)
+	app.render()
+	rowHeader := readSimRow(sim, topBodyY, 110)
+	if !strings.Contains(rowHeader, "line") {
+		t.Fatalf("expected per-file 'line' fallback badge when AST diff fails/falls back, got %q", rowHeader)
+	}
+}

@@ -36,7 +36,7 @@ func (a *App) toggleStructural() {
 	}
 	if a.opts.Structural {
 		if diff.HasDifft() {
-			a.statusMsg = "structural AST diff: on (.go, .json, C/C++/CL via difft)"
+			a.statusMsg = "structural AST diff: on (.go, .json, +17 langs via difft)"
 		} else {
 			a.statusMsg = "structural AST diff: on (.go, .json)"
 		}

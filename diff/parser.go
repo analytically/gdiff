@@ -401,6 +401,7 @@ func BuildSplitRows(lines []changeset.DiffLine) []changeset.SplitRow {
 				r.OldNum = dl.OldNum
 				r.OldText = dl.Text
 				r.OldASTSpans = dl.ASTSpans
+				r.OldASTSuppressed = dl.ASTSuppressed
 			}
 			if k < addCount {
 				al := lines[addStart+k]
@@ -409,6 +410,7 @@ func BuildSplitRows(lines []changeset.DiffLine) []changeset.SplitRow {
 				r.NewNum = al.NewNum
 				r.NewText = al.Text
 				r.NewASTSpans = al.ASTSpans
+				r.NewASTSuppressed = al.ASTSuppressed
 			}
 			r.Paired = r.HasOld && r.HasNew
 			rows = append(rows, r)

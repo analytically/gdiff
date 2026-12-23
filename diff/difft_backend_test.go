@@ -52,6 +52,37 @@ func TestParseDifftJSON(t *testing.T) {
 	if _, ok := parseDifftJSON(entry, oldSrc, newSrc, textFallback); ok {
 		t.Fatalf("expected Text fallback to return ok=false")
 	}
+
+	// Heavily rewritten line (>=90% changed) sets ASTSuppressed=true so UI does not re-highlight via ComputeWordDiff.
+	oldRewrite := []byte("alpha beta gamma delta\n")
+	newRewrite := []byte("11111 2222 33333 44444\n")
+	fullChange := []byte(`{"language":"C","status":"changed","chunks":[[{"lhs":{"line_number":0,"changes":[{"start":0,"end":22,"highlight":"normal"}]},"rhs":{"line_number":0,"changes":[{"start":0,"end":22,"highlight":"normal"}]}}]]}`)
+	fdSup, ok := parseDifftJSON(entry, oldRewrite, newRewrite, fullChange)
+	if !ok || len(fdSup.Hunks) != 1 || len(fdSup.Hunks[0].Lines) != 2 {
+		t.Fatalf("expected 1 hunk with 2 lines, ok=%v hunks=%+v", ok, fdSup.Hunks)
+	}
+	if !fdSup.Hunks[0].Lines[0].ASTSuppressed || !fdSup.Hunks[0].Lines[1].ASTSuppressed {
+		t.Fatalf("expected ASTSuppressed=true on >=90%% rewritten lines, got %+v", fdSup.Hunks[0].Lines)
+	}
+	sr := fdSup.Hunks[0].SplitRows[0]
+	if !sr.OldASTSuppressed || !sr.NewASTSuppressed {
+		t.Fatalf("expected SplitRow ASTSuppressed propagated, got %+v", sr)
+	}
+}
+
+func TestNetBraceDepthIgnoresStringsAndComments(t *testing.T) {
+	lines := [][]byte{
+		[]byte("// unmatched opening brace {\n"),
+		[]byte("/* block comment with { { { */\n"),
+		[]byte(`const char *s = "{ { }";` + "\n"),
+		[]byte("char c = '{';\n"),
+		[]byte("void foo() {\n"),
+		[]byte("    return;\n"),
+		[]byte("}\n"),
+	}
+	if got := netBraceDepth(lines); got != 0 {
+		t.Fatalf("expected netBraceDepth=0 ignoring comments/strings/chars, got %d", got)
+	}
 }
 
 func TestDifftStructuralOpenCLAndCPP(t *testing.T) {

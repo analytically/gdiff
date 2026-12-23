@@ -422,8 +422,43 @@ func scopeCFamilyDiff(oldSrc, newSrc []byte, ext string) ([]byte, []byte, int) {
 
 func netBraceDepth(lines [][]byte) int {
 	depth := 0
+	inBlockComment := false
 	for _, ln := range lines {
-		for _, b := range ln {
+		n := len(ln)
+		for i := 0; i < n; i++ {
+			b := ln[i]
+			if inBlockComment {
+				if b == '*' && i+1 < n && ln[i+1] == '/' {
+					inBlockComment = false
+					i++
+				}
+				continue
+			}
+			if b == '/' && i+1 < n {
+				if ln[i+1] == '/' {
+					break
+				}
+				if ln[i+1] == '*' {
+					inBlockComment = true
+					i++
+					continue
+				}
+			}
+			if b == '"' || b == '\'' {
+				quote := b
+				i++
+				for i < n {
+					if ln[i] == '\\' {
+						i += 2
+						continue
+					}
+					if ln[i] == quote {
+						break
+					}
+					i++
+				}
+				continue
+			}
 			if b == '{' {
 				depth++
 			} else if b == '}' && depth > 0 {
@@ -651,14 +686,16 @@ func parseDifftJSONWithOffset(entry changeset.FileEntry, oldSrc, newSrc, raw []b
 						}
 						text := oldLines[oi]
 						var spans []changeset.Span
+						var suppressed bool
 						if dl.RHS != nil {
-							spans = convertDifftChanges(dl.LHS.Changes, text, isCL)
+							spans, suppressed = convertDifftChanges(dl.LHS.Changes, text, isCL)
 						}
 						delLines = append(delLines, changeset.DiffLine{
-							Kind:     changeset.LineDelete,
-							OldNum:   oi + 1,
-							Text:     text,
-							ASTSpans: spans,
+							Kind:          changeset.LineDelete,
+							OldNum:        oi + 1,
+							Text:          text,
+							ASTSpans:      spans,
+							ASTSuppressed: suppressed,
 						})
 						oldCnt++
 						totalDeleted++
@@ -678,14 +715,16 @@ func parseDifftJSONWithOffset(entry changeset.FileEntry, oldSrc, newSrc, raw []b
 						}
 						text := newLines[ni]
 						var spans []changeset.Span
+						var suppressed bool
 						if dl.LHS != nil {
-							spans = convertDifftChanges(dl.RHS.Changes, text, isCL)
+							spans, suppressed = convertDifftChanges(dl.RHS.Changes, text, isCL)
 						}
 						addLines = append(addLines, changeset.DiffLine{
-							Kind:     changeset.LineAdd,
-							NewNum:   ni + 1,
-							Text:     text,
-							ASTSpans: spans,
+							Kind:          changeset.LineAdd,
+							NewNum:        ni + 1,
+							Text:          text,
+							ASTSpans:      spans,
+							ASTSuppressed: suppressed,
 						})
 						newCnt++
 						totalAdded++
@@ -1046,10 +1085,11 @@ func splitDisjointChunks(chunks [][]difftLine) [][]difftLine {
 // convertDifftChanges maps difft's AST token change spans into clamped, coalesced
 // byte spans on the original line text. For OpenCL (.cl), it also bridges gaps
 // where a masked qualifier (local/global/kernel/...) sits between changed tokens.
-// Full-line spans (>=90% of trimmed text) are dropped so syntax highlighting remains readable.
-func convertDifftChanges(changes []difftChange, text string, isCL bool) []changeset.Span {
+// Full-line spans (>=90% of trimmed text) are dropped and flagged suppressed
+// so syntax highlighting remains readable without falling back to ComputeWordDiff.
+func convertDifftChanges(changes []difftChange, text string, isCL bool) ([]changeset.Span, bool) {
 	if len(changes) == 0 || len(text) == 0 {
-		return nil
+		return nil, false
 	}
 	n := len(text)
 	spans := make([]changeset.Span, 0, len(changes))
@@ -1082,7 +1122,7 @@ func convertDifftChanges(changes []difftChange, text string, isCL bool) []change
 		spans = append(spans, changeset.Span{Start: s, End: e})
 	}
 	if len(spans) == 0 {
-		return nil
+		return nil, false
 	}
 	// If spans cover almost the entire non-whitespace content, skip the solid pill
 	// so syntax colors and whitespace dots remain calm and legible.
@@ -1093,10 +1133,10 @@ func convertDifftChanges(changes []difftChange, text string, isCL bool) []change
 			covered += sp.End - sp.Start
 		}
 		if covered*10 >= trimLen*9 {
-			return nil
+			return nil, true
 		}
 	}
-	return spans
+	return spans, false
 }
 
 func onlySpacesAndOpenCLKeywords(s string) bool {

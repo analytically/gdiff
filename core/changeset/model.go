@@ -67,26 +67,29 @@ type Span struct {
 
 // DiffLine is one line in a parsed unified diff hunk.
 type DiffLine struct {
-	Kind     LineKind
-	OldNum   int
-	NewNum   int
-	Text     string
-	ASTSpans []Span // optional AST token change spans from structural diff backends (e.g. difft)
+	Kind          LineKind
+	OldNum        int
+	NewNum        int
+	Text          string
+	ASTSpans      []Span // optional AST token change spans from structural diff backends (e.g. difft)
+	ASTSuppressed bool   // true when an AST backend intentionally suppressed noisy full-line spans
 }
 
 // SplitRow pairs old and new lines for side-by-side rendering.
 type SplitRow struct {
-	HasOld      bool
-	OldKind     LineKind
-	OldNum      int
-	OldText     string
-	OldASTSpans []Span
+	HasOld           bool
+	OldKind          LineKind
+	OldNum           int
+	OldText          string
+	OldASTSpans      []Span
+	OldASTSuppressed bool
 
-	HasNew      bool
-	NewKind     LineKind
-	NewNum      int
-	NewText     string
-	NewASTSpans []Span
+	HasNew           bool
+	NewKind          LineKind
+	NewNum           int
+	NewText          string
+	NewASTSpans      []Span
+	NewASTSuppressed bool
 
 	Paired bool
 }

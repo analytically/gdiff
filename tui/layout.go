@@ -104,7 +104,7 @@ func (s *fileSlot) inlineHunkHeight(hi int) int {
 }
 
 func (s *fileSlot) getWordDiff(hunkIdx, rowIdx int, row changeset.SplitRow, hunkLines []changeset.DiffLine, mdRendered bool, pal highlight.Palette) wordPair {
-	if !mdRendered && (len(row.OldASTSpans) > 0 || len(row.NewASTSpans) > 0) {
+	if !mdRendered && (len(row.OldASTSpans) > 0 || len(row.NewASTSpans) > 0 || row.OldASTSuppressed || row.NewASTSuppressed) {
 		return wordPair{oldSpans: row.OldASTSpans, newSpans: row.NewASTSpans}
 	}
 	key := uint64(hunkIdx)<<32 | uint64(rowIdx)
@@ -177,8 +177,13 @@ func (s *fileSlot) getRenderedMDHunk(hunkIdx int, hk changeset.Hunk, themeName s
 // carries ASTSpans from a structural backend (e.g. difft), those exact AST token
 // spans take precedence so even reshaped expressions get crisp word emphasis.
 func (s *fileSlot) getUnifiedWordDiff(hunkIdx, lineIdx int, lines []changeset.DiffLine, mdRendered bool, pal highlight.Palette) []changeset.Span {
-	if !mdRendered && lineIdx >= 0 && lineIdx < len(lines) && len(lines[lineIdx].ASTSpans) > 0 {
-		return lines[lineIdx].ASTSpans
+	if !mdRendered && lineIdx >= 0 && lineIdx < len(lines) {
+		if lines[lineIdx].ASTSuppressed {
+			return nil
+		}
+		if len(lines[lineIdx].ASTSpans) > 0 {
+			return lines[lineIdx].ASTSpans
+		}
 	}
 	if s.unifiedWordDiffs == nil {
 		s.unifiedWordDiffs = make(map[int]map[int][]changeset.Span)
