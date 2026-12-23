@@ -462,3 +462,97 @@ func TestPersistedAgentCardsAlwaysShowAndCollapse(t *testing.T) {
 		t.Fatalf("expected only collapsed card %s persisted on disk, got %+v", id1, app3.persistedAgentCards)
 	}
 }
+
+func TestInlineCardReviewBugFixes(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	repo := t.TempDir()
+
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(110, 32)
+
+	app := New(changeset.Options{RepoDir: repo, Mode: changeset.ModeUnified, Theme: "github-dark-default"})
+	app.screen = sim
+	app.width, app.height = 110, 32
+	app.commitHash = "deadbeef"
+	e := changeset.FileEntry{Index: 0, Path: "a.go", Status: changeset.StatusModified, Added: 4}
+	app.applyEntries([]changeset.FileEntry{e})
+	patch := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1,1 +1,5 @@\n line1\n+line2\n+line3\n+line4\n+line5\n"
+	app.onPatchLoaded(0, diff.ParseSingleFile([]byte(patch), e))
+
+	// Bug 1: Insert card for line 4 BEFORE card for line 2.
+	app.upsertPersistedAgentCard(inlineAgentAnchor{filePath: "a.go", side: "new", lineNum: 4, commitHash: "deadbeef"}, "agy (low)", "Later card", "Later body.")
+	idEarly := app.upsertPersistedAgentCard(inlineAgentAnchor{filePath: "a.go", side: "new", lineNum: 2, commitHash: "deadbeef"}, "agy (low)", "Early card", "Early body.")
+	app.render()
+
+	blocks := app.slots[0].inlineBlocks
+	if len(blocks) != 2 {
+		t.Fatalf("expected 2 inline blocks, got %d: %+v", len(blocks), blocks)
+	}
+	if blocks[0].lineIdx >= blocks[1].lineIdx {
+		t.Fatalf("expected inlineBlocks sorted ascending by lineIdx, got %+v", blocks)
+	}
+	frame := readSimScreen(sim, 110, 32)
+	posOf := func(s string) int {
+		idx := strings.Index(frame, s)
+		if idx < 0 {
+			t.Fatalf("missing %q in frame:\n%s", s, frame)
+		}
+		return idx
+	}
+	pL2, pEarly, pL3, pL4, pLater, pL5 := posOf("line2"), posOf("Early body."), posOf("line3"), posOf("line4"), posOf("Later body."), posOf("line5")
+	if !(pL2 < pEarly && pEarly < pL3 && pL3 < pL4 && pL4 < pLater && pLater < pL5) {
+		t.Fatalf("out-of-order cards misaligned diff stream: %d %d %d %d %d %d\n%s", pL2, pEarly, pL3, pL4, pLater, pL5, frame)
+	}
+
+	// Bug 2: Live-updating a persisted card's anchor (Deeper) must not duplicate the card.
+	earlyCard := app.persistedCardByID(idEarly)
+	app.agentRespOpen = true
+	app.agentRespAnchored = true
+	app.agentRespLoading = true
+	app.agentRespAnchor = earlyCard.anchor()
+	app.agentRespTitle = earlyCard.Meta
+	app.agentRespBody = earlyCard.Body
+	app.syncInlineAgentLayout(100)
+	if len(app.slots[0].inlineBlocks) != 2 {
+		t.Fatalf("expected 2 blocks (1 live replacing early + 1 later), got %d: %+v", len(app.slots[0].inlineBlocks), app.slots[0].inlineBlocks)
+	}
+	if app.slots[0].inlineBlocks[0].cardID != liveAgentCardID {
+		t.Fatalf("expected live card to replace persisted card at same anchor, got %+v", app.slots[0].inlineBlocks)
+	}
+	app.agentRespOpen = false
+	app.agentRespLoading = false
+
+	// Bug 3: Deeper on a persisted card after restart initializes agentRespCtx instead of no-oping.
+	app.agentRespCtx = agentRespContext{}
+	app.handleAgentCardButton(agentRespBtnHit{cardID: idEarly, action: "deeper", key: 'd'})
+	if app.agentRespCtx.target.Provider == "" || !strings.Contains(app.agentRespCtx.payload, "a.go:2") {
+		t.Fatalf("expected deeper on restarted persisted card to populate context, got %+v", app.agentRespCtx)
+	}
+
+	// Bug 4: Bold-wrapped **Title: ...** extracts cleanly.
+	if title, rest := extractAgentTitle("**Title: Fix retry loop**\n\nBody text."); title != "Fix retry loop" || rest != "Body text." {
+		t.Fatalf("expected bold-wrapped Title extracted, got title=%q rest=%q", title, rest)
+	}
+
+	// Bug 4b: Heading recolor stays aligned even after a fenced code block containing '# comment'.
+	mdLines := app.renderAgentMarkdownLines("```bash\n# shell comment\n```\n### Real heading\n", 80)
+	var foundHeading bool
+	for _, ml := range mdLines {
+		if strings.Contains(ml.text, "Real heading") {
+			foundHeading = true
+			if len(ml.spans) == 0 || ml.spans[0].FG != app.theme.Accent {
+				t.Fatalf("expected 'Real heading' styled Accent after fenced block, got %+v", ml.spans)
+			}
+		}
+		if strings.Contains(ml.text, "# shell comment") && len(ml.spans) > 0 && ml.spans[0].FG == app.theme.Accent {
+			t.Fatalf("did not expect fenced '# shell comment' recolored as heading Accent: %+v", ml.spans)
+		}
+	}
+	if !foundHeading {
+		t.Fatalf("missing 'Real heading' in rendered lines: %+v", mdLines)
+	}
+}

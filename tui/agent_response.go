@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -246,10 +247,16 @@ func (a *App) syncInlineAgentLayout(paneW int) {
 	_, _, innerW := a.inlineCardBounds(0, paneW)
 
 	// Collect persisted cards for the active commit keyed by file slot index.
+	liveActive := a.agentRespOpen && a.agentRespAnchored &&
+		(a.agentRespAnchor.commitHash == "" || a.agentRespAnchor.commitHash == a.commitHash)
 	perSlot := make(map[int][]inlineAgentBlock)
 	for i := range a.persistedAgentCards {
 		c := &a.persistedAgentCards[i]
 		if c.CommitHash != a.commitHash {
+			continue
+		}
+		if liveActive && c.matchesAnchor(a.agentRespAnchor) {
+			// Replace persisted card with the live-updating card at the same anchor.
 			continue
 		}
 		idx, ok := a.pathIndex[c.FilePath]
@@ -283,8 +290,7 @@ func (a *App) syncInlineAgentLayout(paneW int) {
 	}
 
 	// Include the live transient request card when active and matching this commit.
-	if a.agentRespOpen && a.agentRespAnchored &&
-		(a.agentRespAnchor.commitHash == "" || a.agentRespAnchor.commitHash == a.commitHash) {
+	if liveActive {
 		if idx, ok := a.pathIndex[a.agentRespAnchor.filePath]; ok && idx >= 0 && idx < len(a.slots) {
 			slot := &a.slots[idx]
 			if !a.agentRespAnchor.isFileHeader && a.agentRespAnchor.lineNum > 0 && (slot.diff == nil || !slot.diff.Loaded) {
@@ -313,6 +319,14 @@ func (a *App) syncInlineAgentLayout(paneW int) {
 
 	for i := range a.slots {
 		want := perSlot[i]
+		if len(want) > 1 {
+			sort.SliceStable(want, func(a, b int) bool {
+				if want[a].hunkIdx != want[b].hunkIdx {
+					return want[a].hunkIdx < want[b].hunkIdx
+				}
+				return want[a].lineIdx < want[b].lineIdx
+			})
+		}
 		// If a test directly populated slot.inlineBlock without persisted/live state, preserve it.
 		if len(want) == 0 && len(a.slots[i].inlineBlocks) == 0 && a.slots[i].inlineBlock.active {
 			continue
@@ -435,12 +449,17 @@ func extractAgentTitle(body string) (title, rest string) {
 		return "", body
 	}
 	trimmed := strings.TrimSpace(lines[first])
-	low := strings.ToLower(trimmed)
+	// Unwrap whole-line bold (**Title: ...**) before checking Title: prefix.
+	unwrapped := trimmed
+	if strings.HasPrefix(unwrapped, "**") && strings.HasSuffix(unwrapped, "**") && len(unwrapped) > 4 {
+		unwrapped = strings.TrimSpace(unwrapped[2 : len(unwrapped)-2])
+	}
+	low := strings.ToLower(unwrapped)
 	var cand string
 	switch {
 	case strings.HasPrefix(low, "title:"):
-		cand = strings.TrimSpace(trimmed[len("title:"):])
-	case strings.HasPrefix(low, "**title:**"):
+		cand = strings.TrimSpace(unwrapped[len("title:"):])
+	case strings.HasPrefix(strings.ToLower(trimmed), "**title:**"):
 		cand = strings.TrimSpace(trimmed[len("**title:**"):])
 	case strings.HasPrefix(trimmed, "# ") && len(trimmed) <= 72:
 		c := strings.TrimSpace(trimmed[2:])
@@ -487,14 +506,22 @@ func (a *App) renderAgentMarkdownLines(body string, innerW int) []styledRespLine
 	pal := paletteFromTheme(a.theme)
 	rendered := renderMarkdownStream(rawLines, pal, a.hl)
 	out := make([]styledRespLine, 0, len(rendered))
+	inFence := false
 	for i, rl := range rendered {
+		rawTr := ""
+		if i < len(rawLines) {
+			rawTr = strings.TrimSpace(rawLines[i])
+		}
+		if strings.HasPrefix(rawTr, "```") || strings.HasPrefix(rawTr, "~~~") {
+			inFence = !inFence
+		}
 		if rl.text == "" {
 			out = append(out, styledRespLine{text: ""})
 			continue
 		}
 		spans := rl.spans
 		// Use calm Accent blue for section headings inside the inline card instead of coral Keyword/Type.
-		if i < len(rawLines) && isMarkdownHeadingLine(rawLines[i]) && len(spans) > 0 {
+		if !inFence && rawTr != "" && isMarkdownHeadingLine(rawTr) && len(spans) > 0 {
 			cp := make([]highlight.Span, len(spans))
 			copy(cp, spans)
 			for si := range cp {
@@ -972,6 +999,31 @@ func (a *App) handleAgentCardButton(bh agentRespBtnHit) {
 			a.agentRespExtractedTitle = c.Title
 			a.agentRespBody = c.Body
 			a.agentRespOpen = true
+			if a.agentRespCtx.target.Provider == "" {
+				prov := agents.ProviderAGY
+				effort := "low"
+				metaLow := strings.ToLower(c.Meta)
+				if strings.Contains(metaLow, "claude") {
+					prov = agents.ProviderClaude
+				} else if strings.Contains(metaLow, "codex") {
+					prov = agents.ProviderCodex
+				}
+				if strings.Contains(metaLow, "(high)") {
+					effort = "high"
+				} else if strings.Contains(metaLow, "(medium)") {
+					effort = "medium"
+				}
+				loc := c.FilePath
+				if c.LineNum > 0 {
+					loc = fmt.Sprintf("%s:%d", c.FilePath, c.LineNum)
+				}
+				a.agentRespCtx = agentRespContext{
+					target:  agents.Session{Provider: prov, CWD: a.opts.RepoDir},
+					payload: fmt.Sprintf("Location: %s", loc),
+					opts:    agents.SendOptions{Effort: effort},
+					title:   c.Meta,
+				}
+			}
 			a.handleAgentResponseAction('d')
 		}
 	case "add":

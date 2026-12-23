@@ -1042,7 +1042,6 @@ func (a *App) onIndexRefreshed(entries []changeset.FileEntry) {
 		localOffset = a.scrollY - (a.streamCommitHeaderHeight() + a.layout.offsets[cur])
 	}
 	a.applyEntries(entries)
-	a.loadPersistedAgentCards()
 	a.scrollX = prevScrollX
 	a.sidebarCursor = prevSidebarCursor
 	a.sidebarScroll = prevSidebarScroll
