@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -371,5 +372,114 @@ func TestDoubleCtrlCAndShiftQQuit(t *testing.T) {
 	// Shift+Q ('Q') quits immediately alongside 'q'.
 	if quit := app.handleKey(ctx, tcell.NewEventKey(tcell.KeyRune, 'Q', tcell.ModNone)); !quit {
 		t.Fatal("expected Shift+Q ('Q') to quit")
+	}
+}
+
+func TestPgUpPgDnFollowsTabFocus(t *testing.T) {
+	app := New(changeset.Options{
+		Theme:       "github-dark-default",
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		LineNumbers: true,
+	})
+	app.width, app.height = 120, 20
+	ctx := t.Context()
+
+	// Seed enough files and diff lines to page both panes.
+	entries := make([]changeset.FileEntry, 30)
+	for i := range entries {
+		entries[i] = changeset.FileEntry{Index: i, Path: fmt.Sprintf("pkg/file_%02d.go", i), Status: changeset.StatusModified, Added: 1}
+	}
+	app.applyEntries(entries)
+	lines := make([]changeset.DiffLine, 80)
+	for i := range lines {
+		lines[i] = changeset.DiffLine{Kind: changeset.LineContext, OldNum: i + 1, NewNum: i + 1, Text: fmt.Sprintf("line %d", i)}
+	}
+	app.onPatchLoaded(0, changeset.FileDiff{
+		Entry:  entries[0],
+		Loaded: true,
+		Hunks:  []changeset.Hunk{{Header: "@@ -1,80 +1,80 @@", OldStart: 1, OldCount: 80, NewStart: 1, NewCount: 80, Lines: lines}},
+	})
+
+	// 1. Tab focuses files sidebar: PgDn/PgUp page sidebarCursor without scrolling diff.
+	app.syncSidebarToActive()
+	startCursor := app.sidebarCursor
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone))
+	if !app.focusSidebar {
+		t.Fatal("expected Tab to focus sidebar")
+	}
+	fileStep := max(1, app.sidebarPanelH())
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyPgDn, 0, tcell.ModNone))
+	if app.sidebarCursor != startCursor+fileStep {
+		t.Fatalf("files PgDn expected sidebarCursor=%d, got %d", startCursor+fileStep, app.sidebarCursor)
+	}
+	if app.diffTargetY() != 0 {
+		t.Fatalf("files PgDn must not scroll diff pane, got diffTargetY=%d", app.diffTargetY())
+	}
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyPgUp, 0, tcell.ModNone))
+	if app.sidebarCursor != startCursor {
+		t.Fatalf("files PgUp expected sidebarCursor=%d, got %d", startCursor, app.sidebarCursor)
+	}
+
+	// 2. Tab returns focus to diff pane: PgDn/PgUp scroll diff and leave sidebarCursor on active file.
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone))
+	if app.focusSidebar {
+		t.Fatal("expected second Tab to focus diff pane")
+	}
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyPgDn, 0, tcell.ModNone))
+	if app.sidebarCursor != startCursor {
+		t.Fatalf("diff PgDn expected sidebarCursor=%d, got %d", startCursor, app.sidebarCursor)
+	}
+	if app.diffTargetY() <= 0 {
+		t.Fatalf("diff PgDn expected diffTargetY > 0, got %d", app.diffTargetY())
+	}
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyPgUp, 0, tcell.ModNone))
+	if app.diffTargetY() != 0 {
+		t.Fatalf("diff PgUp expected diffTargetY=0, got %d", app.diffTargetY())
+	}
+
+	// 3. Commits sidebar focused: PgDn/PgUp page commitsCursor, Shift+PgDn extends commit range.
+	app.commits = make([]git.CommitMeta, 12)
+	for i := range app.commits {
+		app.commits[i] = git.CommitMeta{
+			Hash:    fmt.Sprintf("%040d", i),
+			Short:   fmt.Sprintf("%07d", i),
+			Day:     "Dec 23, 2026",
+			Subject: fmt.Sprintf("commit %d", i),
+		}
+	}
+	app.showCommitsSidebar = true
+	app.commitFilterDirty = true
+	app.commitsCursor = 0
+	app.focusSidebar = true
+	commitStep := max(1, app.commitsCardViewportH()/commitCardHeight)
+
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyPgDn, 0, tcell.ModNone))
+	if app.commitsCursor != commitStep {
+		t.Fatalf("commits PgDn expected commitsCursor=%d, got %d", commitStep, app.commitsCursor)
+	}
+	if app.diffTargetY() != 0 {
+		t.Fatalf("commits PgDn must not scroll diff pane, got diffTargetY=%d", app.diffTargetY())
+	}
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyPgUp, 0, tcell.ModNone))
+	if app.commitsCursor != 0 {
+		t.Fatalf("commits PgUp expected commitsCursor=0, got %d", app.commitsCursor)
+	}
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyPgDn, 0, tcell.ModShift))
+	if app.commitsRangeAnchor != 0 || app.commitsCursor != commitStep {
+		t.Fatalf("commits Shift+PgDn expected anchor=0 cursor=%d, got anchor=%d cursor=%d", commitStep, app.commitsRangeAnchor, app.commitsCursor)
+	}
+
+	// 4. Tab in commits mode returns focus to diff pane: PgDn leaves commitsCursor put.
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone))
+	if app.focusSidebar {
+		t.Fatal("expected Tab to unfocus commits sidebar")
+	}
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyPgDn, 0, tcell.ModNone))
+	if app.commitsCursor != commitStep {
+		t.Fatalf("diff PgDn in commits mode must not move commitsCursor, got %d", app.commitsCursor)
+	}
+	if app.diffTargetY() <= 0 {
+		t.Fatalf("diff PgDn in commits mode expected diffTargetY > 0, got %d", app.diffTargetY())
 	}
 }

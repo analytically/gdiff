@@ -1979,40 +1979,14 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 		}
 	case tcell.KeyUp:
 		if a.focusSidebar {
-			if a.showCommitsSidebar {
-				if ev.Modifiers()&tcell.ModShift != 0 {
-					if a.commitsRangeAnchor < 0 {
-						a.commitsRangeAnchor = a.commitsCursor
-					}
-					a.moveCommitsCursor(-1)
-				} else {
-					a.clearCommitRange()
-					a.moveCommitsCursor(-1)
-					a.selectCommitWithDelay(a.commitsCursor, commitSelectDebounce)
-				}
-			} else {
-				a.moveSidebar(-1)
-			}
+			a.stepFocusedSidebar(-1, ev.Modifiers()&tcell.ModShift != 0)
 		} else {
 			a.pendingDiffAnchor = diffScrollAnchor{}
 			a.scrollY--
 		}
 	case tcell.KeyDown:
 		if a.focusSidebar {
-			if a.showCommitsSidebar {
-				if ev.Modifiers()&tcell.ModShift != 0 {
-					if a.commitsRangeAnchor < 0 {
-						a.commitsRangeAnchor = a.commitsCursor
-					}
-					a.moveCommitsCursor(1)
-				} else {
-					a.clearCommitRange()
-					a.moveCommitsCursor(1)
-					a.selectCommitWithDelay(a.commitsCursor, commitSelectDebounce)
-				}
-			} else {
-				a.moveSidebar(1)
-			}
+			a.stepFocusedSidebar(1, ev.Modifiers()&tcell.ModShift != 0)
 		} else {
 			a.pendingDiffAnchor = diffScrollAnchor{}
 			a.scrollY++
@@ -2026,10 +2000,18 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 			a.scrollX += 4
 		}
 	case tcell.KeyPgUp:
-		a.scrollToDiff(a.diffTargetY() - bodyH)
+		if a.focusSidebar {
+			a.stepFocusedSidebar(-a.sidebarPageStep(), ev.Modifiers()&tcell.ModShift != 0)
+		} else {
+			a.scrollToDiff(a.diffTargetY() - bodyH)
+		}
 		return false
 	case tcell.KeyPgDn:
-		a.scrollToDiff(a.diffTargetY() + bodyH)
+		if a.focusSidebar {
+			a.stepFocusedSidebar(a.sidebarPageStep(), ev.Modifiers()&tcell.ModShift != 0)
+		} else {
+			a.scrollToDiff(a.diffTargetY() + bodyH)
+		}
 		return false
 	case tcell.KeyHome:
 		if a.focusSidebar {
@@ -3080,6 +3062,30 @@ func (a *App) scrollSidebarBy(delta, sw int) {
 	if a.sidebarScroll < 0 {
 		a.sidebarScroll = 0
 	}
+}
+
+func (a *App) sidebarPageStep() int {
+	if a.showCommitsSidebar {
+		return max(1, a.commitsCardViewportH()/commitCardHeight)
+	}
+	return max(1, a.sidebarPanelH())
+}
+
+func (a *App) stepFocusedSidebar(delta int, shift bool) {
+	if a.showCommitsSidebar {
+		if shift {
+			if a.commitsRangeAnchor < 0 {
+				a.commitsRangeAnchor = a.commitsCursor
+			}
+			a.moveCommitsCursor(delta)
+		} else {
+			a.clearCommitRange()
+			a.moveCommitsCursor(delta)
+			a.selectCommitWithDelay(a.commitsCursor, commitSelectDebounce)
+		}
+		return
+	}
+	a.moveSidebar(delta)
 }
 
 func (a *App) moveSidebar(delta int) {
