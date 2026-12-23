@@ -235,4 +235,31 @@ func TestParseAGYListOutputAndUsageEvent(t *testing.T) {
 		t.Fatalf("unexpected usage overlay state: open=%v anchored=%v title=%q body=%q",
 			app.agentRespOpen, app.agentRespAnchored, app.agentRespTitle, app.agentRespBody)
 	}
+
+	// Prompt status renders "auto · Gemini Helium · high" with amber mode.
+	m, ef := splitModelAndEffort("Gemini Helium (High)")
+	if m != "Gemini Helium" || ef != "high" {
+		t.Fatalf("unexpected splitModelAndEffort: model=%q effort=%q", m, ef)
+	}
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(100, 20)
+	app.screen = sim
+	app.width, app.height = 100, 20
+	app.promptAGYOpts = agents.SendOptions{Model: "Gemini Helium (High)", Mode: "auto"}
+	app.drawCommitPromptBar(100, 16)
+	row := readSimRow(sim, 17, 100)
+	if !strings.Contains(row, "auto · Gemini Helium · high") || strings.Contains(row, "Enter: agy") {
+		t.Fatalf("expected 'auto · Gemini Helium · high' without 'Enter: agy', got %q", row)
+	}
+	autoX := strings.Index(row, "auto")
+	if autoX >= 0 {
+		_, _, st, _ := sim.GetContent(autoX, 17)
+		if fg, _, _ := st.Decompose(); fg != app.theme.WarnFG {
+			t.Fatalf("expected mode 'auto' colored WarnFG (%v), got %v", app.theme.WarnFG, fg)
+		}
+	}
 }

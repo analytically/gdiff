@@ -2792,6 +2792,26 @@ func defaultOmarchyAgentAndModel() (name, model string) {
 	return name, model
 }
 
+// splitModelAndEffort splits display strings like "Gemini Helium (High)" into
+// ("Gemini Helium", "high") so the prompt status renders "auto · Gemini Helium · high".
+func splitModelAndEffort(raw string) (model, effort string) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", ""
+	}
+	if lp := strings.LastIndex(s, "("); lp > 0 && strings.HasSuffix(s, ")") {
+		inner := strings.ToLower(strings.TrimSpace(s[lp+1 : len(s)-1]))
+		switch inner {
+		case "none", "low", "medium", "high", "xhigh", "extra", "max":
+			if inner == "extra" {
+				inner = "xhigh"
+			}
+			return strings.TrimSpace(s[:lp]), inner
+		}
+	}
+	return s, ""
+}
+
 func (a *App) drawCommitPromptBar(w, y int) {
 	if w < 12 || y < 0 || y+2 >= a.height {
 		return
@@ -2842,55 +2862,83 @@ func (a *App) drawCommitPromptBar(w, y int) {
 	fillRow(a.screen, innerStartX, y+1, rightX-innerStartX, rowSt)
 	cx := drawText(a.screen, innerStartX+1, y+1, rightX, "> ", rowSt.Foreground(a.theme.Accent).Bold(true))
 
-	// Right-side hint / selection pill / sticky AGY override chips.
-	agentName, agentModel := defaultOmarchyAgentAndModel()
+	// Right-side AGY status strip: [@ctx ·] <mode(amber)> · <Model> · <effort> [· @agent · sandbox · new]
+	agentName, rawModel := defaultOmarchyAgentAndModel()
 	if a.promptAGYOpts.Model != "" {
-		agentModel = a.promptAGYOpts.Model
+		rawModel = a.promptAGYOpts.Model
 	}
-	target := agentName
-	if agentName != "" && agentModel != "" {
-		target = agentName + " (" + agentModel + ")"
+	modelName, modelEffort := splitModelAndEffort(rawModel)
+	effort := modelEffort
+	if a.promptAGYOpts.Effort != "" {
+		effort = a.promptAGYOpts.Effort
 	}
-	if agyChips := a.promptAGYHintSuffix(); agyChips != "" {
-		if target != "" {
-			target += " · " + agyChips
-		} else {
-			target = agyChips
+	mode := a.promptAGYOpts.Mode
+	if mode == "" && (agentName == "agy" || rawModel != "") {
+		mode = "auto"
+	}
+	type statusSeg struct {
+		text string
+		st   tcell.Style
+	}
+	mutedSt := rowSt.Foreground(a.theme.Muted)
+	modeSt := rowSt.Foreground(a.theme.WarnFG)
+	buildSegs := func(includeModel, fullLoc bool) ([]statusSeg, int) {
+		var segs []statusSeg
+		add := func(s string, st tcell.Style) {
+			if s == "" {
+				return
+			}
+			if len(segs) > 0 {
+				segs = append(segs, statusSeg{text: " · ", st: mutedSt})
+			}
+			segs = append(segs, statusSeg{text: s, st: st})
 		}
-	}
-	suffix := "c"
-	if a.commitPromptFocused {
-		suffix = "Esc"
-	}
-	hint := "Enter send · " + suffix
-	if target != "" {
-		hint = "Enter: " + target + " · " + suffix
-	}
-	if a.sel.active {
-		if loc := a.selectedLocationLabel(); loc != "" && len(loc) <= 28 && barW >= 72 {
-			hint = "@" + loc + " · " + hint
-		} else {
-			hint = "@sel · " + hint
-		}
-	} else if a.showCommitsSidebar && a.commitMeta != nil && a.commitMeta.Short != "" && barW >= 80 {
-		hint = "@" + a.commitMeta.Short + " · " + hint
-	}
-	hintW := textDisplayWidth(hint)
-	textMax := rightX - 2
-	if textMax-cx <= hintW+12 && agentName != "" && agentModel != "" {
-		// Drop model name first when the right-hand prompt bar is narrow.
-		shortTarget := agentName
-		if agyChips := a.promptAGYHintSuffix(); agyChips != "" {
-			shortTarget += " · " + agyChips
-		}
-		hint = "Enter: " + shortTarget + " · " + suffix
 		if a.sel.active {
-			hint = "@sel · " + hint
+			if loc := a.selectedLocationLabel(); fullLoc && loc != "" && len(loc) <= 28 && barW >= 72 {
+				add("@"+loc, mutedSt)
+			} else {
+				add("@sel", mutedSt)
+			}
+		} else if fullLoc && a.showCommitsSidebar && a.commitMeta != nil && a.commitMeta.Short != "" && barW >= 80 {
+			add("@"+a.commitMeta.Short, mutedSt)
 		}
-		hintW = textDisplayWidth(hint)
+		if mode != "" {
+			add(mode, modeSt)
+		}
+		if includeModel && modelName != "" {
+			add(modelName, mutedSt)
+		}
+		if effort != "" {
+			add(effort, mutedSt)
+		}
+		if a.promptAGYOpts.Agent != "" {
+			add("@"+a.promptAGYOpts.Agent, mutedSt)
+		}
+		if a.promptAGYOpts.Sandbox {
+			add("sandbox", mutedSt)
+		}
+		if a.promptAGYFresh {
+			add("new", mutedSt)
+		}
+		if len(segs) == 0 || (len(segs) == 1 && strings.HasPrefix(segs[0].text, "@")) {
+			add("Enter send", mutedSt)
+		}
+		totalW := 0
+		for _, sg := range segs {
+			totalW += textDisplayWidth(sg.text)
+		}
+		return segs, totalW
+	}
+	segs, hintW := buildSegs(true, true)
+	textMax := rightX - 2
+	if textMax-cx <= hintW+12 {
+		segs, hintW = buildSegs(false, false)
 	}
 	if textMax-cx > hintW+12 {
-		drawText(a.screen, rightX-1-hintW, y+1, rightX-1, hint, rowSt.Foreground(a.theme.Muted))
+		sx := rightX - 1 - hintW
+		for _, sg := range segs {
+			sx = drawText(a.screen, sx, y+1, rightX-1, sg.text, sg.st)
+		}
 		textMax = rightX - 2 - hintW
 	}
 

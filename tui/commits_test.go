@@ -710,8 +710,8 @@ func TestCommitPromptBarSelectionAndGapSpacing(t *testing.T) {
 		t.Fatalf("expected commitPromptBarHeight=3, got %d", app.commitPromptBarHeight())
 	}
 	promptRow := readSimRow(sim, 21, 120)
-	if !strings.Contains(promptRow, "> ") || strings.Contains(promptRow, "Message ") || !strings.Contains(promptRow, "Enter") {
-		t.Fatalf("expected empty commit prompt bar with Enter send hint, got %q", promptRow)
+	if !strings.Contains(promptRow, "> ") || strings.Contains(promptRow, "Message ") || strings.Contains(promptRow, "Enter: agy") {
+		t.Fatalf("expected clean commit prompt bar without 'Enter: agy', got %q", promptRow)
 	}
 	// GitHub-clean collapsed gap bar shows @@ header without "unchanged lines" clutter.
 	frame := readSimScreen(sim, 120, 24)
