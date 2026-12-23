@@ -838,12 +838,27 @@ func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 		if card != nil {
 			prefix = " ▾ "
 		}
-		if extractedTitle != "" && !loading {
-			drawTextEllipRight(a.screen, cx+2, y, limitX, prefix+extractedTitle+" ", titleSt)
+		if extractedTitle != "" {
+			if loading {
+				suffix := " · thinking… "
+				suffixW := textDisplayWidth(suffix)
+				titleMax := limitX
+				if limitX-(cx+2) > suffixW+12 {
+					titleMax = limitX - suffixW
+				}
+				hx := drawTextEllipRight(a.screen, cx+2, y, titleMax, " ✦ "+extractedTitle, titleSt)
+				if limitX-hx >= suffixW {
+					drawText(a.screen, hx, y, limitX, suffix, bg.Foreground(a.theme.Muted))
+				} else {
+					drawText(a.screen, hx, y, limitX, " ", titleSt)
+				}
+			} else {
+				drawTextEllipRight(a.screen, cx+2, y, limitX, prefix+extractedTitle+" ", titleSt)
+			}
 		} else {
 			header := prefix + meta + " "
 			if loading {
-				header = " ✦ " + meta + " · thinking… "
+				header = " ✦ thinking… "
 			}
 			drawTextEllipRight(a.screen, cx+2, y, limitX, header, titleSt)
 		}

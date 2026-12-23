@@ -390,6 +390,26 @@ func TestExtractAgentTitleAndAccentHeadings(t *testing.T) {
 	if strings.Contains(hdr, "agy (low)") {
 		t.Fatalf("did not expect redundant model metadata in inline card header, got %q", hdr)
 	}
+
+	// While loading (e.g. Dig deeper), keep the extracted title visible alongside "thinking…" and drop model metadata.
+	app.agentRespLoading = true
+	app.drawInlineAgentRow(0, 0, 100, "", 0)
+	loadingHdr := readSimScreen(sim, 100, 1)
+	if !strings.Contains(loadingHdr, "CUDA port of V centroid kernel") || !strings.Contains(loadingHdr, "thinking…") {
+		t.Fatalf("expected extracted title and 'thinking…' in loading header, got %q", loadingHdr)
+	}
+	if strings.Contains(loadingHdr, "agy (low)") {
+		t.Fatalf("did not expect model metadata in loading header, got %q", loadingHdr)
+	}
+	// Initial loading with no title yet still omits model metadata.
+	app.agentRespExtractedTitle = ""
+	app.drawInlineAgentRow(0, 0, 100, "", 0)
+	noTitleLoadingHdr := readSimScreen(sim, 100, 1)
+	if !strings.Contains(noTitleLoadingHdr, "thinking…") || strings.Contains(noTitleLoadingHdr, "agy (low)") {
+		t.Fatalf("expected 'thinking…' without model metadata when loading without title, got %q", noTitleLoadingHdr)
+	}
+	app.agentRespLoading = false
+	app.agentRespExtractedTitle = title
 }
 
 func TestNewCommitArrivalKeepsActiveCommitAndInlineCardAnchored(t *testing.T) {
