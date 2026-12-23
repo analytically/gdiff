@@ -319,7 +319,10 @@ func (a *App) menuItems(id menuID) []menuItem {
 			cursor = "off"
 		}
 		return []menuItem{
-			// Panes & Layout
+			// Layout
+			{label: "Unified view", hint: "1", checked: boolPtr(isUni), radio: true, action: func(a *App) bool { a.setMode(changeset.ModeUnified); return false }},
+			{label: "Split view", hint: "2", checked: boolPtr(isSplit), radio: true, action: func(a *App) bool { a.setMode(changeset.ModeSplit); return false }},
+			{label: "Smart view", hint: "3", checked: boolPtr(isSmart), radio: true, action: func(a *App) bool { a.setMode(changeset.ModeSmart); return false }},
 			{label: "Files sidebar", hint: "s", checked: &a.showSidebar, action: func(a *App) bool {
 				a.showSidebar = !a.showSidebar
 				if !a.showSidebar || a.sidebarWidth() == 0 {
@@ -329,15 +332,12 @@ func (a *App) menuItems(id menuID) []menuItem {
 				a.rebuildLayoutPreservingActiveFile(nil)
 				return false
 			}},
-			{label: "Unified view", hint: "1", checked: boolPtr(isUni), radio: true, action: func(a *App) bool { a.setMode(changeset.ModeUnified); return false }},
-			{label: "Split view", hint: "2", checked: boolPtr(isSplit), radio: true, action: func(a *App) bool { a.setMode(changeset.ModeSplit); return false }},
-			{label: "Smart (auto + unified new/del)", hint: "3", checked: boolPtr(isSmart), radio: true, action: func(a *App) bool { a.setMode(changeset.ModeSmart); return false }},
-			{separator: true},
-			// Diff & Content Filters
-			{label: "Ignore: " + a.effectiveIgnoreMode().Label(), hint: "W", action: func(a *App) bool {
-				a.toggleIgnoreWhitespace(a.runCtx)
+			{label: "Breadcrumbs: " + bc, action: func(a *App) bool {
+				a.cycleBreadcrumbs()
 				return false
 			}},
+			{separator: true},
+			// Diff & Content
 			{label: "Structural AST diff", hint: "a", checked: &a.opts.Structural, action: func(a *App) bool {
 				a.toggleStructural()
 				return false
@@ -354,17 +354,26 @@ func (a *App) menuItems(id menuID) []menuItem {
 				a.toggleHideGoImports()
 				return false
 			}},
-			{label: "Coverage overlay", hint: a.coverageMenuHint(), checked: &a.showCoverage, action: func(a *App) bool {
-				a.toggleCoverage()
+			{label: "Ignore: " + a.effectiveIgnoreMode().Label(), hint: "W", action: func(a *App) bool {
+				a.toggleIgnoreWhitespace(a.runCtx)
+				return false
+			}},
+			{label: "Whitespaces", checked: &a.opts.ShowWhitespaces, action: func(a *App) bool {
+				a.opts.ShowWhitespaces = !a.opts.ShowWhitespaces
+				a.savePref(func(p *config.Preferences) { p.ShowWhitespaces = ptrBool(a.opts.ShowWhitespaces) })
 				return false
 			}},
 			{separator: true},
-			// Display
+			// Overlays & Display
 			{label: "Blame gutter", hint: "B", checked: &a.opts.Blame, action: func(a *App) bool {
 				a.toggleBlame()
 				return false
 			}},
-			{label: "Show line numbers", checked: &a.opts.LineNumbers, action: func(a *App) bool {
+			{label: "Coverage overlay", hint: a.coverageMenuHint(), checked: &a.showCoverage, action: func(a *App) bool {
+				a.toggleCoverage()
+				return false
+			}},
+			{label: "Line numbers", checked: &a.opts.LineNumbers, action: func(a *App) bool {
 				a.opts.LineNumbers = !a.opts.LineNumbers
 				a.savePref(func(p *config.Preferences) { p.LineNumbers = ptrBool(a.opts.LineNumbers) })
 				return false
@@ -380,17 +389,8 @@ func (a *App) menuItems(id menuID) []menuItem {
 				a.savePref(func(p *config.Preferences) { p.Wrap = ptrBool(a.opts.Wrap) })
 				return false
 			}},
-			{label: "Show whitespaces", checked: &a.opts.ShowWhitespaces, action: func(a *App) bool {
-				a.opts.ShowWhitespaces = !a.opts.ShowWhitespaces
-				a.savePref(func(p *config.Preferences) { p.ShowWhitespaces = ptrBool(a.opts.ShowWhitespaces) })
-				return false
-			}},
 			{label: "Italic comments", checked: &a.opts.ItalicComments, action: func(a *App) bool {
 				a.toggleItalicComments()
-				return false
-			}},
-			{label: "Breadcrumbs: " + bc, action: func(a *App) bool {
-				a.cycleBreadcrumbs()
 				return false
 			}},
 			{label: "Cursor: " + cursor, action: func(a *App) bool {
@@ -406,13 +406,12 @@ func (a *App) menuItems(id menuID) []menuItem {
 				return false
 			}},
 			{separator: true},
-			// Transparency
+			// Appearance
+			{label: "Theme", hint: "▸", submenu: menuTheme},
 			{label: "Transparent", checked: &a.opts.TransparentBG, action: func(a *App) bool {
 				a.toggleTransparent()
 				return false
 			}},
-			{separator: true},
-			{label: "Theme", hint: "▸", submenu: menuTheme},
 			{separator: true},
 			{label: reloadLabel, hint: "r", action: func(a *App) bool {
 				a.reloadActiveView(a.runCtx)
