@@ -419,6 +419,14 @@ func (a *App) menuItems(id menuID) []menuItem {
 			}},
 		}
 	case menuNavigate:
+		filterLabel := "Filter files…"
+		if a.showCommitsSidebar {
+			filterLabel = "Filter commits…"
+		}
+		uncovHint := "U"
+		if a.cov == nil {
+			uncovHint = "U (no file)"
+		}
 		return []menuItem{
 			// Files, hunks & annotations
 			{label: "Next file", hint: ".", action: func(a *App) bool { a.jumpFile(1); return false }},
@@ -427,10 +435,10 @@ func (a *App) menuItems(id menuID) []menuItem {
 			{label: "Previous hunk", hint: "[", action: func(a *App) bool { a.jumpHunk(-1); return false }},
 			{label: "Next note", hint: "}", action: func(a *App) bool { a.jumpNote(1); return false }},
 			{label: "Previous note", hint: "{", action: func(a *App) bool { a.jumpNote(-1); return false }},
-			{label: "Next uncovered line", hint: "U", action: func(a *App) bool { a.jumpNextUncovered(); return false }},
+			{label: "Next uncovered line", hint: uncovHint, action: func(a *App) bool { a.jumpNextUncovered(); return false }},
 			{separator: true},
 			// Search & Filter
-			{label: "Filter file tree…", hint: "f", action: func(a *App) bool {
+			{label: filterLabel, hint: "f", action: func(a *App) bool {
 				if !a.showSidebar && a.width >= 60 {
 					a.showSidebar = true
 					a.layout.rebuild(a.slots, a.currentSplit(), a.opts.HunkHeaders)
@@ -441,7 +449,7 @@ func (a *App) menuItems(id menuID) []menuItem {
 				return false
 			}},
 			{label: "Search modified files…", hint: "/", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeModified); return false }},
-			{label: "Search entire repo…", hint: "→", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeRepo); return false }},
+			{label: "Search entire repo…", hint: "/ →", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeRepo); return false }},
 			{separator: true},
 			// Scroll
 			{label: "Top", hint: "g", action: func(a *App) bool { a.scrollToDiff(0); return false }},
@@ -449,6 +457,7 @@ func (a *App) menuItems(id menuID) []menuItem {
 		}
 	case menuAgent:
 		return []menuItem{
+			// Notes & Comment
 			{label: "Show agent notes", checked: &a.opts.AgentNotes, action: func(a *App) bool {
 				a.opts.AgentNotes = !a.opts.AgentNotes
 				a.opts.NoAgentNotes = !a.opts.AgentNotes
@@ -460,21 +469,28 @@ func (a *App) menuItems(id menuID) []menuItem {
 					a.commitPromptFocused = true
 					a.inputMode = inputNone
 					a.inputBuf = ""
+				} else {
+					a.statusMsg = "agent prompt bar is only available in commits mode"
 				}
 				return false
 			}},
 			{label: "Add inline note…", hint: "i", action: func(a *App) bool { a.inputMode = inputNote; a.inputBuf = ""; return false }},
-			{label: "Copy commit for agent", hint: "Y", action: func(a *App) bool { a.copyCommitForAgent(a.runCtx); return false }},
+			{separator: true},
+			// Handoff & Copy
 			{label: "Send commit to session…", hint: "o", action: func(a *App) bool { a.openAgentPicker(a.runCtx, sendKindCommit); return false }},
 			{label: "Send pointer to session…", hint: "p", action: func(a *App) bool { a.openAgentPicker(a.runCtx, sendKindPointer); return false }},
+			{label: "Copy commit for agent", hint: "Y", action: func(a *App) bool { a.copyCommitForAgent(a.runCtx); return false }},
 			{label: "Copy rebase command", hint: "R", action: func(a *App) bool {
 				if a.commitMeta != nil {
 					_ = copyToClipboard(a.commitMeta.RebaseCommand())
 					a.statusMsg = "copied rebase cmd"
+				} else {
+					a.statusMsg = "no commit loaded for rebase command"
 				}
 				return false
 			}},
 			{separator: true},
+			// Verbosity
 			{label: "Verbosity: brief", checked: boolPtr(a.effectiveModelVerbosity() == "brief"), radio: true, action: func(a *App) bool {
 				a.setModelVerbosity("brief")
 				return false
@@ -487,8 +503,6 @@ func (a *App) menuItems(id menuID) []menuItem {
 				a.setModelVerbosity("detailed")
 				return false
 			}},
-			{separator: true},
-			{label: reloadLabel, hint: "r", action: func(a *App) bool { a.reloadActiveView(a.runCtx); return false }},
 		}
 	case menuTheme:
 		ids := theme.IDs()
