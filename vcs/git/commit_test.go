@@ -83,4 +83,11 @@ func TestCommitMetaAndAgentReviewPack(t *testing.T) {
 	if err != nil || len(mergeEntries) == 0 {
 		t.Fatalf("merge commit SourceShow LoadIndex returned empty: entries=%+v err=%v", mergeEntries, err)
 	}
+	if (CommitMeta{Parents: ""}).IsMerge() || (CommitMeta{Parents: "aaa1111"}).IsMerge() {
+		t.Fatal("expected 0 or 1 parent commits not reported as merge")
+	}
+	two := CommitMeta{Parents: "aaa1111111 bbb2222222"}
+	if !two.IsMerge() || len(two.ParentHashes()) != 2 {
+		t.Fatalf("expected 2-parent commit reported as merge, got %v", two.ParentHashes())
+	}
 }

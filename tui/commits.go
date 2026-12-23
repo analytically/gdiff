@@ -2498,6 +2498,10 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 			if !useMetaDots {
 				sep = " "
 			}
+			mergeTag := ""
+			if c.IsMerge() {
+				mergeTag = sep + "merge"
+			}
 			localTag := ""
 			if c.LocalOnly {
 				localTag = sep + "↑"
@@ -2507,11 +2511,15 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 				unreadTag = sep + "new"
 			}
 			availW := metaLimit - mx
-			fullW := textDisplayWidth(authorLabel) + textDisplayWidth(localTag) + textDisplayWidth(unreadTag)
+			fullW := textDisplayWidth(authorLabel) + textDisplayWidth(mergeTag) + textDisplayWidth(localTag) + textDisplayWidth(unreadTag)
 			if age != "" {
 				fullW += textDisplayWidth(sep + age)
 			}
 			drawLocalAndUnread := func(ax int) {
+				if c.IsMerge() {
+					ax = drawText(a.screen, ax, ry, metaLimit, sep, st.Foreground(metaFG))
+					ax = drawText(a.screen, ax, ry, metaLimit, "merge", st.Foreground(a.theme.WarnFG))
+				}
 				if c.LocalOnly {
 					ax = drawText(a.screen, ax, ry, metaLimit, sep, st.Foreground(metaFG))
 					ax = drawText(a.screen, ax, ry, metaLimit, "↑", st.Foreground(a.theme.ModFG).Bold(true))
@@ -2521,7 +2529,7 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 				}
 			}
 			shortAge := strings.TrimSuffix(age, " ago")
-			shortFullW := textDisplayWidth(authorLabel) + textDisplayWidth(localTag) + textDisplayWidth(unreadTag)
+			shortFullW := textDisplayWidth(authorLabel) + textDisplayWidth(mergeTag) + textDisplayWidth(localTag) + textDisplayWidth(unreadTag)
 			if shortAge != "" {
 				shortFullW += textDisplayWidth(sep + shortAge)
 			}
@@ -2533,11 +2541,11 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 				ax := drawText(a.screen, mx, ry, metaLimit, authorLabel, authorSt)
 				ax = drawText(a.screen, ax, ry, metaLimit, sep+shortAge, st.Foreground(metaFG))
 				drawLocalAndUnread(ax)
-			} else if textDisplayWidth(authorLabel)+textDisplayWidth(localTag)+textDisplayWidth(unreadTag) <= availW {
+			} else if textDisplayWidth(authorLabel)+textDisplayWidth(mergeTag)+textDisplayWidth(localTag)+textDisplayWidth(unreadTag) <= availW {
 				ax := drawText(a.screen, mx, ry, metaLimit, authorLabel, authorSt)
 				drawLocalAndUnread(ax)
 			} else {
-				drawTextEllipRight(a.screen, mx, ry, metaLimit, authorLabel+localTag+unreadTag, authorSt)
+				drawTextEllipRight(a.screen, mx, ry, metaLimit, authorLabel+mergeTag+localTag+unreadTag, authorSt)
 			}
 			ry++
 			remH--

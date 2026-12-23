@@ -231,6 +231,27 @@ func (a *App) recordPrecomputedLinksRange(x, y, maxW, skipCols int, text string,
 }
 
 func (a *App) openLink(rawURL string) {
+	if strings.HasPrefix(rawURL, "commit:") {
+		hash := strings.TrimSpace(strings.TrimPrefix(rawURL, "commit:"))
+		if hash == "" {
+			return
+		}
+		for i, c := range a.commits {
+			if c.Hash == hash || (len(hash) >= 7 && strings.HasPrefix(c.Hash, hash)) {
+				a.commitsCursor = i
+				a.selectCommit(i)
+				a.statusMsg = "jumped to parent " + c.Short
+				return
+			}
+		}
+		short := hash
+		if len(short) > 7 {
+			short = short[:7]
+		}
+		_ = copyToClipboard(hash)
+		a.statusMsg = "parent " + short + " not in loaded list (copied)"
+		return
+	}
 	if !isSafeBrowserURL(rawURL) {
 		a.statusMsg = "blocked unsafe URL scheme"
 		return

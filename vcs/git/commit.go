@@ -33,6 +33,16 @@ type CommitMeta struct {
 	LocalOnly bool   `json:"local_only,omitempty"`
 }
 
+// ParentHashes returns the commit's parent hashes in order.
+func (c CommitMeta) ParentHashes() []string {
+	return strings.Fields(c.Parents)
+}
+
+// IsMerge reports whether the commit has more than one parent.
+func (c CommitMeta) IsMerge() bool {
+	return len(c.ParentHashes()) > 1
+}
+
 // RebaseCommand returns the safe, explicit autosquash rebase command for this commit.
 func (c CommitMeta) RebaseCommand() string {
 	ref := c.Short

@@ -299,12 +299,74 @@ func commitHeaderRawBodyLines(body string, maxW int) []string {
 
 // commitHeaderLines returns ALL unformatted body lines for the commit header card
 // (soft-wrapped per line to card width). Use commitHeaderVisibleRows for pinned cap.
+func formatMergeParentsLine(m git.CommitMeta) string {
+	parents := m.ParentHashes()
+	if len(parents) <= 1 {
+		return ""
+	}
+	shorts := make([]string, len(parents))
+	for i, p := range parents {
+		if len(p) > 7 {
+			shorts[i] = p[:7]
+		} else {
+			shorts[i] = p
+		}
+	}
+	return fmt.Sprintf("%d parents: %s", len(parents), strings.Join(shorts, " + "))
+}
+
+func (a *App) registerParentCommitLinks(x, y, maxX int, text string, m git.CommitMeta) {
+	parents := m.ParentHashes()
+	if len(parents) <= 1 || !strings.Contains(text, " parents: ") {
+		return
+	}
+	searchFrom := 0
+	for _, full := range parents {
+		short := full
+		if len(short) > 7 {
+			short = short[:7]
+		}
+		idx := strings.Index(text[searchFrom:], short)
+		if idx < 0 {
+			continue
+		}
+		startByte := searchFrom + idx
+		endByte := startByte + len(short)
+		searchFrom = endByte
+		sc := textDisplayWidth(text[:startByte])
+		ec := textDisplayWidth(text[:endByte])
+		if x+sc >= maxX {
+			continue
+		}
+		end := min(maxX, x+ec)
+		if end <= x+sc {
+			continue
+		}
+		a.linkHits = append(a.linkHits, linkHit{
+			y:      y,
+			startX: x + sc,
+			endX:   end,
+			url:    "commit:" + full,
+		})
+		for cx := x + sc; cx < end; cx++ {
+			ch, comb, st, w := a.screen.GetContent(cx, y)
+			if w == 0 || ch == 0 {
+				continue
+			}
+			a.screen.SetContent(cx, y, ch, comb, st.Foreground(a.theme.Accent).Underline(true))
+		}
+	}
+}
+
 func (a *App) commitHeaderLines(m git.CommitMeta) []string {
 	innerW := a.commitHeaderInnerW()
 	if a.commitHdrCacheHash == m.Hash && a.commitHdrCacheW == innerW {
 		return a.commitHdrCacheLines
 	}
 	lines := commitHeaderRawBodyLines(m.Body, innerW)
+	if pLine := formatMergeParentsLine(m); pLine != "" {
+		lines = append([]string{pLine}, lines...)
+	}
 	a.commitHdrCacheHash = m.Hash
 	a.commitHdrCacheW = innerW
 	a.commitHdrCacheLines = lines
@@ -475,6 +537,9 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 					metaParts = append(metaParts, badge)
 				}
 			}
+			if m.IsMerge() {
+				metaParts = append(metaParts, "merge")
+			}
 			metaRight := strings.Join(metaParts, " · ")
 			metaW := 0
 			metaX := contentR
@@ -597,7 +662,11 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 			}
 			drawTextEllipRight(a.screen, contentL, ry, contentR, lines[i], st)
 			a.recordCodeRow(ry, contentL, contentR-contentL, selSideUnified, lines[i], 0)
-			a.registerIssueLinks(contentL, ry, contentR, lines[i])
+			if bodyScroll == 0 && i == 0 && m.IsMerge() && strings.Contains(lines[i], " parents: ") {
+				a.registerParentCommitLinks(contentL, ry, contentR, lines[i], m)
+			} else {
+				a.registerIssueLinks(contentL, ry, contentR, lines[i])
+			}
 		}
 		drawn++
 	}

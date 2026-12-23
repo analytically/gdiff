@@ -2502,3 +2502,68 @@ func TestCommitsModeFocusVisualIndicators(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeCommitBadgeAndClickableParentsLine(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	w, h := 120, 26
+	sim.SetSize(w, h)
+
+	p1 := "1111111aaaaaaa1111111aaaaaaa1111111aaaaa"
+	p2 := "2222222bbbbbbb2222222bbbbbbb2222222bbbbb"
+	merge := git.CommitMeta{
+		Hash:    "3333333ccccccc3333333ccccccc3333333ccccc",
+		Short:   "3333333",
+		Parents: p1 + " " + p2,
+		Author:  "Alice",
+		Day:     "Dec 23, 2026",
+		Subject: "Merge branch 'feature'",
+		Body:    "Merge feature work.",
+		Added:   5,
+	}
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		Theme:       "github-dark-default",
+	})
+	app.screen = sim
+	app.width, app.height = w, h
+	app.showCommitsSidebar = true
+	app.commits = []git.CommitMeta{
+		merge,
+		{Hash: p1, Short: "1111111", Parents: "0000000", Author: "Bob", Day: "Dec 23, 2026", Subject: "Main base"},
+		{Hash: p2, Short: "2222222", Parents: "0000000", Author: "Carol", Day: "Dec 23, 2026", Subject: "Feature tip"},
+	}
+	app.commitMeta = &app.commits[0]
+	app.commitHash = merge.Hash
+	app.commitFilterDirty = true
+	app.render()
+
+	frame := readSimScreen(sim, w, h)
+	if !strings.Contains(frame, "2 parents: 1111111 + 2222222") {
+		t.Fatalf("expected merge parents line in commit header:\n%s", frame)
+	}
+	if !strings.Contains(frame, "merge") {
+		t.Fatalf("expected 'merge' indicator in UI:\n%s", frame)
+	}
+	var gotP1, gotP2 bool
+	for _, lh := range app.linkHits {
+		if lh.url == "commit:"+p1 {
+			gotP1 = true
+		}
+		if lh.url == "commit:"+p2 {
+			gotP2 = true
+		}
+	}
+	if !gotP1 || !gotP2 {
+		t.Fatalf("expected clickable parent commit linkHits (p1=%v p2=%v), got %+v", gotP1, gotP2, app.linkHits)
+	}
+	// Clicking parent 2 link moves cursor to commit 2 cleanly.
+	app.openLink("commit:" + p2)
+	if app.commitsCursor != 2 || !strings.Contains(app.statusMsg, "2222222") {
+		t.Fatalf("expected openLink(commit:p2) to jump to cursor 2, got cursor=%d status=%q", app.commitsCursor, app.statusMsg)
+	}
+}
