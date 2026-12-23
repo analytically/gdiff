@@ -316,4 +316,58 @@ func TestIgnoreFileHighlighting(t *testing.T) {
 	if !hasGlob {
 		t.Fatalf("expected '*' wildcard highlighted as Accent, got %+v", glob)
 	}
+	// .ignore (ripgrep) uses the same ignore-file rules.
+	ig := h.Line(".ignore", "!vendor/")
+	if len(ig) < 2 || ig[0].FG != pal.Keyword || ig[1].FG != pal.Type {
+		t.Fatalf("expected .ignore '!vendor/' highlighted as Keyword+Type, got %+v", ig)
+	}
+}
+
+func TestPythonTripleQuotesAndShebang(t *testing.T) {
+	h := New("github-dark")
+	pal := defaultPalette()
+	h.SetPalette(pal)
+
+	// Python multiline """ docstring carries StatePyTripleDouble across lines.
+	p1, s1 := h.LineState("app.py", `"""Start docstring`, StateNormal)
+	if s1 != StatePyTripleDouble || len(p1) != 1 || p1[0].FG != pal.String {
+		t.Fatalf("expected py opener to enter StatePyTripleDouble, got st=%v spans=%+v", s1, p1)
+	}
+	p2, s2 := h.LineState("app.py", `continuation line`, s1)
+	if s2 != StatePyTripleDouble || len(p2) != 1 || p2[0].FG != pal.String {
+		t.Fatalf("expected py continuation in StatePyTripleDouble, got st=%v spans=%+v", s2, p2)
+	}
+	p3, s3 := h.LineState("app.py", `end"""`, s2)
+	if s3 != StateNormal || len(p3) != 1 || p3[0].FG != pal.String {
+		t.Fatalf("expected py closer to return to StateNormal, got st=%v spans=%+v", s3, p3)
+	}
+	if got := h.NextLexState("app.py", `"""one-liner"""`, StateNormal); got != StateNormal {
+		t.Fatalf("expected single-line py docstring to stay StateNormal, got %v", got)
+	}
+	if got := h.NextLexState("app.py", `'''open`, StateNormal); got != StatePyTripleSingle {
+		t.Fatalf("expected single-triple opener to enter StatePyTripleSingle, got %v", got)
+	}
+	if got := h.NextLexState("app.py", `end'''`, StatePyTripleSingle); got != StateNormal {
+		t.Fatalf("expected single-triple closer to return to StateNormal, got %v", got)
+	}
+	// Ensure LineState and NextLexState agree on opener/closer.
+	if ns := h.NextLexState("app.py", `"""Start docstring`, StateNormal); ns != s1 {
+		t.Fatalf("NextLexState mismatch on py opener: %v != %v", ns, s1)
+	}
+
+	// Shebang detection for extensionless scripts.
+	for _, tc := range []struct{ line, want string }{
+		{"#!/bin/sh", "script.sh"},
+		{"#!/usr/bin/env bash", "script.sh"},
+		{"#!/usr/bin/env python3", "script.py"},
+		{"#!/usr/bin/env node", "script.js"},
+		{"#!/usr/bin/env ruby", "script.rb"},
+		{"#!/usr/bin/perl", "script.pl"},
+		{"#!/usr/bin/env lua", "script.lua"},
+		{"not a shebang", ""},
+	} {
+		if got := DetectLangByShebang(tc.line); got != tc.want {
+			t.Fatalf("DetectLangByShebang(%q) = %q, want %q", tc.line, got, tc.want)
+		}
+	}
 }

@@ -45,7 +45,7 @@ func detectFastLang(ext string) fastLang {
 		return langAsm
 	case ".ptx", ".sass":
 		return langPTX
-	case ".gitignore", ".gitattributes", ".dockerignore", ".eslintignore", ".prettierignore", ".hgignore":
+	case ".gitignore", ".ignore", ".gitattributes", ".dockerignore", ".eslintignore", ".prettierignore", ".hgignore":
 		return langIgnore
 	default:
 		return langNone
@@ -142,6 +142,17 @@ func highlightFastLineState(lang fastLang, text string, pal Palette, in LexState
 		end := j + 2
 		spans = appendSpan(spans, len(text), Span{Start: 0, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
 		startIdx = end
+	} else if lang == langPy && (in == StatePyTripleDouble || in == StatePyTripleSingle) {
+		q := byte('"')
+		if in == StatePyTripleSingle {
+			q = '\''
+		}
+		end, closed := scanPyTripleQuote(text, 0, q)
+		spans = appendSpan(spans, len(text), Span{Start: 0, End: end, FG: pal.String})
+		if !closed {
+			return spans, in
+		}
+		startIdx = end
 	}
 	// TOML section or [[array-of-tables]] header styling (continuing to scan trailing comments).
 	if in == StateNormal && lang == langTOML {
@@ -235,6 +246,21 @@ func highlightFastLineState(lang fastLang, text string, pal Palette, in LexState
 				continue
 			}
 			i++
+			continue
+		}
+		// Python triple-quoted multiline strings ("""...""" / '''...''').
+		if lang == langPy && (ch == '"' || ch == '\'') && i+2 < n && text[i+1] == ch && text[i+2] == ch {
+			end, closed := scanPyTripleQuote(text, i+3, ch)
+			spans = appendSpan(spans, len(text), Span{Start: i, End: end, FG: pal.String})
+			if !closed {
+				if ch == '"' {
+					out = StatePyTripleDouble
+				} else {
+					out = StatePyTripleSingle
+				}
+				break
+			}
+			i = end
 			continue
 		}
 		// Strings: double, single, or backtick.
@@ -402,6 +428,20 @@ func highlightIgnoreLine(text string, pal Palette) []Span {
 		spans = appendSpan(spans, n, Span{Start: start, End: trimmedEnd, FG: pal.Type})
 	}
 	return spans
+}
+
+func scanPyTripleQuote(text string, start int, quote byte) (end int, closed bool) {
+	n := len(text)
+	for j := start; j < n; j++ {
+		if text[j] == '\\' && j+1 < n {
+			j++
+			continue
+		}
+		if j+2 < n && text[j] == quote && text[j+1] == quote && text[j+2] == quote {
+			return j + 3, true
+		}
+	}
+	return n, false
 }
 
 func fastKeywordSet(lang fastLang) map[string]bool {

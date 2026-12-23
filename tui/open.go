@@ -198,9 +198,15 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 			if scrollY > len(lines)-1 {
 				scrollY = max(0, len(lines)-1)
 			}
+			hlPath := curPath
+			if filepath.Ext(curPath) == "" && len(lines) > 0 {
+				if syn := highlight.DetectLangByShebang(lines[0]); syn != "" {
+					hlPath = syn
+				}
+			}
 			lexState := highlight.StateNormal
 			for li := 0; li < scrollY && li < len(lines); li++ {
-				lexState = hl.NextLexState(curPath, lines[li], lexState)
+				lexState = hl.NextLexState(hlPath, lines[li], lexState)
 			}
 			for r := 0; r < bodyH; r++ {
 				li := scrollY + r
@@ -214,7 +220,7 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 				}
 				txt := expandTabs(lines[li], tabW)
 				var spans []highlight.Span
-				spans, lexState = hl.LineState(curPath, lines[li], lexState)
+				spans, lexState = hl.LineState(hlPath, lines[li], lexState)
 				if wrap && contentW > 12 {
 					drawText(screen, cx, ry, w, txt, bg)
 				} else {

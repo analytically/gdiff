@@ -407,12 +407,13 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 					a.activeMDSplit = false
 				}
 				wordSpans := slot.getUnifiedWordDiff(sr.hunkIdx, sr.lineIdx, hk.Lines, isMD, paletteFromTheme(a.theme))
-				a.activeLexState = a.hunkUnifiedLexState(slot.entry.Path, hk, sr.lineIdx)
+				hlPath := slotHLPath(slot)
+				a.activeLexState = a.hunkUnifiedLexState(hlPath, hk, sr.lineIdx)
 				a.activeBlameSlot = slot
 				if a.opts.Wrap {
-					drawn += a.drawUnifiedLineWrapped(x, y+drawn, w, h-drawn, slot.entry.Path, ln, wordSpans)
+					drawn += a.drawUnifiedLineWrapped(x, y+drawn, w, h-drawn, hlPath, ln, wordSpans)
 				} else {
-					a.drawUnifiedLine(x, y+drawn, w, slot.entry.Path, ln, wordSpans)
+					a.drawUnifiedLine(x, y+drawn, w, hlPath, ln, wordSpans)
 					drawn++
 				}
 				a.activeLexState = highlight.StateNormal
@@ -456,11 +457,12 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 					oldSpans = wp.oldSpans
 					newSpans = wp.newSpans
 				}
-				a.activeOldLexState, a.activeNewLexState = a.hunkSplitLexState(slot.entry.Path, hk, sr.lineIdx)
+				hlPath := slotHLPath(slot)
+				a.activeOldLexState, a.activeNewLexState = a.hunkSplitLexState(hlPath, hk, sr.lineIdx)
 				if a.opts.Wrap {
-					drawn += a.drawSplitLineWrapped(x, y+drawn, w, h-drawn, slot.entry.Path, row, oldSpans, newSpans)
+					drawn += a.drawSplitLineWrapped(x, y+drawn, w, h-drawn, hlPath, row, oldSpans, newSpans)
 				} else {
-					a.drawSplitLine(x, y+drawn, w, slot.entry.Path, row, oldSpans, newSpans)
+					a.drawSplitLine(x, y+drawn, w, hlPath, row, oldSpans, newSpans)
 					drawn++
 				}
 				a.activeLexState = highlight.StateNormal
@@ -1396,9 +1398,30 @@ func (a *App) prepareCodeLine(filePath, text string) (renderText string, synSpan
 	return text, spans, false, nil
 }
 
+func slotHLPath(slot *fileSlot) string {
+	p := slot.entry.Path
+	if filepath.Ext(p) != "" || slot.diff == nil || len(slot.diff.Hunks) == 0 {
+		return p
+	}
+	hk := slot.diff.Hunks[0]
+	for _, ln := range hk.Lines {
+		if ln.Kind == changeset.LineDelete && ln.OldNum > 1 {
+			continue
+		}
+		if ln.Kind != changeset.LineDelete && ln.NewNum > 1 {
+			continue
+		}
+		if syn := highlight.DetectLangByShebang(ln.Text); syn != "" {
+			return syn
+		}
+		break
+	}
+	return p
+}
+
 func isMultilineLexFile(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
-	case ".go", ".rs",
+	case ".go", ".rs", ".py", ".pyi",
 		".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts",
 		".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx",
 		".mm", ".cu", ".cuh", ".cl", ".metal", ".glsl", ".vert", ".frag", ".comp":

@@ -26,7 +26,52 @@ const (
 	StateNormal LexState = iota
 	StateBlockComment
 	StateRawString
+	StatePyTripleDouble
+	StatePyTripleSingle
 )
+
+// DetectLangByShebang maps a '#!' first line to a synthetic filename so
+// extensionless scripts get syntax highlighting (matching GitHub's behavior).
+func DetectLangByShebang(firstLine string) string {
+	if !strings.HasPrefix(firstLine, "#!") {
+		return ""
+	}
+	line := strings.TrimSpace(firstLine[2:])
+	fields := strings.Fields(line)
+	if len(fields) == 0 {
+		return ""
+	}
+	cmd := filepath.Base(fields[0])
+	if cmd == "env" {
+		for _, f := range fields[1:] {
+			if strings.HasPrefix(f, "-") || strings.Contains(f, "=") {
+				continue
+			}
+			cmd = filepath.Base(f)
+			break
+		}
+	}
+	switch {
+	case cmd == "sh" || cmd == "bash" || cmd == "zsh" || cmd == "dash" || cmd == "ksh" || cmd == "ash":
+		return "script.sh"
+	case strings.HasPrefix(cmd, "python"):
+		return "script.py"
+	case cmd == "node" || cmd == "nodejs" || cmd == "deno" || cmd == "bun":
+		return "script.js"
+	case cmd == "ruby":
+		return "script.rb"
+	case cmd == "perl":
+		return "script.pl"
+	case strings.HasPrefix(cmd, "lua"):
+		return "script.lua"
+	case strings.HasPrefix(cmd, "tclsh") || cmd == "wish" || cmd == "expect":
+		return "script.tcl"
+	case cmd == "awk" || cmd == "gawk":
+		return "script.awk"
+	default:
+		return ""
+	}
+}
 
 // Span represents a colored byte range within a single line.
 type Span struct {
@@ -152,13 +197,14 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 	ext := fastExtLower(filePath)
 	isGo := ext == ".go"
 	fastL := detectFastLang(ext)
+	isPy := fastL == langPy
 	hasBlockComment := isGo || fastL == langC || fastL == langJS || fastL == langRust
-	if !hasBlockComment {
+	if !hasBlockComment && !isPy {
 		return StateNormal
 	}
 	n := len(text)
 	i := 0
-	if in == StateBlockComment {
+	if in == StateBlockComment && hasBlockComment {
 		if idx := strings.Index(text, "*/"); idx < 0 {
 			return StateBlockComment
 		} else {
@@ -170,14 +216,27 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 		} else {
 			i = idx + 1
 		}
+	} else if isPy && (in == StatePyTripleDouble || in == StatePyTripleSingle) {
+		q := byte('"')
+		if in == StatePyTripleSingle {
+			q = '\''
+		}
+		end, closed := scanPyTripleQuote(text, 0, q)
+		if !closed {
+			return in
+		}
+		i = end
 	}
 	out := StateNormal
 	for i < n {
 		ch := text[i]
-		if ch == '/' && i+1 < n && text[i+1] == '/' {
+		if isPy && ch == '#' {
 			break
 		}
-		if ch == '/' && i+1 < n && text[i+1] == '*' {
+		if hasBlockComment && ch == '/' && i+1 < n && text[i+1] == '/' {
+			break
+		}
+		if hasBlockComment && ch == '/' && i+1 < n && text[i+1] == '*' {
 			j := i + 2
 			for j+1 < n && (text[j] != '*' || text[j+1] != '/') {
 				j++
@@ -187,6 +246,17 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 				continue
 			}
 			return StateBlockComment
+		}
+		if isPy && (ch == '"' || ch == '\'') && i+2 < n && text[i+1] == ch && text[i+2] == ch {
+			end, closed := scanPyTripleQuote(text, i+3, ch)
+			if !closed {
+				if ch == '"' {
+					return StatePyTripleDouble
+				}
+				return StatePyTripleSingle
+			}
+			i = end
+			continue
 		}
 		if ch == '"' || ch == '\'' {
 			if fastL == langRust && ch == '\'' {
@@ -252,7 +322,7 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 			return enhanceGoLineState(text, nil, h.effectivePalette(), in)
 		case fastL == langC:
 			return highlightCLineState(text, h.effectivePalette(), in)
-		case fastL == langJS || fastL == langRust:
+		case fastL == langJS || fastL == langRust || fastL == langPy:
 			return highlightFastLineState(fastL, text, h.effectivePalette(), in)
 		}
 	}

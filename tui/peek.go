@@ -286,9 +286,15 @@ func (a *App) drawPeekCodeSlice(x, y, w, h int, filePath string, lines []string,
 	tabW := a.tabWidthForFile(filePath)
 	selBG := tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.FG)
 	numW := 5
+	hlPath := filePath
+	if filepath.Ext(filePath) == "" && len(lines) > 0 {
+		if syn := highlight.DetectLangByShebang(lines[0]); syn != "" {
+			hlPath = syn
+		}
+	}
 	lexState := highlight.StateNormal
 	for li := 0; li < startIdx && li < len(lines); li++ {
-		lexState = a.hl.NextLexState(filePath, lines[li], lexState)
+		lexState = a.hl.NextLexState(hlPath, lines[li], lexState)
 	}
 	for r := 0; r < h; r++ {
 		li := startIdx + r
@@ -313,7 +319,7 @@ func (a *App) drawPeekCodeSlice(x, y, w, h int, filePath string, lines []string,
 		codeW := x + w - cx
 		if codeW > 0 {
 			var spans []highlight.Span
-			spans, lexState = a.hl.LineState(filePath, lines[li], lexState)
+			spans, lexState = a.hl.LineState(hlPath, lines[li], lexState)
 			drawHighlightedPlain(a.screen, cx, ry, codeW, lines[li], scrollX, tabW, rowSt, spans)
 		}
 	}
