@@ -335,14 +335,14 @@ func TestExtractAgentTitleAndAccentHeadings(t *testing.T) {
 	if len(lines) < 3 {
 		t.Fatalf("expected 3 styled lines, got %d", len(lines))
 	}
-	if len(lines[0].spans) == 0 || lines[0].spans[0].FG != app.theme.Accent {
-		t.Fatalf("expected heading 'What changed' colored Accent %v, got %+v", app.theme.Accent, lines[0].spans)
+	if len(lines[0].spans) == 0 || lines[0].spans[0].FG != app.theme.HeaderFG {
+		t.Fatalf("expected heading 'What changed' colored HeaderFG %v, got %+v", app.theme.HeaderFG, lines[0].spans)
 	}
-	if len(lines[1].spans) == 0 || lines[1].spans[0].FG != app.theme.Accent {
-		t.Fatalf("expected standalone bold 'Why it matters' colored Accent %v, got %+v", app.theme.Accent, lines[1].spans)
+	if len(lines[1].spans) == 0 || lines[1].spans[0].FG != app.theme.HeaderFG {
+		t.Fatalf("expected standalone bold 'Why it matters' colored HeaderFG %v, got %+v", app.theme.HeaderFG, lines[1].spans)
 	}
 
-	// Long wrapped bullets preserve inline code spans and color short bullet lead-in labels Accent bold.
+	// Long wrapped bullets preserve inline code spans, apply hanging indent, and use semantic lead-in colors.
 	pal := paletteFromTheme(app.theme)
 	bulletBody := "- **What changed:** Added `verifySpecBatchOpts` inside `gpu_speculate_cuda.go` to upload `d.dQSAPosSlots` asynchronously with `UploadAsync`.\n" +
 		"- Subtle risk (async copy): stack frame may become invalid before transfer finishes."
@@ -350,18 +350,21 @@ func TestExtractAgentTitleAndAccentHeadings(t *testing.T) {
 	if len(wlines) < 4 {
 		t.Fatalf("expected wrapped bullet lines (>=4), got %d: %+v", len(wlines), wlines)
 	}
-	foundLeadAccent := false
+	if !strings.HasPrefix(wlines[1].text, "  ") {
+		t.Fatalf("expected hanging 2-space indent on wrapped bullet continuation, got %q", wlines[1].text)
+	}
+	foundLeadNeutral := false
 	foundEarlyCode := false
 	foundLateCode := false
-	foundPlainLead := false
+	foundRiskWarn := false
 	for li, wl := range wlines {
 		for _, sp := range wl.spans {
 			if sp.Start < 0 || sp.End > len(wl.text) || sp.Start >= sp.End {
 				t.Fatalf("wrapped span out of bounds on line %d %q: %+v", li, wl.text, sp)
 			}
 			tok := wl.text[sp.Start:sp.End]
-			if li == 0 && strings.Contains(tok, "What changed:") && sp.FG == app.theme.Accent && sp.Bold {
-				foundLeadAccent = true
+			if li == 0 && strings.Contains(tok, "What changed:") && sp.FG == app.theme.HeaderFG && sp.Bold {
+				foundLeadNeutral = true
 			}
 			if tok == "verifySpecBatchOpts" && sp.FG == pal.Type {
 				foundEarlyCode = true
@@ -369,14 +372,14 @@ func TestExtractAgentTitleAndAccentHeadings(t *testing.T) {
 			if li >= 1 && tok == "UploadAsync" && sp.FG == pal.Type {
 				foundLateCode = true
 			}
-			if strings.Contains(tok, "Subtle risk (async copy):") && sp.FG == app.theme.Accent && sp.Bold {
-				foundPlainLead = true
+			if strings.Contains(tok, "Subtle risk (async copy):") && sp.FG == app.theme.WarnFG && sp.Bold {
+				foundRiskWarn = true
 			}
 		}
 	}
-	if !foundLeadAccent || !foundEarlyCode || !foundLateCode || !foundPlainLead {
-		t.Fatalf("expected wrapped spans preserved (lead=%v earlyCode=%v lateCode=%v plainLead=%v), got:\n%+v",
-			foundLeadAccent, foundEarlyCode, foundLateCode, foundPlainLead, wlines)
+	if !foundLeadNeutral || !foundEarlyCode || !foundLateCode || !foundRiskWarn {
+		t.Fatalf("expected wrapped spans preserved (lead=%v earlyCode=%v lateCode=%v riskWarn=%v), got:\n%+v",
+			foundLeadNeutral, foundEarlyCode, foundLateCode, foundRiskWarn, wlines)
 	}
 
 	app.drawInlineAgentRow(0, 0, 100, "", 0)
@@ -586,12 +589,12 @@ func TestInlineCardReviewBugFixes(t *testing.T) {
 	for _, ml := range mdLines {
 		if strings.Contains(ml.text, "Real heading") {
 			foundHeading = true
-			if len(ml.spans) == 0 || ml.spans[0].FG != app.theme.Accent {
-				t.Fatalf("expected 'Real heading' styled Accent after fenced block, got %+v", ml.spans)
+			if len(ml.spans) == 0 || ml.spans[0].FG != app.theme.HeaderFG {
+				t.Fatalf("expected 'Real heading' styled HeaderFG after fenced block, got %+v", ml.spans)
 			}
 		}
-		if strings.Contains(ml.text, "# shell comment") && len(ml.spans) > 0 && ml.spans[0].FG == app.theme.Accent {
-			t.Fatalf("did not expect fenced '# shell comment' recolored as heading Accent: %+v", ml.spans)
+		if strings.Contains(ml.text, "# shell comment") && len(ml.spans) > 0 && ml.spans[0].FG == app.theme.HeaderFG {
+			t.Fatalf("did not expect fenced '# shell comment' recolored as heading HeaderFG: %+v", ml.spans)
 		}
 	}
 	if !foundHeading {

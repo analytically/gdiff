@@ -520,17 +520,17 @@ func (a *App) renderAgentMarkdownLines(body string, innerW int) []styledRespLine
 			continue
 		}
 		spans := rl.spans
-		// Use calm Accent blue for section headings and bullet lead-in labels inside the inline card.
+		// Quiet GitHub styling: calm HeaderFG bold for headings & neutral labels, amber WarnFG for risk labels.
 		if !inFence && rawTr != "" {
 			if isMarkdownHeadingLine(rawTr) && len(spans) > 0 {
 				cp := make([]highlight.Span, len(spans))
 				copy(cp, spans)
 				for si := range cp {
-					cp[si].FG = a.theme.Accent
+					cp[si].FG = a.theme.HeaderFG
 				}
 				spans = cp
 			} else {
-				spans = styleBulletLeadIn(rl.text, spans, a.theme.Accent)
+				spans = styleBulletLeadIn(rl.text, spans, a.theme.HeaderFG, a.theme.WarnFG)
 			}
 		}
 		if textDisplayWidth(rl.text) <= innerW {
@@ -543,9 +543,19 @@ func (a *App) renderAgentMarkdownLines(body string, innerW int) []styledRespLine
 	return out
 }
 
-// styleBulletLeadIn colors short bullet labels like "• What changed:" or
-// "• Subtle risk (async copy):" in Accent bold while preserving all other spans.
-func styleBulletLeadIn(text string, spans []highlight.Span, accent tcell.Color) []highlight.Span {
+func isRiskLeadLabel(label string) bool {
+	low := strings.ToLower(label)
+	for _, kw := range []string{"risk", "warn", "caveat", "danger", "panic", "race", "leak", "bug", "failure", "edge case"} {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// styleBulletLeadIn colors short bullet labels like "• What changed:" in HeaderFG bold
+// and risk/warning labels like "• Subtle risk:" in WarnFG bold while preserving all other spans.
+func styleBulletLeadIn(text string, spans []highlight.Span, neutralFG, riskFG tcell.Color) []highlight.Span {
 	i := 0
 	for i < len(text) && (text[i] == ' ' || text[i] == '\t') {
 		i++
@@ -569,10 +579,14 @@ func styleBulletLeadIn(text string, spans []highlight.Span, accent tcell.Color) 
 	if strings.Contains(label, ". ") || len([]rune(label)) > 48 {
 		return spans
 	}
+	leadFG := neutralFG
+	if riskFG != 0 && isRiskLeadLabel(label) {
+		leadFG = riskFG
+	}
 	labelEnd := labelStart + afterColon
 	out := make([]highlight.Span, 0, len(spans)+2)
 	inserted := false
-	lead := highlight.Span{Start: labelStart, End: labelEnd, FG: accent, Bold: true}
+	lead := highlight.Span{Start: labelStart, End: labelEnd, FG: leadFG, Bold: true}
 	for _, sp := range spans {
 		if sp.End <= labelStart {
 			out = append(out, sp)
@@ -665,17 +679,39 @@ func wrapStyledLine(text string, spans []highlight.Span, maxW int) []styledRespL
 		return []styledRespLine{{text: ""}}
 	}
 
+	// Hanging indent for bullet continuation lines ("• ..." -> "  ...").
+	hangPrefix := ""
+	leadSp := 0
+	for leadSp < n && text[leadSp] == ' ' {
+		leadSp++
+	}
+	if strings.HasPrefix(text[leadSp:], "• ") && maxW > leadSp+6 {
+		hangPrefix = text[:leadSp] + "  "
+	}
+	hangW := textDisplayWidth(hangPrefix)
+
 	var out []styledRespLine
 	emitRange := func(s, e int) {
-		out = append(out, styledRespLine{text: text[s:e], spans: sliceSpans(s, e)})
+		if len(out) == 0 || hangPrefix == "" {
+			out = append(out, styledRespLine{text: text[s:e], spans: sliceSpans(s, e)})
+			return
+		}
+		shifted := sliceSpans(s, e)
+		shiftBy := len(hangPrefix)
+		for i := range shifted {
+			shifted[i].Start += shiftBy
+			shifted[i].End += shiftBy
+		}
+		out = append(out, styledRespLine{text: hangPrefix + text[s:e], spans: shifted})
 	}
 	lineStart := words[0].start
 	lineEnd := words[0].end
 	lineW := words[0].w
+	curLimit := maxW
 	for i := 1; i < len(words); i++ {
 		wd := words[i]
 		gapW := textDisplayWidth(text[lineEnd:wd.start])
-		if lineW+gapW+wd.w <= maxW {
+		if lineW+gapW+wd.w <= curLimit {
 			lineEnd = wd.end
 			lineW += gapW + wd.w
 			continue
@@ -684,6 +720,9 @@ func wrapStyledLine(text string, spans []highlight.Span, maxW int) []styledRespL
 		lineStart = wd.start
 		lineEnd = wd.end
 		lineW = wd.w
+		if hangPrefix != "" {
+			curLimit = max(4, maxW-hangW)
+		}
 	}
 	emitRange(lineStart, lineEnd)
 	return out
@@ -721,10 +760,11 @@ func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 		meta = "agent"
 	}
 
-	cardBG := a.surface(a.theme.InfoBG)
+	cardBG := a.surface(a.theme.HeaderBG)
 	bg := tcell.StyleDefault.Background(cardBG).Foreground(a.theme.FG)
-	borderSt := bg.Foreground(a.theme.InfoFG)
-	accentSt := bg.Foreground(a.theme.Accent).Bold(true)
+	borderSt := bg.Foreground(a.theme.Border)
+	titleSt := bg.Foreground(a.theme.HeaderFG).Bold(true)
+	closeSt := tcell.StyleDefault.Background(a.theme.CursorBG).Foreground(a.theme.Muted)
 	fillRow(a.screen, cx, y, cardW, bg)
 
 	// Collapsed persisted card: flat single-row expandable pill (no dangling box corners).
@@ -732,11 +772,10 @@ func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 		if inlineRow != 0 {
 			return
 		}
-		a.screen.SetContent(cx, y, '▎', nil, bg.Foreground(a.theme.Accent))
+		a.screen.SetContent(cx, y, '▎', nil, bg.Foreground(a.theme.Muted))
 		closeX := cx + cardW - 5
 		limitX := cx + cardW - 2
 		if closeX > cx+6 {
-			closeSt := tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.FooterFG)
 			sx := drawText(a.screen, closeX, y, cx+cardW-1, " × ", closeSt)
 			a.agentRespBtns = append(a.agentRespBtns, agentRespBtnHit{
 				y: y, startX: closeX, endX: sx, key: 'q', cardID: card.ID, action: "delete",
@@ -747,7 +786,7 @@ func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 		if extractedTitle != "" {
 			title = extractedTitle
 		}
-		hx := drawTextEllipRight(a.screen, cx+2, y, limitX, "▸ "+title, accentSt)
+		hx := drawTextEllipRight(a.screen, cx+2, y, limitX, "▸ "+title, titleSt)
 		lineWord := "lines"
 		if len(lines) == 1 {
 			lineWord = "line"
@@ -781,7 +820,6 @@ func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 		closeX := cx + cardW - 5
 		limitX := cx + cardW - 2
 		if closeX > cx+6 {
-			closeSt := tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.FooterFG)
 			sx := drawText(a.screen, closeX, y, cx+cardW-1, " × ", closeSt)
 			delAction := ""
 			cid := ""
@@ -804,18 +842,18 @@ func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 			prefix = " ▾ "
 		}
 		if extractedTitle != "" && !loading {
-			hx := drawTextEllipRight(a.screen, cx+2, y, limitX, prefix+extractedTitle, accentSt)
+			hx := drawTextEllipRight(a.screen, cx+2, y, limitX, prefix+extractedTitle, titleSt)
 			if limitX-hx > textDisplayWidth(meta)+4 {
 				drawTextEllipRight(a.screen, hx, y, limitX, " · "+meta+" ", bg.Foreground(a.theme.Muted))
 			} else {
-				drawText(a.screen, hx, y, limitX, " ", accentSt)
+				drawText(a.screen, hx, y, limitX, " ", titleSt)
 			}
 		} else {
 			header := prefix + meta + " "
 			if loading {
 				header = " ✦ " + meta + " · thinking… "
 			}
-			drawTextEllipRight(a.screen, cx+2, y, limitX, header, accentSt)
+			drawTextEllipRight(a.screen, cx+2, y, limitX, header, titleSt)
 		}
 		if card != nil {
 			a.agentRespBtns = append(a.agentRespBtns, agentRespBtnHit{
@@ -830,7 +868,7 @@ func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 			a.screen.SetContent(cx+c, y, '─', nil, borderSt)
 		}
 		a.screen.SetContent(cx+cardW-1, y, '╯', nil, borderSt)
-		btnSt := tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.HeaderFG)
+		btnSt := tcell.StyleDefault.Background(a.theme.CursorBG).Foreground(a.theme.FooterFG)
 		type btnSpec struct {
 			key    rune
 			action string
