@@ -309,8 +309,7 @@ func (a *App) menuItems(id menuID) []menuItem {
 	case menuView:
 		isSplit := a.opts.Mode == changeset.ModeSplit
 		isUni := a.opts.Mode == changeset.ModeUnified
-		isAuto := a.opts.Mode == changeset.ModeAuto
-		isSmart := a.opts.Mode == changeset.ModeSmart
+		isSmart := a.opts.Mode == changeset.ModeSmart || a.opts.Mode == changeset.ModeAuto
 		bc := a.opts.Breadcrumbs
 		if bc == "" {
 			bc = "off"
@@ -330,10 +329,9 @@ func (a *App) menuItems(id menuID) []menuItem {
 				a.rebuildLayoutPreservingActiveFile(nil)
 				return false
 			}},
-			{label: "Auto layout", hint: "m", checked: boolPtr(isAuto), radio: true, action: func(a *App) bool { a.setMode(changeset.ModeAuto); return false }},
 			{label: "Unified view", hint: "1", checked: boolPtr(isUni), radio: true, action: func(a *App) bool { a.setMode(changeset.ModeUnified); return false }},
 			{label: "Split view", hint: "2", checked: boolPtr(isSplit), radio: true, action: func(a *App) bool { a.setMode(changeset.ModeSplit); return false }},
-			{label: "Smart (unified new/del)", hint: "3", checked: boolPtr(isSmart), radio: true, action: func(a *App) bool { a.setMode(changeset.ModeSmart); return false }},
+			{label: "Smart (auto + unified new/del)", hint: "3", checked: boolPtr(isSmart), radio: true, action: func(a *App) bool { a.setMode(changeset.ModeSmart); return false }},
 			{separator: true},
 			// Diff & Content Filters
 			{label: "Ignore: " + a.effectiveIgnoreMode().Label(), hint: "W", action: func(a *App) bool {
@@ -1206,10 +1204,9 @@ type paletteCmd struct {
 
 func (a *App) paletteCommands() []paletteCmd {
 	cmds := []paletteCmd{
-		{label: "View: Auto layout", group: "View", action: func(a *App) bool { a.setMode(changeset.ModeAuto); return false }},
-		{label: "View: Split mode", group: "View", action: func(a *App) bool { a.setMode(changeset.ModeSplit); return false }},
 		{label: "View: Unified mode (1)", group: "View", action: func(a *App) bool { a.setMode(changeset.ModeUnified); return false }},
-		{label: "View: Smart mode — unified new/del (3)", group: "View", action: func(a *App) bool { a.setMode(changeset.ModeSmart); return false }},
+		{label: "View: Split mode (2)", group: "View", action: func(a *App) bool { a.setMode(changeset.ModeSplit); return false }},
+		{label: "View: Smart mode — auto + unified new/del (3)", group: "View", action: func(a *App) bool { a.setMode(changeset.ModeSmart); return false }},
 		{label: "View: Toggle wrap", group: "View", action: func(a *App) bool { a.opts.Wrap = !a.opts.Wrap; return false }},
 		{label: "View: Toggle sidebar", group: "View", action: func(a *App) bool {
 			a.showSidebar = !a.showSidebar

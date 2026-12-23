@@ -710,6 +710,21 @@ func TestSmartModeUnifiedForAddedAndDeleted(t *testing.T) {
 	if app.opts.Mode != changeset.ModeSmart || !app.layout.smart {
 		t.Fatalf("expected '3' to enter smart mode, got mode=%v smart=%v", app.opts.Mode, app.layout.smart)
 	}
+	// Smart falls back to unified when narrower than AutoSplitMinWidth (default 116).
+	if app.useSplit(100) || !app.useSplit(120) {
+		t.Fatalf("expected smart mode unified at 100 and split at 120")
+	}
+	// Auto layout entry is collapsed into Smart in both View menu and command palette.
+	for _, it := range app.menuItems(menuView) {
+		if it.label == "Auto layout" {
+			t.Fatal("expected 'Auto layout' removed from View menu")
+		}
+	}
+	for _, cmd := range app.paletteCommands() {
+		if cmd.label == "View: Auto layout" {
+			t.Fatal("expected 'View: Auto layout' removed from command palette")
+		}
+	}
 }
 
 func TestFileBarCopyAndExpandAllButtons(t *testing.T) {

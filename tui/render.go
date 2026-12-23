@@ -208,11 +208,12 @@ func (a *App) sidebarBounds(w int) (sidebarX, borderX, diffX, diffW int) {
 
 func (a *App) useSplit(diffW int) bool {
 	switch a.opts.Mode {
-	case changeset.ModeSplit, changeset.ModeSmart:
+	case changeset.ModeSplit:
 		return diffW >= 50
 	case changeset.ModeUnified:
 		return false
 	default:
+		// Both ModeSmart and legacy ModeAuto share the comfortable split width threshold.
 		minW := a.opts.AutoSplitMinWidth
 		if minW <= 0 {
 			minW = 116
@@ -2122,15 +2123,15 @@ func (a *App) drawFooter(w, y int) {
 	}
 
 	modeLabel := a.opts.Mode.String()
-	if a.opts.Mode == changeset.ModeAuto {
+	if a.opts.Mode == changeset.ModeAuto || a.opts.Mode == changeset.ModeSmart {
 		diffW := w
 		if sw := a.sidebarWidth(); sw > 0 {
 			diffW = w - sw - 1
 		}
 		if a.useSplit(diffW) {
-			modeLabel = "auto:split"
+			modeLabel += ":split"
 		} else {
-			modeLabel = "auto:unified"
+			modeLabel += ":unified"
 		}
 	}
 	lx = sep(lx)
