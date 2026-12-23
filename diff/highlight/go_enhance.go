@@ -1,9 +1,6 @@
 package highlight
 
-import (
-	"strings"
-	"unicode"
-)
+import "strings"
 
 var goBuiltins = map[string]bool{
 	"append": true, "cap": true, "clear": true, "close": true, "complex": true,
@@ -41,6 +38,13 @@ func enhanceGoLine(text string, base []Span, pal Palette) []Span {
 	}
 	var overlays []Span
 	n := len(text)
+	trimmed := strings.TrimLeft(text, " \t")
+	isFuncSig := strings.HasPrefix(trimmed, "func ")
+	isTypeDecl := strings.HasPrefix(trimmed, "type ")
+	fieldStart, fieldEnd, typeZoneStart, isStructField := detectGoStructFieldDef(text)
+	if !isStructField {
+		fieldStart, fieldEnd, typeZoneStart = -1, -1, n
+	}
 
 	// Scan line while respecting strings and comments.
 	for i := 0; i < n; {
@@ -134,7 +138,13 @@ func enhanceGoLine(text string, base []Span, pal Palette) []Span {
 			i = j
 			continue
 		}
-		// Identifier / keyword / type / builtin / function call.
+		// Assignment, comparison, and arithmetic operators (matches GitHub Dark Default #79c0ff).
+		if opLen := goOperatorLen(text, i); opLen > 0 {
+			overlays = appendSpan(overlays, n, Span{Start: i, End: i + opLen, FG: pal.Number})
+			i += opLen
+			continue
+		}
+		// Identifier / keyword / type / builtin / function call / struct field.
 		if isIdentStart(ch) {
 			j := i + 1
 			for j < n && isIdentChar(text[j]) {
@@ -145,6 +155,8 @@ func enhanceGoLine(text string, base []Span, pal Palette) []Span {
 			isCall := j < n && text[j] == '('
 
 			switch {
+			case isStructField && i == fieldStart && j == fieldEnd:
+				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Number})
 			case !isSelector && goKeywords[word]:
 				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Keyword})
 			case !isSelector && goConsts[word]:
@@ -156,9 +168,9 @@ func enhanceGoLine(text string, base []Span, pal Palette) []Span {
 			case isCall && isFuncDeclName(text, i):
 				// Match GitHub Dark Default: function declarations are purple, call sites stay default FG.
 				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Func})
-			case isSelector && len(word) > 0 && unicode.IsUpper(rune(word[0])):
-				// Exported selector after dot (e.g. t.VerifiedAt, c.Notes, http.StatusOK).
-				// Matches GitHub Dark Default's sky-blue variable.other.member color.
+			case isSelector && !isCall && i < typeZoneStart && !isTypeDecl && !isFuncSig && !isTypeQualifiedSelector(text, i):
+				// Field/member selector after dot (e.g. c.kMHAF32..., t.VerifiedAt, http.StatusOK).
+				// Skip type positions (e.g. unsafe.Pointer in struct field defs, *sync.Mutex, []pkg.Type, func sigs).
 				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Number})
 			}
 			i = j
@@ -171,6 +183,120 @@ func enhanceGoLine(text string, base []Span, pal Palette) []Span {
 		return base
 	}
 	return overlays
+}
+
+func goOperatorLen(text string, i int) int {
+	ch := text[i]
+	if i+1 < len(text) {
+		b := text[i+1]
+		switch {
+		case (ch == ':' || ch == '!' || ch == '=' || ch == '<' || ch == '>' ||
+			ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == '%' ||
+			ch == '&' || ch == '|' || ch == '^') && b == '=':
+			return 2
+		case ch == '&' && b == '&',
+			ch == '|' && b == '|',
+			ch == '<' && (b == '-' || b == '<'),
+			ch == '>' && b == '>',
+			ch == '+' && b == '+',
+			ch == '-' && b == '-':
+			return 2
+		}
+	}
+	switch ch {
+	case '=', '<', '>', '+', '-', '*', '/', '%', '&', '|', '^', '!':
+		return 1
+	}
+	return 0
+}
+
+// isTypeQualifiedSelector reports whether a selector starting at start (right after '.')
+// is preceded by a Go type prefix such as '*', '[]', or 'map['.
+func isTypeQualifiedSelector(text string, dotIdentStart int) bool {
+	k := dotIdentStart - 1 // '.'
+	if k <= 0 {
+		return false
+	}
+	k-- // last char of receiver ident
+	for k >= 0 && isIdentChar(text[k]) {
+		k--
+	}
+	if k < 0 {
+		return false
+	}
+	return text[k] == '*' || text[k] == ']'
+}
+
+// detectGoStructFieldDef detects single-line Go struct field declarations such as
+// "    kDFlash2DynConv1D unsafe.Pointer" or "    Name string `json:\"name\"`".
+func detectGoStructFieldDef(text string) (fieldStart, fieldEnd, typeStart int, ok bool) {
+	n := len(text)
+	i := 0
+	for i < n && (text[i] == ' ' || text[i] == '\t') {
+		i++
+	}
+	if i >= n || !isIdentStart(text[i]) {
+		return 0, 0, 0, false
+	}
+	fieldStart = i
+	for i < n && isIdentChar(text[i]) {
+		i++
+	}
+	fieldEnd = i
+	name := text[fieldStart:fieldEnd]
+	if goKeywords[name] || goConsts[name] || goTypes[name] {
+		return 0, 0, 0, false
+	}
+	wsStart := i
+	for i < n && (text[i] == ' ' || text[i] == '\t') {
+		i++
+	}
+	if i == wsStart || i >= n {
+		return 0, 0, 0, false
+	}
+	typeStart = i
+	rest := text[typeStart:]
+	switch {
+	case rest[0] == '*',
+		strings.HasPrefix(rest, "[]"),
+		strings.HasPrefix(rest, "map["),
+		strings.HasPrefix(rest, "chan "),
+		strings.HasPrefix(rest, "<-chan "),
+		strings.HasPrefix(rest, "func("),
+		strings.HasPrefix(rest, "interface{"),
+		strings.HasPrefix(rest, "struct{"):
+		return fieldStart, fieldEnd, typeStart, true
+	case rest[0] == '[':
+		j := 1
+		for j < len(rest) && ((rest[j] >= '0' && rest[j] <= '9') || rest[j] == '.') {
+			j++
+		}
+		if j > 1 && j < len(rest) && rest[j] == ']' {
+			return fieldStart, fieldEnd, typeStart, true
+		}
+	case isIdentStart(rest[0]):
+		j := 1
+		for j < len(rest) && isIdentChar(rest[j]) {
+			j++
+		}
+		tok := rest[:j]
+		if goKeywords[tok] || goConsts[tok] {
+			return 0, 0, 0, false
+		}
+		// Optional package qualifier: pkg.Type
+		if j < len(rest) && rest[j] == '.' && j+1 < len(rest) && isIdentStart(rest[j+1]) {
+			j++
+			for j < len(rest) && isIdentChar(rest[j]) {
+				j++
+			}
+		}
+		after := strings.TrimLeft(rest[j:], " \t")
+		if after == "" || strings.HasPrefix(after, "//") || strings.HasPrefix(after, "/*") ||
+			after[0] == '`' || after[0] == ',' || after[0] == '}' {
+			return fieldStart, fieldEnd, typeStart, true
+		}
+	}
+	return 0, 0, 0, false
 }
 
 func isIdentStart(b byte) bool {

@@ -762,8 +762,15 @@ func (a *App) drawCollapsedGapBar(x, y, w int, split bool, sr streamRow) {
 	barSt := tcell.StyleDefault.Background(a.surface(a.theme.HunkBG)).Foreground(a.theme.Muted)
 	fillRow(a.screen, x, y, w, barSt)
 
-	btnBG := a.theme.SidebarSel
-	btnSt := tcell.StyleDefault.Background(btnBG).Foreground(a.theme.FG).Bold(true)
+	btnBG := a.theme.HunkBtnBG
+	if btnBG == 0 {
+		btnBG = a.theme.SidebarSel
+	}
+	btnFG := a.theme.FG
+	if a.theme.Name == "github-dark-default" {
+		btnFG = a.theme.Muted
+	}
+	btnSt := tcell.StyleDefault.Background(btnBG).Foreground(btnFG).Bold(true)
 
 	glyph := "↕"
 	switch sr.gapAct {

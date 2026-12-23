@@ -1891,12 +1891,12 @@ func TestGitHubCleanGapBarAlignmentAndAssemblyTabs(t *testing.T) {
 	for col := range 10 {
 		_, _, st, _ := sim.GetContent(col, gapY)
 		_, bg, _ := st.Decompose()
-		if bg != app.theme.SidebarSel {
-			t.Fatalf("expected gap expand button BG at col=%d to equal SidebarSel (%v), got %v", col, app.theme.SidebarSel, bg)
+		if bg != app.theme.HunkBtnBG {
+			t.Fatalf("expected gap expand button BG at col=%d to equal HunkBtnBG (%v), got %v", col, app.theme.HunkBtnBG, bg)
 		}
 	}
 	_, _, afterBtnSt, _ := sim.GetContent(10, gapY)
-	if _, bg, _ := afterBtnSt.Decompose(); bg == app.theme.SidebarSel {
+	if _, bg, _ := afterBtnSt.Decompose(); bg == app.theme.HunkBtnBG {
 		t.Fatalf("expected gap expand button to end cleanly at col 10 (matching 10-col line-number gutter)")
 	}
 	gapRow := readSimRow(sim, gapY, 120)

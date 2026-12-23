@@ -28,6 +28,7 @@ type Theme struct {
 	FileBarFG   tcell.Color
 	HunkBG      tcell.Color
 	HunkFG      tcell.Color
+	HunkBtnBG   tcell.Color
 	LineNumFG   tcell.Color
 	EmptyBG     tcell.Color
 	AddBG       tcell.Color
@@ -80,10 +81,10 @@ var catalog = map[string]Theme{
 		BG: rgb(0x0d1117), FG: rgb(0xf0f6fc), Muted: rgb(0x9198a1), Border: rgb(0x3d444d),
 		HeaderBG: rgb(0x151b23), HeaderFG: rgb(0xf0f6fc), SidebarBG: rgb(0x010409),
 		SidebarSel: rgb(0x1f3a5f), SidebarAct: rgb(0x151b23), FileBarBG: rgb(0x151b23),
-		FileBarFG: rgb(0xf0f6fc), HunkBG: rgb(0x121d2f), HunkFG: rgb(0x79c0ff),
-		LineNumFG: rgb(0x6e7681), EmptyBG: rgb(0x151b23),
-		AddBG: rgb(0x12261e), AddGutterBG: rgb(0x1c4428), AddGutterFG: rgb(0xc9e5ce), AddStrongBG: rgb(0x216e39), AddFG: rgb(0x3fb950),
-		DelBG: rgb(0x2d1517), DelGutterBG: rgb(0x461c1f), DelGutterFG: rgb(0xeec9c7), DelStrongBG: rgb(0x672427), DelFG: rgb(0xf85149),
+		FileBarFG: rgb(0xf0f6fc), HunkBG: rgb(0x121d2f), HunkFG: rgb(0x79c0ff), HunkBtnBG: rgb(0x0c2d6b),
+		LineNumFG: rgb(0x9198a1), EmptyBG: rgb(0x151b23),
+		AddBG: rgb(0x12261e), AddGutterBG: rgb(0x1c4428), AddGutterFG: rgb(0x9198a1), AddStrongBG: rgb(0x216e39), AddFG: rgb(0x3fb950),
+		DelBG: rgb(0x2d1517), DelGutterBG: rgb(0x461c1f), DelGutterFG: rgb(0x9198a1), DelStrongBG: rgb(0x672427), DelFG: rgb(0xf85149),
 		ModFG: rgb(0xd29922), RenFG: rgb(0xab7df8), Accent: rgb(0x4493f8), CursorBG: rgb(0x1c2128),
 		SearchBG: rgb(0xd29922), SearchFG: rgb(0x0d1117),
 		InfoBG: rgb(0x13233a), InfoFG: rgb(0x4493f8), WarnBG: rgb(0x342913), WarnFG: rgb(0xd29922),
@@ -308,6 +309,9 @@ func fillDerivedColors(t Theme) Theme {
 	}
 	if t.DelGutterFG == 0 {
 		t.DelGutterFG = blendColor(t.LineNumFG, t.DelFG, 50)
+	}
+	if t.HunkBtnBG == 0 {
+		t.HunkBtnBG = t.SidebarSel
 	}
 	return t
 }

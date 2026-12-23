@@ -125,4 +125,37 @@ func TestGoSemanticHighlighting(t *testing.T) {
 			t.Fatalf("expected call site not highlighted as Func, got %+v", callSpans)
 		}
 	}
+
+	// Struct field names highlight in sky-blue Number while qualified types (unsafe.Pointer) stay default FG.
+	fieldLine := "\tkDFlash2DynConv1D       unsafe.Pointer"
+	fieldSpans := h.Line("app.go", fieldLine)
+	hasField := false
+	for _, sp := range fieldSpans {
+		tok := fieldLine[sp.Start:sp.End]
+		if tok == "kDFlash2DynConv1D" && sp.FG == pal.Number {
+			hasField = true
+		}
+		if tok == "Pointer" {
+			t.Fatalf("expected unsafe.Pointer to stay default FG, got %+v", fieldSpans)
+		}
+	}
+	if !hasField {
+		t.Fatalf("expected struct field name highlighted in Number color, got %+v", fieldSpans)
+	}
+
+	// Unexported field selectors (c.kMHAF32...) and operators (=, !=) highlight in Number color.
+	stmtLine := "\tif c.kMHAF32, err = loadKernel(\"k\"); err != nil {"
+	stmtSpans := h.Line("app.go", stmtLine)
+	wantBlue := map[string]bool{"kMHAF32": false, "=": false, "!=": false, "nil": false}
+	for _, sp := range stmtSpans {
+		tok := stmtLine[sp.Start:sp.End]
+		if _, ok := wantBlue[tok]; ok && sp.FG == pal.Number {
+			wantBlue[tok] = true
+		}
+	}
+	for tok, ok := range wantBlue {
+		if !ok {
+			t.Fatalf("expected %q highlighted in Number color in %q, got %+v", tok, stmtLine, stmtSpans)
+		}
+	}
 }
