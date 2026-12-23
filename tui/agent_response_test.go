@@ -384,8 +384,11 @@ func TestExtractAgentTitleAndAccentHeadings(t *testing.T) {
 
 	app.drawInlineAgentRow(0, 0, 100, "", 0)
 	hdr := readSimScreen(sim, 100, 1)
-	if !strings.Contains(hdr, "CUDA port of V centroid kernel") || !strings.Contains(hdr, "agy (low)") {
-		t.Fatalf("expected extracted title and model metadata in inline card header, got %q", hdr)
+	if !strings.Contains(hdr, "CUDA port of V centroid kernel") {
+		t.Fatalf("expected extracted title in inline card header, got %q", hdr)
+	}
+	if strings.Contains(hdr, "agy (low)") {
+		t.Fatalf("did not expect redundant model metadata in inline card header, got %q", hdr)
 	}
 }
 
@@ -474,8 +477,8 @@ func TestPersistedAgentCardsAlwaysShowAndCollapse(t *testing.T) {
 		t.Fatalf("expected first card collapsed to clean flat pill and second expanded:\n%s", collapsed)
 	}
 	for _, row := range strings.Split(collapsed, "\n") {
-		if strings.Contains(row, "First card") && (strings.Contains(row, "╭") || strings.Contains(row, "╮")) {
-			t.Fatalf("expected collapsed card row without dangling top box corners, got %q", row)
+		if strings.Contains(row, "First card") && (strings.Contains(row, "╭") || strings.Contains(row, "╮") || strings.Contains(row, "agy (low)")) {
+			t.Fatalf("expected collapsed card row without dangling top box corners or redundant model metadata, got %q", row)
 		}
 	}
 	if !app2.persistedCardByID(id1).Collapsed {

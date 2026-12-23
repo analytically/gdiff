@@ -791,10 +791,7 @@ func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 		if len(lines) == 1 {
 			lineWord = "line"
 		}
-		suffix := fmt.Sprintf(" · %s · %d %s", meta, len(lines), lineWord)
-		if extractedTitle == "" {
-			suffix = fmt.Sprintf(" · %d %s", len(lines), lineWord)
-		}
+		suffix := fmt.Sprintf(" · %d %s", len(lines), lineWord)
 		if limitX-hx > textDisplayWidth(suffix)+1 {
 			drawTextEllipRight(a.screen, hx, y, limitX, suffix, bg.Foreground(a.theme.Muted))
 		}
@@ -842,12 +839,7 @@ func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 			prefix = " ▾ "
 		}
 		if extractedTitle != "" && !loading {
-			hx := drawTextEllipRight(a.screen, cx+2, y, limitX, prefix+extractedTitle, titleSt)
-			if limitX-hx > textDisplayWidth(meta)+4 {
-				drawTextEllipRight(a.screen, hx, y, limitX, " · "+meta+" ", bg.Foreground(a.theme.Muted))
-			} else {
-				drawText(a.screen, hx, y, limitX, " ", titleSt)
-			}
+			drawTextEllipRight(a.screen, cx+2, y, limitX, prefix+extractedTitle+" ", titleSt)
 		} else {
 			header := prefix + meta + " "
 			if loading {
