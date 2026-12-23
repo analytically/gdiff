@@ -151,3 +151,17 @@ func TestASTSuppressedSkipsWordDiffAndShowsFallbackBadge(t *testing.T) {
 		t.Fatalf("expected per-file 'line' fallback badge when AST diff fails/falls back, got %q", rowHeader)
 	}
 }
+
+func TestHunkUnifiedLexStateKeepsOldAndNewSeparateAcrossContext(t *testing.T) {
+	app := New(changeset.Options{Mode: changeset.ModeUnified, Theme: "github-dark-default"})
+	hk := &changeset.Hunk{
+		Lines: []changeset.DiffLine{
+			{Kind: changeset.LineDelete, OldNum: 1, Text: "/* deleted opener"},
+			{Kind: changeset.LineContext, OldNum: 2, NewNum: 1, Text: "x := 1"},
+			{Kind: changeset.LineAdd, NewNum: 2, Text: "y := 2"},
+		},
+	}
+	if got := app.hunkUnifiedLexState("a.go", hk, 2); got != 0 {
+		t.Fatalf("expected deleted '/*' not to poison '+' line after context line, got state=%d", got)
+	}
+}

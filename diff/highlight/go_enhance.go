@@ -72,7 +72,7 @@ func enhanceGoLineState(text string, base []Span, pal Palette, in LexState) ([]S
 	isFuncSig := strings.HasPrefix(trimmed, "func ")
 	funcSigEnd := n
 	if isFuncSig {
-		if brace := strings.IndexByte(text, '{'); brace >= 0 {
+		if brace := findGoFuncBodyBrace(text); brace >= 0 {
 			funcSigEnd = brace
 		}
 	}
@@ -248,6 +248,60 @@ func goOperatorLen(text string, i int) int {
 		return 1
 	}
 	return 0
+}
+
+// findGoFuncBodyBrace returns the byte index of the top-level '{' opening a Go
+// function body (parenDepth == 0 and outside strings/comments), skipping braces
+// inside parameter types such as interface{} or struct{...}.
+func findGoFuncBodyBrace(text string) int {
+	n := len(text)
+	paren := 0
+	for i := 0; i < n; i++ {
+		ch := text[i]
+		if ch == '/' && i+1 < n && text[i+1] == '/' {
+			break
+		}
+		if ch == '"' || ch == '\'' {
+			q := ch
+			i++
+			for i < n {
+				if text[i] == '\\' && i+1 < n {
+					i += 2
+					continue
+				}
+				if text[i] == q {
+					break
+				}
+				i++
+			}
+			continue
+		}
+		switch ch {
+		case '(':
+			paren++
+		case ')':
+			if paren > 0 {
+				paren--
+			}
+		case '{':
+			if paren == 0 {
+				// Skip return-type literals like "func F() interface{} {" or "struct{} {".
+				k := i - 1
+				for k >= 0 && (text[k] == ' ' || text[k] == '\t') {
+					k--
+				}
+				end := k + 1
+				for k >= 0 && isIdentChar(text[k]) {
+					k--
+				}
+				if kw := text[k+1 : end]; kw == "interface" || kw == "struct" {
+					continue
+				}
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 // isTypeQualifiedSelector reports whether a selector starting at start (right after '.')

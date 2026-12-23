@@ -96,16 +96,18 @@ func TestNetBraceDepthIgnoresStringsAndComments(t *testing.T) {
 	if got := netBraceDepth([][]byte{[]byte("}\n")}); got != 0 {
 		t.Fatalf("expected unmatched '}' clamped at 0, got %d", got)
 	}
-	// Verify disjoint chunk split on >1 line gap (kills line-jump boundary mutants).
-	disjointRaw := []byte(`{"language":"C","status":"changed","chunks":[[{"lhs":{"line_number":0},"rhs":{"line_number":0}},{"lhs":{"line_number":2},"rhs":{"line_number":2}}]]}`)
+	// Verify disjoint chunk split on >1 line gap with large enough separation to stay 2 distinct hunks.
+	oldDis := []byte("l0\nl1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n")
+	newDis := []byte("L0\nl1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nL10\n")
+	disjointRaw := []byte(`{"language":"C","status":"changed","chunks":[[{"lhs":{"line_number":0},"rhs":{"line_number":0}},{"lhs":{"line_number":10},"rhs":{"line_number":10}}]]}`)
 	fdDis, ok := parseDifftJSON(
 		changeset.FileEntry{Path: "d.c", Status: changeset.StatusModified},
-		[]byte("a\nb\nc\n"),
-		[]byte("A\nb\nC\n"),
+		oldDis,
+		newDis,
 		disjointRaw,
 	)
-	if !ok || len(fdDis.Hunks) != 1 && len(fdDis.Hunks) != 2 {
-		t.Fatalf("expected valid split/merged hunks for disjoint chunk, ok=%v hunks=%+v", ok, fdDis.Hunks)
+	if !ok || len(fdDis.Hunks) != 2 {
+		t.Fatalf("expected 2 distinct hunks for widely disjoint chunk, ok=%v hunks=%d", ok, len(fdDis.Hunks))
 	}
 }
 

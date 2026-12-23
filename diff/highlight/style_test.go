@@ -194,4 +194,20 @@ func TestGoSemanticHighlighting(t *testing.T) {
 	if !hasBodySel {
 		t.Fatalf("expected selector Bar in single-line func body highlighted in Number color, got %+v", oneSpans)
 	}
+	// '{' inside interface{} / struct{} must not end funcSigEnd early.
+	ifaceSig := "func Handle(x interface{}, ctx context.Context) { return c.Baz }"
+	ifaceSpans := h.Line("app.go", ifaceSig)
+	hasIfaceBody := false
+	for _, sp := range ifaceSpans {
+		tok := ifaceSig[sp.Start:sp.End]
+		if tok == "Context" && sp.FG == pal.Number {
+			t.Fatalf("expected param type context.Context after interface{} not highlighted as field, got %+v", ifaceSpans)
+		}
+		if tok == "Baz" && sp.FG == pal.Number {
+			hasIfaceBody = true
+		}
+	}
+	if !hasIfaceBody {
+		t.Fatalf("expected selector Baz after body '{' highlighted in Number color, got %+v", ifaceSpans)
+	}
 }

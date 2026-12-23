@@ -1421,8 +1421,13 @@ func (a *App) hunkUnifiedLexState(filePath string, hk *changeset.Hunk, lineIdx i
 		case changeset.LineAdd:
 			newSt = a.hl.NextLexState(filePath, ln.Text, newSt)
 		default:
-			out := a.hl.NextLexState(filePath, ln.Text, oldSt)
-			oldSt, newSt = out, out
+			if oldSt == newSt {
+				out := a.hl.NextLexState(filePath, ln.Text, oldSt)
+				oldSt, newSt = out, out
+			} else {
+				oldSt = a.hl.NextLexState(filePath, ln.Text, oldSt)
+				newSt = a.hl.NextLexState(filePath, ln.Text, newSt)
+			}
 		}
 	}
 	if lineIdx < len(hk.Lines) && hk.Lines[lineIdx].Kind == changeset.LineAdd {
