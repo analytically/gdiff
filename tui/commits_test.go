@@ -2392,9 +2392,9 @@ func TestCommitsModeFocusVisualIndicators(t *testing.T) {
 	if fg, _, _ := leftRuleSt.Decompose(); fg != app.theme.Accent {
 		t.Fatalf("focused sidebar expected left top rule Accent (%v), got %v", app.theme.Accent, fg)
 	}
-	_, _, teeSt, _ := sim.GetContent(borderX, 1)
-	if fg, _, _ := teeSt.Decompose(); fg != app.theme.Accent {
-		t.Fatalf("focused sidebar expected top tee Accent (%v), got %v", app.theme.Accent, fg)
+	teeCh, _, teeSt, _ := sim.GetContent(borderX, 1)
+	if fg, _, _ := teeSt.Decompose(); teeCh != '┐' || fg != app.theme.Accent {
+		t.Fatalf("focused sidebar expected top corner '┐' Accent (%v), got %q fg=%v", app.theme.Accent, string(teeCh), fg)
 	}
 	_, _, rightRuleSt, _ := sim.GetContent(borderX+2, 1)
 	if fg, _, _ := rightRuleSt.Decompose(); fg != app.theme.Border {
@@ -2424,6 +2424,10 @@ func TestCommitsModeFocusVisualIndicators(t *testing.T) {
 	_, _, rightRuleSt, _ = sim.GetContent(borderX+2, 1)
 	if fg, _, _ := rightRuleSt.Decompose(); fg != app.theme.Accent {
 		t.Fatalf("focused diff expected right top rule Accent (%v), got %v", app.theme.Accent, fg)
+	}
+	teeCh, _, teeSt, _ = sim.GetContent(borderX, 1)
+	if fg, _, _ := teeSt.Decompose(); teeCh != '┬' || fg != app.theme.Border {
+		t.Fatalf("focused diff expected top tee '┬' Border (%v), got %q fg=%v", app.theme.Border, string(teeCh), fg)
 	}
 	if scr := readSimScreen(sim, w, h); !strings.Contains(scr, "j k scroll") {
 		t.Fatalf("focused diff pane in commits mode expected footer hint 'j k scroll':\n%s", scr)

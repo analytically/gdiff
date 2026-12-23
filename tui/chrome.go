@@ -802,11 +802,14 @@ func (a *App) drawMenuBar(w int) {
 			a.screen.Put(cx, 1, "─", st)
 		}
 		if hasSplit {
+			tee := "┬"
 			teeSt := ruleSt
 			if sidebarFocused {
+				// Use ┐ so the blue horizontal arm never overhangs into the unfocused diff pane.
+				tee = "┐"
 				teeSt = accentRuleSt
 			}
-			a.screen.Put(borderX, 1, "┬", teeSt)
+			a.screen.Put(borderX, 1, tee, teeSt)
 		}
 	}
 }
