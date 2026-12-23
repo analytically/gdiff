@@ -189,7 +189,8 @@ func TestUpdateContract(t *testing.T) {
 func TestFeedbackContract(t *testing.T) {
 	bin := gdiffBin(t)
 	cfgHome := t.TempDir()
-	env := []string{"XDG_CONFIG_HOME=" + cfgHome}
+	stateHome := t.TempDir()
+	env := []string{"XDG_CONFIG_HOME=" + cfgHome, "XDG_STATE_HOME=" + stateHome}
 
 	// --dry-run --json
 	code, out, _ := runCmd(t, "", env, "", bin, "feedback", "--dry-run", "--json", "Resize", "loses", "my", "place")
@@ -396,7 +397,8 @@ func TestShellCompletionsSyntax(t *testing.T) {
 func TestMarkupAndSkillsAndExtensions(t *testing.T) {
 	bin := gdiffBin(t)
 	cfgHome := t.TempDir()
-	env := []string{"XDG_CONFIG_HOME=" + cfgHome}
+	stateHome := t.TempDir()
+	env := []string{"XDG_CONFIG_HOME=" + cfgHome, "XDG_STATE_HOME=" + stateHome}
 
 	// STML markup render --json
 	code, out, _ := runCmd(t, "", env, `<box title="Check"><badge tone="ok">PASS</badge><unknown>hi</unknown></box>`, bin, "markup", "render", "-", "--width", "40", "--color", "never", "--json")

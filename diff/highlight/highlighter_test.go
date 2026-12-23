@@ -419,9 +419,26 @@ func TestChromaPaletteRemapAndMoreAliases(t *testing.T) {
 		{".licenseignore", `*.md`},
 		{".unacceptablelanguageignore", `# skip generated`},
 		{".swift-format", `{"indentation": {"spaces": 2}}`},
+		{".npmrc", `ignore-scripts=true`},
+		{".cshtml", `<h2>@ViewData["Title"]</h2>`},
+		{".swcrc", `{"jsc": {"target": "es2020"}}`},
+		{".prettierrc", `{"singleQuote": true}`},
+		{".clang-format", `BasedOnStyle: Google`},
+		{".clang-tidy", `Checks: modernize-use-trailing-return-type`},
+		{".cmake-format", `format:`},
+		{".sublime-syntax", `name: C++`},
+		{".bazelrc", `build --proto_compiler=protoc`},
+		{".bazelignore", `e2e/`},
 	} {
 		if spans := h.Line(tc.file, tc.line); len(spans) == 0 {
 			t.Fatalf("expected non-empty spans for %s (%q)", tc.file, tc.line)
+		}
+	}
+	// Chroma TextWhitespace must not emit colored whitespace-only spans on .graphql.
+	gql := `type Query { id: ID! }`
+	for _, sp := range h.Line("schema.graphql", gql) {
+		if strings.TrimSpace(gql[sp.Start:sp.End]) == "" {
+			t.Fatalf("unexpected colored whitespace span %q (#%06x) in GraphQL", gql[sp.Start:sp.End], sp.FG.Hex())
 		}
 	}
 }

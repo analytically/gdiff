@@ -469,6 +469,10 @@ func (h *Highlighter) chromaLineStateLocked(filePath, ext, text string, isElixir
 		if end <= offset {
 			break
 		}
+		if tok.Type == chroma.TextWhitespace {
+			offset = end
+			continue
+		}
 		fg, bold, italic, underline := h.resolveStyle(tok.Type)
 		if fg != tcell.ColorDefault {
 			if len(spans) > 0 && spans[len(spans)-1].End == offset && spans[len(spans)-1].FG == fg &&
@@ -519,8 +523,12 @@ func chromaMatchAlias(ext string) string {
 		return "file.html"
 	case ".ru":
 		return "file.rb"
-	case ".gitmodules":
+	case ".gitmodules", ".npmrc":
 		return "file.ini"
+	case ".bazelrc":
+		return "file.properties"
+	case ".cshtml":
+		return "file.html"
 	case ".wxs":
 		return "file.xml"
 	default:

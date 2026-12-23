@@ -124,12 +124,6 @@ func RunSessionCLI(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	sub := args[0]
 	rest := args[1:]
 
-	c, err := NewClient()
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-
 	var req Request
 	asJSON := hasFlag(rest, "--json")
 
@@ -391,6 +385,12 @@ Examples:
 	default:
 		fmt.Fprintf(stderr, "Unknown session subcommand: %s\n", sub)
 		return 2
+	}
+
+	c, err := NewClient()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
 	}
 
 	caps, err := c.Capabilities(ctx)
