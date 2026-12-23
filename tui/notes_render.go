@@ -297,8 +297,6 @@ func commitHeaderRawBodyLines(body string, maxW int) []string {
 	return out
 }
 
-// commitHeaderLines returns ALL unformatted body lines for the commit header card
-// (soft-wrapped per line to card width). Use commitHeaderVisibleRows for pinned cap.
 func formatMergeParentsLine(m git.CommitMeta) string {
 	parents := m.ParentHashes()
 	if len(parents) <= 1 {
@@ -358,6 +356,8 @@ func (a *App) registerParentCommitLinks(x, y, maxX int, text string, m git.Commi
 	}
 }
 
+// commitHeaderLines returns ALL unformatted body lines for the commit header card
+// (soft-wrapped per line to card width). Use commitHeaderVisibleRows for pinned cap.
 func (a *App) commitHeaderLines(m git.CommitMeta) []string {
 	innerW := a.commitHeaderInnerW()
 	if a.commitHdrCacheHash == m.Hash && a.commitHdrCacheW == innerW {

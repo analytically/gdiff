@@ -2561,9 +2561,11 @@ func TestMergeCommitBadgeAndClickableParentsLine(t *testing.T) {
 	if !gotP1 || !gotP2 {
 		t.Fatalf("expected clickable parent commit linkHits (p1=%v p2=%v), got %+v", gotP1, gotP2, app.linkHits)
 	}
-	// Clicking parent 2 link moves cursor to commit 2 cleanly.
+	// Clicking parent 2 link moves cursor to commit 2 cleanly (clearing hiding filter if active).
+	app.sidebarFilter = "nomatch-filter"
+	app.commitFilterDirty = true
 	app.openLink("commit:" + p2)
-	if app.commitsCursor != 2 || !strings.Contains(app.statusMsg, "2222222") {
-		t.Fatalf("expected openLink(commit:p2) to jump to cursor 2, got cursor=%d status=%q", app.commitsCursor, app.statusMsg)
+	if app.commitsCursor != 2 || app.sidebarFilter != "" || !strings.Contains(app.statusMsg, "2222222") {
+		t.Fatalf("expected openLink(commit:p2) to jump to cursor 2 and clear hiding filter, got cursor=%d filter=%q status=%q", app.commitsCursor, app.sidebarFilter, app.statusMsg)
 	}
 }

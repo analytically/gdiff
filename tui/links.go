@@ -238,6 +238,18 @@ func (a *App) openLink(rawURL string) {
 		}
 		for i, c := range a.commits {
 			if c.Hash == hash || (len(hash) >= 7 && strings.HasPrefix(c.Hash, hash)) {
+				if a.showCommitsSidebar && a.sidebarFilter != "" {
+					visible := false
+					for _, fi := range a.filteredCommitIndices() {
+						if fi == i {
+							visible = true
+							break
+						}
+					}
+					if !visible {
+						a.clearSidebarFilter(false)
+					}
+				}
 				a.commitsCursor = i
 				a.selectCommit(i)
 				a.statusMsg = "jumped to parent " + c.Short
