@@ -846,22 +846,6 @@ func (a *App) drawCollapsedGapBar(x, y, w int, split bool, sr streamRow) {
 				a.drawCleanHunkHeaderText(nx, y, x+w, expandTabs(sr.hunkHeader, a.opts.TabWidth), barSt)
 			}
 		}
-		// On large-gap ⇣ rows (otherwise empty), offer a quiet right-aligned "↕ all" button
-		// so the left gutter stays pure, symmetric GitHub (single centered arrow per row).
-		if sr.gapAct == gapActDown && sr.hunkHeader == "" && w >= gutterW+16 {
-			const allLbl = " ↕ all "
-			lw := textDisplayWidth(allLbl)
-			ax := x + w - lw - 1
-			drawText(a.screen, ax, y, x+w, allLbl, barSt.Foreground(a.theme.Muted))
-			a.gapHits = append(a.gapHits, gapHit{
-				y:       y,
-				startX:  ax,
-				endX:    ax + lw,
-				fileIdx: sr.fileIdx,
-				hunkIdx: sr.hunkIdx,
-				action:  gapActAll,
-			})
-		}
 		return
 	}
 
@@ -893,22 +877,6 @@ func (a *App) drawCollapsedGapBar(x, y, w int, split bool, sr streamRow) {
 			}
 			a.drawCleanHunkHeaderText(nx, y, x+w-1, expandTabs(sr.hunkHeader, a.opts.TabWidth), barSt)
 		}
-	}
-	// On large-gap ⇣ rows (otherwise empty), offer a quiet right-aligned "↕ all" button
-	// so the left gutter stays pure, symmetric GitHub (single centered arrow per row).
-	if sr.gapAct == gapActDown && sr.hunkHeader == "" && w >= gutterW+16 {
-		const allLbl = " ↕ all "
-		lw := textDisplayWidth(allLbl)
-		ax := x + w - lw - 1
-		drawText(a.screen, ax, y, x+w, allLbl, barSt.Foreground(a.theme.Muted))
-		a.gapHits = append(a.gapHits, gapHit{
-			y:       y,
-			startX:  ax,
-			endX:    ax + lw,
-			fileIdx: sr.fileIdx,
-			hunkIdx: sr.hunkIdx,
-			action:  gapActAll,
-		})
 	}
 }
 

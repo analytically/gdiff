@@ -1258,17 +1258,14 @@ func TestIncrementalGapExpandDownAndUp(t *testing.T) {
 	if len(rowHits) < 2 || rowHits[0].action != gapActDown || rowHits[1].action != gapActUp {
 		t.Fatalf("expected dual ⇣/⇡ middle gap buttons for 50-line gap, got %+v", app.gapHits)
 	}
-	// The large-gap ⇣ row also offers a right-aligned "↕ all" (gapActAll) button,
-	// keeping the left gutter symmetric (single centered arrow per row).
-	var inlineAll gapHit
+	// Large-gap rows keep only the quiet dual ⇣/⇡ arrows (no inline "↕ all" button).
 	for _, gh := range app.gapHits {
 		if gh.action == gapActAll && gh.endX > gh.startX {
-			inlineAll = gh
-			break
+			t.Fatalf("expected no inline ↕ all button on large-gap row, got %+v", gh)
 		}
 	}
-	if inlineAll.endX <= inlineAll.startX || inlineAll.y != rowHits[0].y {
-		t.Fatalf("expected right-aligned ↕ all (gapActAll) button on large-gap ⇣ row, got %+v", app.gapHits)
+	if strings.Contains(readSimScreen(sim, 100, 44), "↕ all") {
+		t.Fatal("expected '↕ all' text removed from collapsed gap rows")
 	}
 
 	// Click ⇣ -> expands 20 lines down (lines 2..21), 30 remaining (still dual buttons).
