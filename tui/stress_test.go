@@ -284,10 +284,14 @@ func TestSidebarClampAndTabFocus(t *testing.T) {
 		t.Fatalf("expected wheel down to sync sidebar cursor to %d, got %d", pos, app.sidebarCursor)
 	}
 
-	// Tab focuses sidebar without entering inputFilter mode.
+	// Tab cycles diff -> agent -> files sidebar without entering inputFilter mode.
 	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone))
-	if !app.focusSidebar || app.inputMode != inputNone {
-		t.Fatalf("expected Tab to focus sidebar without opening filter input (focus=%v input=%v)", app.focusSidebar, app.inputMode)
+	if !app.commitPromptFocused || app.inputMode != inputNone {
+		t.Fatalf("expected first Tab to focus agent box without opening filter input (prompt=%v input=%v)", app.commitPromptFocused, app.inputMode)
+	}
+	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone))
+	if !app.focusSidebar || app.commitPromptFocused || app.inputMode != inputNone {
+		t.Fatalf("expected second Tab to focus sidebar without opening filter input (focus=%v prompt=%v input=%v)", app.focusSidebar, app.commitPromptFocused, app.inputMode)
 	}
 }
 

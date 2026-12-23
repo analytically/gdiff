@@ -254,10 +254,10 @@ func TestTabFocusInCommitsModeAndShiftTThemeReverse(t *testing.T) {
 	}
 	app.commitsCursor = 0
 
-	// Tab switches focus to diff pane; Down scrolls diff instead of moving commits cursor.
+	// Tab switches focus commits -> diff -> agent -> commits.
 	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone))
-	if app.focusSidebar || app.statusMsg != "focus: diff" {
-		t.Fatalf("expected Tab to focus diff, got focusSidebar=%v status=%q", app.focusSidebar, app.statusMsg)
+	if app.focusSidebar || app.commitPromptFocused || app.statusMsg != "focus: diff" {
+		t.Fatalf("expected Tab to focus diff, got focusSidebar=%v prompt=%v status=%q", app.focusSidebar, app.commitPromptFocused, app.statusMsg)
 	}
 	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
 	if app.commitsCursor != 0 || app.scrollY != 1 {
@@ -265,14 +265,34 @@ func TestTabFocusInCommitsModeAndShiftTThemeReverse(t *testing.T) {
 			app.commitsCursor, app.scrollY)
 	}
 
-	// Tab switches back to commits sidebar; Down moves commits cursor.
+	// Tab focuses the agent prompt box.
 	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone))
-	if !app.focusSidebar || app.statusMsg != "focus: commits" {
-		t.Fatalf("expected Tab to focus commits, got focusSidebar=%v status=%q", app.focusSidebar, app.statusMsg)
+	if app.focusSidebar || !app.commitPromptFocused || app.statusMsg != "focus: agent" {
+		t.Fatalf("expected Tab to focus agent prompt, got focusSidebar=%v prompt=%v status=%q", app.focusSidebar, app.commitPromptFocused, app.statusMsg)
+	}
+
+	// Tab from the agent prompt box cycles back to commits sidebar; Down moves commits cursor.
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone))
+	if !app.focusSidebar || app.commitPromptFocused || app.statusMsg != "focus: commits" {
+		t.Fatalf("expected Tab to focus commits, got focusSidebar=%v prompt=%v status=%q", app.focusSidebar, app.commitPromptFocused, app.statusMsg)
 	}
 	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
 	if app.commitsCursor != 1 {
 		t.Fatalf("expected Down in commits focus to move cursor to 1, got %d", app.commitsCursor)
+	}
+
+	// With sidebar hidden, Tab toggles diff <-> agent.
+	app.showCommitsSidebar = false
+	app.showSidebar = false
+	app.focusSidebar = false
+	app.commitPromptFocused = false
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone))
+	if !app.commitPromptFocused || app.statusMsg != "focus: agent" {
+		t.Fatalf("expected Tab without sidebar to focus agent, got prompt=%v status=%q", app.commitPromptFocused, app.statusMsg)
+	}
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone))
+	if app.commitPromptFocused || app.focusSidebar || app.statusMsg != "focus: diff" {
+		t.Fatalf("expected Tab from agent without sidebar to focus diff, got prompt=%v sidebar=%v status=%q", app.commitPromptFocused, app.focusSidebar, app.statusMsg)
 	}
 
 	// 't' cycles forward, 'T' (Shift+T) cycles back to original theme.
@@ -401,12 +421,16 @@ func TestPgUpPgDnFollowsTabFocus(t *testing.T) {
 		Hunks:  []changeset.Hunk{{Header: "@@ -1,80 +1,80 @@", OldStart: 1, OldCount: 80, NewStart: 1, NewCount: 80, Lines: lines}},
 	})
 
-	// 1. Tab focuses files sidebar: PgDn/PgUp page sidebarCursor without scrolling diff.
+	// 1. Tab cycles diff -> agent -> files sidebar: PgDn/PgUp page sidebarCursor without scrolling diff.
 	app.syncSidebarToActive()
 	startCursor := app.sidebarCursor
 	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone))
-	if !app.focusSidebar {
-		t.Fatal("expected Tab to focus sidebar")
+	if !app.commitPromptFocused {
+		t.Fatal("expected first Tab from diff to focus agent box")
+	}
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone))
+	if !app.focusSidebar || app.commitPromptFocused {
+		t.Fatal("expected second Tab from agent to focus sidebar")
 	}
 	fileStep := max(1, app.sidebarPanelH())
 	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyPgDn, 0, tcell.ModNone))

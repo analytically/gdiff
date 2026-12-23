@@ -2561,10 +2561,55 @@ func (a *App) commitPromptBarHeight() int {
 	return 3
 }
 
+func (a *App) cyclePaneFocus() {
+	hasSidebar := a.showSidebar || a.showCommitsSidebar
+	hasAgent := a.commitPromptBarHeight() > 0
+	switch {
+	case a.commitPromptFocused:
+		a.commitPromptFocused = false
+		if hasSidebar {
+			if !a.showCommitsSidebar {
+				a.syncSidebarToActive()
+			}
+			a.focusSidebar = true
+			if a.showCommitsSidebar {
+				a.statusMsg = "focus: commits"
+			} else {
+				a.statusMsg = "focus: files"
+			}
+		} else {
+			a.focusSidebar = false
+			a.statusMsg = "focus: diff"
+		}
+	case hasSidebar && a.focusSidebar:
+		a.focusSidebar = false
+		a.statusMsg = "focus: diff"
+	default:
+		if hasAgent {
+			a.focusSidebar = false
+			a.commitPromptFocused = true
+			a.statusMsg = "focus: agent"
+		} else if hasSidebar {
+			if !a.showCommitsSidebar {
+				a.syncSidebarToActive()
+			}
+			a.focusSidebar = true
+			if a.showCommitsSidebar {
+				a.statusMsg = "focus: commits"
+			} else {
+				a.statusMsg = "focus: files"
+			}
+		}
+	}
+}
+
 func (a *App) handleCommitPromptKey(ctx context.Context, ev *tcell.EventKey) bool {
 	switch ev.Key() {
 	case tcell.KeyEscape, tcell.KeyCtrlC:
 		a.commitPromptFocused = false
+		return false
+	case tcell.KeyTab:
+		a.cyclePaneFocus()
 		return false
 	case tcell.KeyCtrlU:
 		a.commitPromptBuf = ""
