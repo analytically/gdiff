@@ -286,10 +286,13 @@ func highlightFastLineState(lang fastLang, text string, pal Palette, in LexState
 				for k < n && (text[k] == ' ' || text[k] == '\t') {
 					k++
 				}
-				if k < n && (((lang == langYAML || lang == langTOML) && text[k] == ':') || ((lang == langTOML || lang == langNix) && text[k] == '=')) {
-					spans = appendSpan(spans, len(text), Span{Start: i, End: j, FG: pal.Func})
-					i = j
-					continue
+				if k < n {
+					isAttrAssign := (lang == langTOML && text[k] == '=') || (lang == langNix && text[k] == '=' && (k+1 >= n || text[k+1] != '='))
+					if ((lang == langYAML || lang == langTOML) && text[k] == ':') || isAttrAssign {
+						spans = appendSpan(spans, len(text), Span{Start: i, End: j, FG: pal.Func})
+						i = j
+						continue
+					}
 				}
 			}
 			if kw != nil && kw[word] {

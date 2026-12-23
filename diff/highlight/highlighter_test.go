@@ -243,4 +243,17 @@ func TestMultilineLexStateAndLineLimit(t *testing.T) {
 	if spans := h.Line("hello.pascal", "program Hello; begin end."); len(spans) == 0 {
 		t.Fatalf("expected .pascal file highlighted via .pas alias")
 	}
+
+	// JS/TS template literal containing '/*' must not enter StateBlockComment in NextLexState.
+	if got := h.NextLexState("app.ts", "const s = `/* not a comment`;", StateNormal); got != StateNormal {
+		t.Fatalf("expected JS/TS backtick literal with '/*' to stay StateNormal, got %v", got)
+	}
+
+	// Nix '==' equality must not highlight LHS identifier as an attribute key (pal.Func).
+	nixEq := "if a == b then 1 else 2"
+	for _, sp := range h.Line("flake.nix", nixEq) {
+		if nixEq[sp.Start:sp.End] == "a" && sp.FG == pal.Func {
+			t.Fatalf("expected Nix '==' LHS 'a' not highlighted as Func attr key, got %+v", h.Line("flake.nix", nixEq))
+		}
+	}
 }

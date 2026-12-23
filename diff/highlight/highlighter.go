@@ -212,7 +212,7 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 			}
 			continue
 		}
-		if isGo && ch == '`' {
+		if (isGo || fastL == langJS) && ch == '`' {
 			j := i + 1
 			for j < n && text[j] != '`' {
 				j++
@@ -221,7 +221,10 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 				i = j + 1
 				continue
 			}
-			return StateRawString
+			if isGo {
+				return StateRawString
+			}
+			return StateNormal
 		}
 		i++
 	}
