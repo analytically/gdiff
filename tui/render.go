@@ -1398,7 +1398,9 @@ func (a *App) prepareCodeLine(filePath, text string) (renderText string, synSpan
 
 func isMultilineLexFile(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
-	case ".go", ".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx",
+	case ".go", ".rs",
+		".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts",
+		".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx",
 		".cu", ".cuh", ".cl", ".metal", ".glsl", ".vert", ".frag", ".comp":
 		return true
 	}

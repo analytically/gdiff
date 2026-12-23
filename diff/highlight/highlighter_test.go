@@ -198,4 +198,49 @@ func TestMultilineLexStateAndLineLimit(t *testing.T) {
 	if _, got := h.LineState("main.go", bigRawClose, StateRawString); got != StateNormal {
 		t.Fatalf("expected oversized raw string closer to reset to StateNormal, got %v", got)
 	}
+
+	// Rust and TypeScript multiline block comments keep StateBlockComment across lines.
+	for _, f := range []string{"comments.rs", "app.ts", "view.tsx"} {
+		_, rs1 := h.LineState(f, "/** A doc comment.", StateNormal)
+		if rs1 != StateBlockComment {
+			t.Fatalf("%s: expected opener to enter StateBlockComment, got %v", f, rs1)
+		}
+		rsSp, rs2 := h.LineState(f, " * This line has changed.", rs1)
+		if rs2 != StateBlockComment || len(rsSp) != 1 || rsSp[0].FG != pal.Comment {
+			t.Fatalf("%s: expected continuation line colored Comment in StateBlockComment, got st=%v spans=%+v", f, rs2, rsSp)
+		}
+		_, rs3 := h.LineState(f, " */", rs2)
+		if rs3 != StateNormal {
+			t.Fatalf("%s: expected closer to return to StateNormal, got %v", f, rs3)
+		}
+	}
+
+	// TypeScript primitive types highlight in pal.Type.
+	tsLine := "  name: string;"
+	foundTSStr := false
+	for _, sp := range h.Line("types.ts", tsLine) {
+		if tsLine[sp.Start:sp.End] == "string" && sp.FG == pal.Type {
+			foundTSStr = true
+		}
+	}
+	if !foundTSStr {
+		t.Fatalf("expected TS primitive 'string' highlighted as Type, got %+v", h.Line("types.ts", tsLine))
+	}
+
+	// Nix attribute keys highlight in pal.Func.
+	nixLine := `  pname = "difftastic";`
+	foundNixKey := false
+	for _, sp := range h.Line("default.nix", nixLine) {
+		if nixLine[sp.Start:sp.End] == "pname" && sp.FG == pal.Func {
+			foundNixKey = true
+		}
+	}
+	if !foundNixKey {
+		t.Fatalf("expected Nix attribute key 'pname' highlighted as Func, got %+v", h.Line("default.nix", nixLine))
+	}
+
+	// .pascal extension resolves via Chroma .pas alias.
+	if spans := h.Line("hello.pascal", "program Hello; begin end."); len(spans) == 0 {
+		t.Fatalf("expected .pascal file highlighted via .pas alias")
+	}
 }

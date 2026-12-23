@@ -151,8 +151,9 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 	}
 	ext := fastExtLower(filePath)
 	isGo := ext == ".go"
-	isC := detectFastLang(ext) == langC
-	if !isGo && !isC {
+	fastL := detectFastLang(ext)
+	hasBlockComment := isGo || fastL == langC || fastL == langJS || fastL == langRust
+	if !hasBlockComment {
 		return StateNormal
 	}
 	n := len(text)
@@ -188,6 +189,14 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 			return StateBlockComment
 		}
 		if ch == '"' || ch == '\'' {
+			if fastL == langRust && ch == '\'' {
+				if endChar, ok := scanRustCharLiteral(text, i); ok {
+					i = endChar
+					continue
+				}
+				i++
+				continue
+			}
 			q := ch
 			i++
 			for i < n {
@@ -240,6 +249,8 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 			return enhanceGoLineState(text, nil, h.effectivePalette(), in)
 		case fastL == langC:
 			return highlightCLineState(text, h.effectivePalette(), in)
+		case fastL == langJS || fastL == langRust:
+			return highlightFastLineState(fastL, text, h.effectivePalette(), in)
 		}
 	}
 	// Fast path for Markdown, Go, and common repo languages: skip Chroma XML/regexp2 completely.
@@ -264,7 +275,7 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 		case fastL == langC:
 			spans, out = highlightCLineState(text, h.effectivePalette(), StateNormal)
 		default:
-			spans = highlightFastLine(fastL, text, h.effectivePalette())
+			spans, out = highlightFastLineState(fastL, text, h.effectivePalette(), StateNormal)
 		}
 		if len(fc.lines) >= maxCachedLines {
 			fc.lines = make(map[string][]Span)
@@ -285,7 +296,11 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 		}
 		lex, lCached := h.extLexerCache[lexKey]
 		if !lCached {
-			lex = lexers.Match(filePath)
+			matchName := filePath
+			if ext == ".pascal" {
+				matchName = "file.pas"
+			}
+			lex = lexers.Match(matchName)
 			if lex != nil {
 				lex = chroma.Coalesce(lex)
 			}
