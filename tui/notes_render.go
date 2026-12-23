@@ -561,7 +561,7 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 					scrollInd := fmt.Sprintf(" %d–%d / %d ", bodyScroll+1, bodyScroll+visibleBody, len(allLines))
 					sw := textDisplayWidth(scrollInd)
 					if sx := contentR - sw; sx > contentL+1 {
-						drawText(a.screen, sx, ry, contentR, scrollInd, st.Foreground(a.theme.Accent).Bold(true))
+						drawText(a.screen, sx, ry, contentR, scrollInd, st.Foreground(a.theme.FooterFG))
 						scrollStart = sx
 					}
 				}
@@ -569,9 +569,9 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 				gripW := textDisplayWidth(grip)
 				gripX := x + (w-gripW)/2
 				if gripX > contentL+1 && gripX+gripW < scrollStart-1 {
-					gripSt := ruleSt
+					gripSt := st.Foreground(a.theme.Muted)
 					if a.draggingCommitHdr {
-						gripSt = ruleSt.Bold(true)
+						gripSt = st.Foreground(a.theme.Accent).Bold(true)
 					}
 					drawText(a.screen, gripX, ry, scrollStart, grip, gripSt)
 				}
@@ -585,7 +585,7 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 					scrollInd := fmt.Sprintf(" %d–%d / %d ", bodyScroll+1, bodyScroll+visibleBody, len(allLines))
 					sw := textDisplayWidth(scrollInd)
 					if sx := x + w - 2 - sw; sx > x+3 {
-						drawText(a.screen, sx, ry, x+w-1, scrollInd, st.Foreground(a.theme.Accent).Bold(true))
+						drawText(a.screen, sx, ry, x+w-1, scrollInd, st.Foreground(a.theme.FooterFG))
 					}
 				}
 			}
