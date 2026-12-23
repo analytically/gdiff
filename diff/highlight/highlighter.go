@@ -19,8 +19,9 @@ const (
 	maxCachedLines = 8000
 )
 
-// LexState tracks cross-line lexical context (multiline comments and raw strings).
-type LexState uint8
+// LexState tracks cross-line lexical context (multiline comments, raw strings, and shell heredocs).
+// For shell heredocs, the high 24 bits hold an interned delimiter table ID.
+type LexState uint32
 
 const (
 	StateNormal LexState = iota
@@ -30,6 +31,8 @@ const (
 	StatePyTripleSingle
 	StateElixirRawTripleDouble
 	StateElixirRawTripleSingle
+	StateShellHeredoc
+	StateShellHeredocDash
 )
 
 func elixirTripleStateParams(in LexState) (quote byte, raw bool, ok bool) {
@@ -137,6 +140,7 @@ type Highlighter struct {
 	cache          map[string]*fileCache
 	extLexerCache  map[string]chroma.Lexer
 	order          []string
+	heredocs       []shellHeredocSpec
 	colorMap       map[chroma.TokenType]tcell.Color
 }
 
@@ -216,6 +220,23 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 	ext := fastExtLower(filePath)
 	isGo := ext == ".go"
 	fastL := detectFastLang(ext)
+	if fastL == langShell {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if in != StateNormal {
+			if spec, ok := h.lookupHeredocLocked(in); ok {
+				if isShellHeredocClose(text, spec) {
+					return StateNormal
+				}
+				return in
+			}
+			return StateNormal
+		}
+		if spec, ok := parseShellHeredocOpener(text); ok {
+			return h.internHeredocLocked(spec)
+		}
+		return StateNormal
+	}
 	isPy := fastL == langPy
 	isElixir := ext == ".ex" || ext == ".exs"
 	hasTriple := isPy || isElixir
@@ -359,6 +380,8 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 	isElixir := ext == ".ex" || ext == ".exs"
 	if in != StateNormal {
 		switch {
+		case fastL == langShell:
+			return h.highlightShellHeredocLineLocked(text, in)
 		case ext == ".go":
 			return enhanceGoLineState(text, nil, h.effectivePalette(), in)
 		case fastL == langC:
@@ -403,7 +426,13 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 			h.order = append(h.order, key)
 		}
 		if spans, hit := fc.lines[text]; hit {
-			return spans, fc.states[text]
+			out := fc.states[text]
+			if fastL == langShell && out == StateNormal {
+				if spec, ok := parseShellHeredocOpener(text); ok {
+					out = h.internHeredocLocked(spec)
+				}
+			}
+			return spans, out
 		}
 		var spans []Span
 		out := StateNormal
@@ -417,12 +446,17 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 		default:
 			spans, out = highlightFastLineState(fastL, text, h.effectivePalette(), StateNormal)
 		}
+		if fastL == langShell && out == StateNormal {
+			if spec, ok := parseShellHeredocOpener(text); ok {
+				out = h.internHeredocLocked(spec)
+			}
+		}
 		if len(fc.lines) >= maxCachedLines {
 			fc.lines = make(map[string][]Span)
 			fc.states = make(map[string]LexState)
 		}
 		fc.lines[text] = spans
-		if out != StateNormal {
+		if out != StateNormal && fastL != langShell {
 			fc.states[text] = out
 		}
 		return spans, out
