@@ -149,6 +149,9 @@ func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 	a.commitsLoading = false
 	a.commitResolving = false
 	if e.err != nil {
+		a.mu.Lock()
+		a.commitPrefetchSeq = 0
+		a.mu.Unlock()
 		a.statusMsg = "commits error: " + e.err.Error()
 		return
 	}
@@ -380,6 +383,11 @@ func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 			// Active commit is already loaded; don't wipe slots, scrollY, or inline agent cards.
 			return
 		}
+		if a.commitsCursor == 0 && a.commitPrefetchSeq != 0 && a.commitPrefetchSeq == a.commitLoadSeq &&
+			a.commitHash == "" && !a.commitRestore.active {
+			// HEAD diff prefetch started in parallel with LoadRecentCommitsFast is already in flight.
+			return
+		}
 		a.selectCommit(a.commitsCursor)
 	}
 }
@@ -416,21 +424,37 @@ func (a *App) filteredCommitIndices() []int {
 	}
 	a.commitFilterDirty = false
 	q := strings.ToLower(strings.TrimSpace(a.sidebarFilter))
+	dayCounts := make(map[string]int, 8)
+	remoteCount := 0
+	var out []int
 	if q == "" {
-		out := make([]int, len(a.commits))
+		out = make([]int, len(a.commits))
 		for i := range a.commits {
 			out[i] = i
+			if d := a.commits[i].Day; d != "" {
+				dayCounts[d]++
+			}
+			if !a.commits[i].LocalOnly {
+				remoteCount++
+			}
 		}
-		a.commitFilterCache = out
-		return out
-	}
-	out := make([]int, 0, 16)
-	for i, c := range a.commits {
-		if matchesCommitFilter(c, q) {
-			out = append(out, i)
+	} else {
+		out = make([]int, 0, 16)
+		for i, c := range a.commits {
+			if matchesCommitFilter(c, q) {
+				out = append(out, i)
+				if d := c.Day; d != "" {
+					dayCounts[d]++
+				}
+				if !c.LocalOnly {
+					remoteCount++
+				}
+			}
 		}
 	}
 	a.commitFilterCache = out
+	a.commitDayCounts = dayCounts
+	a.commitRemoteCount = remoteCount
 	return out
 }
 
@@ -648,6 +672,111 @@ type commitDiffLoadedEvent struct {
 }
 
 func (e *commitDiffLoadedEvent) When() time.Time { return e.when }
+
+type commitDeferredDiffsEvent struct {
+	when    time.Time
+	seq     uint64
+	hash    string
+	indices []int
+	diffs   []changeset.FileDiff
+}
+
+func (e *commitDeferredDiffsEvent) When() time.Time { return e.when }
+
+func (a *App) handleCommitDeferredDiffs(e *commitDeferredDiffsEvent) bool {
+	if !a.showCommitsSidebar || e.hash == "" || e.hash != a.commitHash {
+		return false
+	}
+	a.mu.Lock()
+	stale := e.seq != 0 && e.seq != a.commitLoadSeq
+	a.mu.Unlock()
+	if stale {
+		return false
+	}
+	updated := false
+	for k, idx := range e.indices {
+		if idx < 0 || idx >= len(a.slots) || k >= len(e.diffs) {
+			continue
+		}
+		rawCopy := e.diffs[k]
+		if !rawCopy.Loaded {
+			continue
+		}
+		slot := &a.slots[idx]
+		a.totalAdded += rawCopy.Entry.Added - slot.entry.Added
+		a.totalDeleted += rawCopy.Entry.Deleted - slot.entry.Deleted
+		slot.rawDiff = &rawCopy
+		slot.entry = rawCopy.Entry
+		slot.loading = false
+		a.applySlotFilters(slot)
+		a.loadedCount++
+		updated = true
+	}
+	if updated {
+		anchorIdx := -1
+		localOff := 0
+		if a.scrollY > 0 && len(a.layout.offsets) == len(a.slots) && len(a.slots) > 0 {
+			anchorIdx = a.activeFileIdx()
+			if anchorIdx >= 0 && anchorIdx < len(a.layout.offsets) {
+				localOff = a.scrollY - (a.streamCommitHeaderHeight() + a.layout.offsets[anchorIdx])
+			}
+		}
+		a.layout.offsets = nil
+		a.layout.smart = a.opts.Mode == changeset.ModeSmart
+		a.layout.rebuild(a.slots, a.currentSplit(), a.opts.HunkHeaders)
+		if anchorIdx >= 0 && anchorIdx < len(a.layout.offsets) {
+			a.scrollY = max(0, a.streamCommitHeaderHeight()+a.layout.offsets[anchorIdx]+localOff)
+		}
+		a.clampScroll(a.bodyH())
+	}
+	return updated
+}
+
+type commitLineCountsLoadedEvent struct {
+	when       time.Time
+	seq        uint64
+	hash       string
+	totalLines []int
+}
+
+func (e *commitLineCountsLoadedEvent) When() time.Time { return e.when }
+
+func (a *App) handleCommitLineCountsLoaded(e *commitLineCountsLoadedEvent) bool {
+	if !a.showCommitsSidebar || e.hash == "" || e.hash != a.commitHash {
+		return false
+	}
+	a.mu.Lock()
+	stale := e.seq != 0 && e.seq != a.commitLoadSeq
+	a.mu.Unlock()
+	if stale {
+		return false
+	}
+	updated := false
+	for i, n := range e.totalLines {
+		if n > 0 && i < len(a.slots) && a.slots[i].totalLines == 0 {
+			a.slots[i].totalLines = n
+			updated = true
+		}
+	}
+	if updated {
+		anchorIdx := -1
+		localOff := 0
+		if a.scrollY > 0 && len(a.layout.offsets) == len(a.slots) && len(a.slots) > 0 {
+			anchorIdx = a.activeFileIdx()
+			if anchorIdx >= 0 && anchorIdx < len(a.layout.offsets) {
+				localOff = a.scrollY - (a.streamCommitHeaderHeight() + a.layout.offsets[anchorIdx])
+			}
+		}
+		a.layout.offsets = nil
+		a.layout.smart = a.opts.Mode == changeset.ModeSmart
+		a.layout.rebuild(a.slots, a.currentSplit(), a.opts.HunkHeaders)
+		if anchorIdx >= 0 && anchorIdx < len(a.layout.offsets) {
+			a.scrollY = max(0, a.streamCommitHeaderHeight()+a.layout.offsets[anchorIdx]+localOff)
+		}
+		a.clampScroll(a.bodyH())
+	}
+	return updated
+}
 
 type commitHit struct {
 	startY int
@@ -1035,7 +1164,7 @@ func isConvType(s string) bool {
 
 func (a *App) cachedCardFor(c git.CommitMeta, innerW int) cachedCommitCard {
 	if a.commitCardCache == nil || a.commitCardCacheW != innerW {
-		a.commitCardCache = make(map[string]cachedCommitCard, len(a.commits))
+		a.commitCardCache = make(map[string]cachedCommitCard, min(len(a.commits), 32))
 		a.commitCardCacheW = innerW
 	}
 	if cc, ok := a.commitCardCache[c.Hash]; ok {
@@ -1060,6 +1189,7 @@ func (a *App) cancelCommitLoad() {
 	cancel := a.commitLoadCancel
 	a.commitLoadCancel = nil
 	a.commitLoadSeq++
+	a.commitPrefetchSeq = 0
 	a.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -1380,6 +1510,12 @@ func (a *App) cacheCurrentCommit(hash string) {
 	if hash == "" || len(a.slots) == 0 || a.opts.Source != changeset.SourceShow {
 		return
 	}
+	for i := range a.slots {
+		if a.slots[i].loading {
+			// Avoid caching partial stats/counts while deferred oversized files are still loading.
+			return
+		}
+	}
 	if a.commitCache == nil {
 		a.commitCache = make(map[string]*cachedCommitReview)
 	}
@@ -1538,6 +1674,10 @@ func (a *App) applyLoadedCommit(meta git.CommitMeta, entries []changeset.FileEnt
 	}
 	for i := range diffs {
 		if i < len(a.slots) {
+			if !diffs[i].Loaded {
+				a.slots[i].loading = true
+				continue
+			}
 			rawCopy := diffs[i]
 			slot := &a.slots[i]
 			a.totalAdded += rawCopy.Entry.Added - slot.entry.Added
@@ -1631,7 +1771,6 @@ func (a *App) setCommitsSidebarWithAnchor(enable, persist bool, anchorHash strin
 		a.focusSidebar = true
 		a.commitCache = nil
 		a.commitCacheOrder = nil
-		a.commitCardCache = nil
 		a.commitRestore = commitViewAnchor{}
 		a.pendingDiffAnchor = diffScrollAnchor{}
 		if anchorHash == "" {
@@ -1649,10 +1788,12 @@ func (a *App) setCommitsSidebarWithAnchor(enable, persist bool, anchorHash strin
 		a.statusMsg = "commits mode (↑/↓ browse, S-Tab for diff mode)"
 		if anchorHash != "" {
 			a.loadRecentCommitsOpts(anchorHash, false, a.effectiveCommitLimit())
+		} else if len(a.commits) > 0 {
+			a.selectCommit(0)
+			a.loadRecentCommits()
+		} else if strings.TrimSpace(a.sidebarFilter) == "" {
+			a.loadRecentCommitsWithHeadPrefetch()
 		} else {
-			if len(a.commits) > 0 {
-				a.selectCommit(0)
-			}
 			a.loadRecentCommits()
 		}
 	} else {
@@ -1691,6 +1832,103 @@ func (a *App) effectiveCommitLimit() int {
 
 func (a *App) loadRecentCommits() {
 	a.loadRecentCommitsOpts("", false, a.effectiveCommitLimit())
+}
+
+// loadRecentCommitsWithHeadPrefetch runs git log and HEAD's single-pass diff
+// load concurrently so switching Diff -> Commits overlaps both git calls.
+func (a *App) loadRecentCommitsWithHeadPrefetch() {
+	if a.opts.RepoDir == "" || a.runCtx == nil || a.screen == nil {
+		return
+	}
+	limit := a.effectiveCommitLimit()
+	a.commitsFetchLimit = limit
+	a.commitsLoading = true
+	a.commitsListSeq++
+	listSeq := a.commitsListSeq
+
+	a.mu.Lock()
+	if prev := a.commitLoadCancel; prev != nil {
+		prev()
+	}
+	diffCtx, diffCancel := context.WithCancel(a.runCtx)
+	a.commitLoadCancel = diffCancel
+	a.commitLoadSeq++
+	diffSeq := a.commitLoadSeq
+	a.commitPrefetchSeq = diffSeq
+	headOpts := a.opts
+	optSig := a.commitOptionsSig()
+	a.mu.Unlock()
+
+	headOpts.Source = changeset.SourceShow
+	headOpts.Target = "HEAD"
+	headOpts.Pathspecs = nil
+	repo := a.opts.RepoDir
+	ctx := a.runCtx
+	screen := a.screen
+
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		defer diffCancel()
+
+		type listRes struct {
+			list    []git.CommitMeta
+			missing []string
+			err     error
+		}
+		listCh := make(chan listRes, 1)
+		a.wg.Add(1)
+		go func() {
+			defer a.wg.Done()
+			list, missing, err := git.LoadRecentCommitsFast(ctx, repo, limit)
+			listCh <- listRes{list: list, missing: missing, err: err}
+			if ctx.Err() != nil {
+				return
+			}
+			_ = screen.PostEvent(&commitsLoadedEvent{
+				when:    time.Now(),
+				seq:     listSeq,
+				commits: list,
+				err:     err,
+			})
+			if err == nil && len(missing) > 0 {
+				a.streamMissingCommitStats(ctx, screen, repo, listSeq, missing)
+			}
+		}()
+
+		entries, diffs, deferred, diffErr := git.LoadCommitFastFirst(diffCtx, headOpts, commitPreloadFiles)
+		lr := <-listCh
+		if diffCtx.Err() != nil || ctx.Err() != nil || lr.err != nil || len(lr.list) == 0 {
+			return
+		}
+		meta := lr.list[0]
+		headOpts.Target = meta.Hash
+		headOpts.Label = meta.Short + " " + meta.Subject
+		_ = screen.PostEvent(&commitDiffLoadedEvent{
+			when:    time.Now(),
+			seq:     diffSeq,
+			optSig:  optSig,
+			meta:    meta,
+			entries: entries,
+			diffs:   diffs,
+			err:     diffErr,
+		})
+		if diffErr == nil && deferred != nil && len(deferred.Indices) > 0 && diffCtx.Err() == nil {
+			defDiffs := git.LoadDeferredCommitDiffs(diffCtx, headOpts, entries, deferred, false)
+			if diffCtx.Err() == nil {
+				_ = screen.PostEvent(&commitDeferredDiffsEvent{
+					when:    time.Now(),
+					seq:     diffSeq,
+					hash:    meta.Hash,
+					indices: deferred.Indices,
+					diffs:   defDiffs,
+				})
+			}
+		}
+		if diffErr == nil && len(diffs) > 0 && diffCtx.Err() == nil {
+			postCommitLineCounts(diffCtx, headOpts, screen, diffSeq, meta.Hash, diffs)
+		}
+	}()
 }
 
 func (a *App) loadRecentCommitsOpts(anchorHash string, keepScroll bool, limit int) {
@@ -1781,6 +2019,7 @@ func (a *App) selectCommitWithDelay(idx int, delay time.Duration) {
 	a.commitLoadCancel = cancel
 	a.commitLoadSeq++
 	seq := a.commitLoadSeq
+	a.commitPrefetchSeq = 0
 	opts := a.opts
 	optSig := a.commitOptionsSig()
 	a.mu.Unlock()
@@ -1803,39 +2042,78 @@ func (a *App) selectCommitWithDelay(idx int, delay time.Duration) {
 			case <-t.C:
 			}
 		}
-		entries, err := git.LoadIndex(ctx, opts)
+		entries, diffs, deferred, err := git.LoadCommitFastFirst(ctx, opts, commitPreloadFiles)
 		if ctx.Err() != nil {
 			return
 		}
-		var diffs []changeset.FileDiff
-		var totalLines []int
-		if err == nil && len(entries) > 0 {
-			n := len(entries)
-			if n > commitPreloadFiles {
-				n = commitPreloadFiles
-			}
-			diffs = git.LoadFileDiffBatch(ctx, opts, entries[:n])
-			if ctx.Err() != nil {
-				return
-			}
-			totalLines = make([]int, len(diffs))
-			for k, fd := range diffs {
-				if !fd.Binary && !fd.Skipped && len(fd.Hunks) > 0 && fd.Entry.Status != changeset.StatusDeleted {
-					totalLines[k] = countNewFileLinesForOpts(ctx, opts, fd.Entry.Path)
-				}
+		// Post the diff immediately so the UI renders without blocking on oversized blobs or line counts.
+		_ = screen.PostEvent(&commitDiffLoadedEvent{
+			when:    time.Now(),
+			seq:     seq,
+			optSig:  optSig,
+			meta:    meta,
+			entries: entries,
+			diffs:   diffs,
+			err:     err,
+		})
+		if err == nil && deferred != nil && len(deferred.Indices) > 0 && ctx.Err() == nil {
+			defDiffs := git.LoadDeferredCommitDiffs(ctx, opts, entries, deferred, false)
+			if ctx.Err() == nil {
+				_ = screen.PostEvent(&commitDeferredDiffsEvent{
+					when:    time.Now(),
+					seq:     seq,
+					hash:    meta.Hash,
+					indices: deferred.Indices,
+					diffs:   defDiffs,
+				})
 			}
 		}
-		_ = screen.PostEvent(&commitDiffLoadedEvent{
+		if err != nil || len(diffs) == 0 || ctx.Err() != nil {
+			return
+		}
+		postCommitLineCounts(ctx, opts, screen, seq, meta.Hash, diffs)
+	}()
+}
+
+func postCommitLineCounts(ctx context.Context, opts changeset.Options, screen tcell.Screen, seq uint64, hash string, diffs []changeset.FileDiff) {
+	totalLines := make([]int, len(diffs))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	hasAny := false
+	var mu sync.Mutex
+	for k, fd := range diffs {
+		if fd.Binary || fd.Skipped || len(fd.Hunks) == 0 || fd.Entry.Status == changeset.StatusDeleted {
+			continue
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		go func(idx int, relPath string) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+			if n := countNewFileLinesForOpts(ctx, opts, relPath); n > 0 {
+				mu.Lock()
+				totalLines[idx] = n
+				hasAny = true
+				mu.Unlock()
+			}
+		}(k, fd.Entry.Path)
+	}
+	wg.Wait()
+	if hasAny && ctx.Err() == nil {
+		_ = screen.PostEvent(&commitLineCountsLoadedEvent{
 			when:       time.Now(),
 			seq:        seq,
-			optSig:     optSig,
-			meta:       meta,
-			entries:    entries,
-			diffs:      diffs,
+			hash:       hash,
 			totalLines: totalLines,
-			err:        err,
 		})
-	}()
+	}
 }
 
 func (a *App) commitsCardViewportH() int {
@@ -2145,10 +2423,10 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 	bg := a.sidebarSurface(a.theme.SidebarBG)
 	baseSt := tcell.StyleDefault.Background(bg).Foreground(a.theme.FG)
 	a.commitHits = a.commitHits[:0]
-	for r := 0; r < h; r++ {
-		fillRow(a.screen, x, y+r, w, baseSt)
-	}
 	if w < 12 || h < 3 {
+		for r := 0; r < h; r++ {
+			fillRow(a.screen, x, y+r, w, baseSt)
+		}
 		return
 	}
 	leftPad := x + 2
@@ -2175,14 +2453,18 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 			}
 		}
 	}
-	dayCounts := make(map[string]int, 8)
-	remoteCount := 0
-	for _, idx := range vis {
-		if d := a.commits[idx].Day; d != "" {
-			dayCounts[d]++
-		}
-		if !a.commits[idx].LocalOnly {
-			remoteCount++
+	dayCounts := a.commitDayCounts
+	remoteCount := a.commitRemoteCount
+	if dayCounts == nil {
+		dayCounts = make(map[string]int, 8)
+		remoteCount = 0
+		for _, idx := range vis {
+			if d := a.commits[idx].Day; d != "" {
+				dayCounts[d]++
+			}
+			if !a.commits[idx].LocalOnly {
+				remoteCount++
+			}
 		}
 	}
 	now := a.currentNow()
@@ -2208,12 +2490,22 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 		remH--
 	}
 
+	fillRest := func() {
+		for remH > 0 {
+			fillRow(a.screen, x, ry, w, baseSt)
+			ry++
+			remH--
+		}
+	}
+
 	if (a.commitsLoading && len(a.commits) == 0) || (a.commitResolving && len(vis) == 0) {
 		msg := "loading commits…"
 		if a.commitResolving {
 			msg = "resolving commit…"
 		}
-		drawText(a.screen, leftPad, ry, rightX, msg, baseSt.Foreground(a.theme.Muted))
+		msgY := ry
+		fillRest()
+		drawText(a.screen, leftPad, msgY, rightX, msg, baseSt.Foreground(a.theme.Muted))
 		return
 	}
 	if len(vis) == 0 {
@@ -2221,7 +2513,9 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 		if filtered {
 			msg = "no matching commits"
 		}
-		drawText(a.screen, leftPad, ry, rightX, msg, baseSt.Foreground(a.theme.Muted))
+		msgY := ry
+		fillRest()
+		drawText(a.screen, leftPad, msgY, rightX, msg, baseSt.Foreground(a.theme.Muted))
 		return
 	}
 
@@ -2297,6 +2591,20 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 		return nw
 	}
 	statRightX := x + w - 1
+	const metaSepW = 3 // display width of " · "
+	metaExtraW := func(c git.CommitMeta, age string) int {
+		ew := 0
+		if age != "" {
+			ew += metaSepW + len(age)
+		}
+		if c.LocalOnly {
+			ew += metaSepW + 1 // "↑" is 1 column
+		}
+		if a.unreadCommits[c.Hash] {
+			ew += metaSepW + 3 // "new"
+		}
+		return ew
+	}
 	for pos := a.commitsScroll; pos < len(vis) && pos < a.commitsScroll+maxCards+2; pos++ {
 		c := a.commits[vis[pos]]
 		if c.Added <= 0 && c.Deleted <= 0 {
@@ -2304,17 +2612,8 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 		}
 		nw := cardNumW(c)
 		age := formatCommitCardAge(formatCommitAgeAt(c, now))
-		extra := ""
-		if age != "" {
-			extra += " · " + age
-		}
-		if c.LocalOnly {
-			extra += " · ↑"
-		}
-		if a.unreadCommits[c.Hash] {
-			extra += " · new"
-		}
-		minMetaW := textDisplayWidth(authorInitials(commitAuthorLabel(c)) + extra)
+		fullName := commitAuthorLabel(c)
+		minMetaW := textDisplayWidth(authorInitials(fullName)) + metaExtraW(c, age)
 		if statRightX-leftPad < nw+6+minMetaW+1 {
 			showCommitBars = false
 			break
@@ -2339,21 +2638,12 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 		}
 		avail := statRightX - leftPad - statW
 		age := formatCommitCardAge(formatCommitAgeAt(c, now))
-		extra := ""
-		if age != "" {
-			extra += " · " + age
-		}
-		if c.LocalOnly {
-			extra += " · ↑"
-		}
-		if a.unreadCommits[c.Hash] {
-			extra += " · new"
-		}
+		ew := metaExtraW(c, age)
 		fullName := commitAuthorLabel(c)
-		if textDisplayWidth(fullName+extra) > avail {
+		if textDisplayWidth(fullName)+ew > avail {
 			useFullAuthor = false
 		}
-		if age != "" && textDisplayWidth(authorInitials(fullName)+extra) > avail {
+		if age != "" && textDisplayWidth(authorInitials(fullName))+ew > avail {
 			useMetaDots = false
 		}
 	}
@@ -2495,28 +2785,30 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 				}
 			}
 			sep := " · "
+			sepW := 3
 			if !useMetaDots {
 				sep = " "
+				sepW = 1
 			}
-			mergeTag := ""
-			if c.IsMerge() {
-				mergeTag = sep + "merge"
+			isMerge := c.IsMerge()
+			authorW := textDisplayWidth(authorLabel)
+			tagsW := 0
+			if isMerge {
+				tagsW += sepW + 5 // "merge"
 			}
-			localTag := ""
 			if c.LocalOnly {
-				localTag = sep + "↑"
+				tagsW += sepW + 1 // "↑"
 			}
-			unreadTag := ""
 			if isUnread {
-				unreadTag = sep + "new"
+				tagsW += sepW + 3 // "new"
 			}
 			availW := metaLimit - mx
-			fullW := textDisplayWidth(authorLabel) + textDisplayWidth(mergeTag) + textDisplayWidth(localTag) + textDisplayWidth(unreadTag)
+			fullW := authorW + tagsW
 			if age != "" {
-				fullW += textDisplayWidth(sep + age)
+				fullW += sepW + len(age)
 			}
 			drawLocalAndUnread := func(ax int) {
-				if c.IsMerge() {
+				if isMerge {
 					ax = drawText(a.screen, ax, ry, metaLimit, sep, st.Foreground(metaFG))
 					ax = drawText(a.screen, ax, ry, metaLimit, "merge", st.Foreground(a.theme.WarnFG))
 				}
@@ -2525,27 +2817,44 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 					ax = drawText(a.screen, ax, ry, metaLimit, "↑", st.Foreground(a.theme.ModFG).Bold(true))
 				}
 				if isUnread {
-					drawText(a.screen, ax, ry, metaLimit, sep+"new", st.Foreground(a.theme.Accent).Bold(true))
+					ax = drawText(a.screen, ax, ry, metaLimit, sep, st.Foreground(a.theme.Accent).Bold(true))
+					drawText(a.screen, ax, ry, metaLimit, "new", st.Foreground(a.theme.Accent).Bold(true))
 				}
 			}
 			shortAge := strings.TrimSuffix(age, " ago")
-			shortFullW := textDisplayWidth(authorLabel) + textDisplayWidth(mergeTag) + textDisplayWidth(localTag) + textDisplayWidth(unreadTag)
+			shortFullW := authorW + tagsW
 			if shortAge != "" {
-				shortFullW += textDisplayWidth(sep + shortAge)
+				shortFullW += sepW + len(shortAge)
 			}
 			if age != "" && fullW <= availW {
 				ax := drawText(a.screen, mx, ry, metaLimit, authorLabel, authorSt)
-				ax = drawText(a.screen, ax, ry, metaLimit, sep+age, st.Foreground(metaFG))
+				ax = drawText(a.screen, ax, ry, metaLimit, sep, st.Foreground(metaFG))
+				ax = drawText(a.screen, ax, ry, metaLimit, age, st.Foreground(metaFG))
 				drawLocalAndUnread(ax)
 			} else if shortAge != "" && shortFullW <= availW {
 				ax := drawText(a.screen, mx, ry, metaLimit, authorLabel, authorSt)
-				ax = drawText(a.screen, ax, ry, metaLimit, sep+shortAge, st.Foreground(metaFG))
+				ax = drawText(a.screen, ax, ry, metaLimit, sep, st.Foreground(metaFG))
+				ax = drawText(a.screen, ax, ry, metaLimit, shortAge, st.Foreground(metaFG))
 				drawLocalAndUnread(ax)
-			} else if textDisplayWidth(authorLabel)+textDisplayWidth(mergeTag)+textDisplayWidth(localTag)+textDisplayWidth(unreadTag) <= availW {
+			} else if authorW+tagsW <= availW {
 				ax := drawText(a.screen, mx, ry, metaLimit, authorLabel, authorSt)
 				drawLocalAndUnread(ax)
 			} else {
-				drawTextEllipRight(a.screen, mx, ry, metaLimit, authorLabel+mergeTag+localTag+unreadTag, authorSt)
+				var mb strings.Builder
+				mb.WriteString(authorLabel)
+				if isMerge {
+					mb.WriteString(sep)
+					mb.WriteString("merge")
+				}
+				if c.LocalOnly {
+					mb.WriteString(sep)
+					mb.WriteString("↑")
+				}
+				if isUnread {
+					mb.WriteString(sep)
+					mb.WriteString("new")
+				}
+				drawTextEllipRight(a.screen, mx, ry, metaLimit, mb.String(), authorSt)
 			}
 			ry++
 			remH--
@@ -2564,6 +2873,7 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 		}
 		a.commitHits = append(a.commitHits, commitHit{startY: startY, endY: startY + rowsDrawn, idx: i})
 	}
+	fillRest()
 }
 
 func (a *App) commitPromptBarHeight() int {

@@ -333,6 +333,8 @@ type App struct {
 	commitsFetchLimit        int
 	commitFilterCache        []int
 	commitFilterDirty        bool
+	commitDayCounts          map[string]int
+	commitRemoteCount        int
 	commitResolving          bool
 	commitResolveQuery       string
 	commitResolveCancel      context.CancelFunc
@@ -342,6 +344,7 @@ type App struct {
 	commitCacheOrder         []string
 	commitLoadCancel         context.CancelFunc
 	commitLoadSeq            uint64
+	commitPrefetchSeq        uint64
 	commitPromptBuf          string
 	commitPromptFocused      bool
 	promptCursor             int
@@ -726,6 +729,9 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 				if stale {
 					break
 				}
+				if a.commitPrefetchSeq == e.seq {
+					a.commitPrefetchSeq = 0
+				}
 				if a.commitsCursor >= 0 && a.commitsCursor < len(a.commits) && a.commits[a.commitsCursor].Hash != e.meta.Hash {
 					break
 				}
@@ -739,6 +745,16 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 					a.applyLoadedCommit(e.meta, e.entries, e.diffs, e.totalLines...)
 				}
 				dirty = true
+
+			case *commitLineCountsLoadedEvent:
+				if a.handleCommitLineCountsLoaded(e) {
+					dirty = true
+				}
+
+			case *commitDeferredDiffsEvent:
+				if a.handleCommitDeferredDiffs(e) {
+					dirty = true
+				}
 
 			case *marqueeTickEvent:
 				if !a.showCommitsSidebar || a.marqueeText == "" || a.marqueePaused {
@@ -1521,7 +1537,7 @@ func (a *App) clampScroll(bodyH int) {
 	if a.scrollX < 0 {
 		a.scrollX = 0
 	}
-	if len(a.codeRows) > 0 {
+	if a.scrollX > 0 && len(a.codeRows) > 0 {
 		if mx := a.maxScrollX(); a.scrollX > mx {
 			a.scrollX = mx
 		}

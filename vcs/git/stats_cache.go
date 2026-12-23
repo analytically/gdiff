@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 const (
@@ -39,9 +40,20 @@ func commitStatsCachePath(repoDir string) string {
 	return filepath.Join(base, "gdiff", "commit-stats", hex.EncodeToString(sum[:16])+".json")
 }
 
-// LoadCommitStatsCache reads immutable commit SHA -> [added, deleted] stats from disk.
-// Returns an empty map if absent, unreadable, oversized, or corrupt.
-func LoadCommitStatsCache(repoDir string) map[string][2]int {
+type memStatsCacheEntry struct {
+	modUnixNano int64
+	size        int64
+	stats       map[string][2]int
+}
+
+var (
+	memStatsCacheMu sync.RWMutex
+	memStatsCache   = make(map[string]memStatsCacheEntry)
+)
+
+// loadCommitStatsCacheReadOnly returns the cached commit stats map without copying.
+// Callers must NOT mutate the returned map.
+func loadCommitStatsCacheReadOnly(repoDir string) map[string][2]int {
 	p := commitStatsCachePath(repoDir)
 	if p == "" {
 		return nil
@@ -50,6 +62,26 @@ func LoadCommitStatsCache(repoDir string) map[string][2]int {
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxStatsCacheBytes {
 		return nil
 	}
+	modNano := info.ModTime().UnixNano()
+	sz := info.Size()
+	memStatsCacheMu.RLock()
+	if ce, ok := memStatsCache[p]; ok && ce.modUnixNano == modNano && ce.size == sz {
+		memStatsCacheMu.RUnlock()
+		return ce.stats
+	}
+	memStatsCacheMu.RUnlock()
+
+	out := readStatsCacheFile(p)
+	if out == nil {
+		return nil
+	}
+	memStatsCacheMu.Lock()
+	memStatsCache[p] = memStatsCacheEntry{modUnixNano: modNano, size: sz, stats: out}
+	memStatsCacheMu.Unlock()
+	return out
+}
+
+func readStatsCacheFile(p string) map[string][2]int {
 	f, err := os.Open(p)
 	if err != nil {
 		return nil
@@ -64,6 +96,20 @@ func LoadCommitStatsCache(repoDir string) map[string][2]int {
 		return nil
 	}
 	return out
+}
+
+// LoadCommitStatsCache reads immutable commit SHA -> [added, deleted] stats from disk.
+// Returns an empty map if absent, unreadable, oversized, or corrupt.
+func LoadCommitStatsCache(repoDir string) map[string][2]int {
+	p := commitStatsCachePath(repoDir)
+	if p == "" {
+		return nil
+	}
+	info, err := os.Stat(p)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxStatsCacheBytes {
+		return nil
+	}
+	return readStatsCacheFile(p)
 }
 
 // SaveCommitStatsCache atomically persists immutable commit SHA stats (temp + fsync + rename).
@@ -113,6 +159,9 @@ func SaveCommitStatsCache(repoDir string, stats map[string][2]int) error {
 		return err
 	}
 	cleanup = false
+	memStatsCacheMu.Lock()
+	delete(memStatsCache, p)
+	memStatsCacheMu.Unlock()
 	return nil
 }
 
@@ -132,21 +181,40 @@ func LoadRecentCommitsFast(ctx context.Context, repoDir string, limit int) (comm
 	const recSep = "\x1e"
 	const fieldSep = "\x1f"
 	format := recSep + "%H" + fieldSep + "%h" + fieldSep + "%P" + fieldSep + "%D" + fieldSep + "%an" + fieldSep + "%ae" + fieldSep + "%cr" + fieldSep + "%cs" + fieldSep + "%ct" + fieldSep + "%s" + fieldSep + "%b"
-	cmd := exec.CommandContext(ctx, "git", "log", fmt.Sprintf("-n%d", limit), "--decorate=short", "--format="+format)
-	cmd.Dir = repoDir
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		if stderr.Len() > 0 {
-			return nil, nil, fmt.Errorf("%s", strings.TrimSpace(stderr.String()))
+	var (
+		wg       sync.WaitGroup
+		logOut   bytes.Buffer
+		logErr   bytes.Buffer
+		runErr   error
+		localSet map[string]struct{}
+		cache    map[string][2]int
+	)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		cmd := exec.CommandContext(ctx, "git", "log", fmt.Sprintf("-n%d", limit), "--decorate=short", "--format="+format)
+		cmd.Dir = repoDir
+		cmd.Env = gitEnv()
+		cmd.Stdout = &logOut
+		cmd.Stderr = &logErr
+		runErr = cmd.Run()
+	}()
+	go func() {
+		defer wg.Done()
+		localSet = loadLocalOnlyCommitSet(ctx, repoDir)
+	}()
+	go func() {
+		defer wg.Done()
+		cache = loadCommitStatsCacheReadOnly(repoDir)
+	}()
+	wg.Wait()
+	if runErr != nil {
+		if logErr.Len() > 0 {
+			return nil, nil, fmt.Errorf("%s", strings.TrimSpace(logErr.String()))
 		}
-		return nil, nil, err
+		return nil, nil, runErr
 	}
-	localSet := loadLocalOnlyCommitSet(ctx, repoDir)
-	cache := LoadCommitStatsCache(repoDir)
-	for _, rec := range strings.Split(stdout.String(), recSep) {
+	for _, rec := range strings.Split(logOut.String(), recSep) {
 		rec = strings.TrimLeft(rec, "\r\n")
 		if strings.TrimSpace(rec) == "" {
 			continue
@@ -205,7 +273,7 @@ func LoadCommitStatsBatch(ctx context.Context, repoDir string, hashes []string) 
 	}
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = repoDir
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = gitEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

@@ -2569,3 +2569,155 @@ func TestMergeCommitBadgeAndClickableParentsLine(t *testing.T) {
 		t.Fatalf("expected openLink(commit:p2) to jump to cursor 2 and clear hiding filter, got cursor=%d filter=%q status=%q", app.commitsCursor, app.sidebarFilter, app.statusMsg)
 	}
 }
+
+func TestHandleCommitLineCountsLoadedAndStaleGuards(t *testing.T) {
+	app := New(changeset.Options{
+		Source:      changeset.SourceShow,
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		LineNumbers: true,
+		HunkHeaders: true,
+		Theme:       "github-dark-default",
+	})
+	app.showCommitsSidebar = true
+	app.commitHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	app.commitLoadSeq = 7
+	fd := changeset.FileDiff{
+		Entry:  changeset.FileEntry{Path: "a.go", Status: changeset.StatusModified},
+		Loaded: true,
+		Hunks: []changeset.Hunk{{
+			OldStart: 1, OldCount: 2, NewStart: 1, NewCount: 2,
+			Lines: []changeset.DiffLine{
+				{Kind: changeset.LineContext, Text: "package a", OldNum: 1, NewNum: 1},
+				{Kind: changeset.LineAdd, Text: "var X = 1", NewNum: 2},
+			},
+		}},
+	}
+	app.slots = []fileSlot{{entry: fd.Entry, rawDiff: &fd, diff: &fd}}
+	app.layout.rebuild(app.slots, false, true)
+
+	// Stale seq must be ignored.
+	if app.handleCommitLineCountsLoaded(&commitLineCountsLoadedEvent{
+		seq: 6, hash: app.commitHash, totalLines: []int{40},
+	}) {
+		t.Fatal("expected stale seq event to be ignored")
+	}
+	// Wrong commit hash must be ignored.
+	if app.handleCommitLineCountsLoaded(&commitLineCountsLoadedEvent{
+		seq: 7, hash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", totalLines: []int{40},
+	}) {
+		t.Fatal("expected wrong hash event to be ignored")
+	}
+	if app.slots[0].totalLines != 0 {
+		t.Fatalf("expected totalLines to remain 0 after stale events, got %d", app.slots[0].totalLines)
+	}
+	// Matching seq + hash updates totalLines and enables trailing gap.
+	if !app.handleCommitLineCountsLoaded(&commitLineCountsLoadedEvent{
+		seq: 7, hash: app.commitHash, totalLines: []int{40},
+	}) {
+		t.Fatal("expected matching line counts event to update state")
+	}
+	if app.slots[0].totalLines != 40 || !fileHasExpandableGaps(&app.slots[0]) {
+		t.Fatalf("expected totalLines=40 with expandable gap, got totalLines=%d", app.slots[0].totalLines)
+	}
+}
+
+func TestHandleCommitDeferredDiffsAndStaleGuards(t *testing.T) {
+	app := New(changeset.Options{
+		Source:      changeset.SourceShow,
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		LineNumbers: true,
+		HunkHeaders: true,
+		Theme:       "github-dark-default",
+	})
+	app.showCommitsSidebar = true
+	app.commitHash = "cccccccccccccccccccccccccccccccccccccccc"
+	app.commitLoadSeq = 9
+	app.slots = []fileSlot{
+		{entry: changeset.FileEntry{Index: 0, Path: "big.ptx", Status: changeset.StatusModified}, loading: true},
+	}
+	app.layout.rebuild(app.slots, false, true)
+
+	big := changeset.FileDiff{
+		Entry:  changeset.FileEntry{Index: 0, Path: "big.ptx", Status: changeset.StatusModified, Added: 2},
+		Loaded: true,
+		Hunks: []changeset.Hunk{{
+			OldStart: 1, OldCount: 1, NewStart: 1, NewCount: 3,
+			Lines: []changeset.DiffLine{
+				{Kind: changeset.LineContext, Text: ".version 8.0", OldNum: 1, NewNum: 1},
+				{Kind: changeset.LineAdd, Text: ".target sm_90", NewNum: 2},
+				{Kind: changeset.LineAdd, Text: ".address_size 64", NewNum: 3},
+			},
+		}},
+	}
+	if app.handleCommitDeferredDiffs(&commitDeferredDiffsEvent{
+		seq: 8, hash: app.commitHash, indices: []int{0}, diffs: []changeset.FileDiff{big},
+	}) {
+		t.Fatal("expected stale seq deferred event to be ignored")
+	}
+	if app.handleCommitDeferredDiffs(&commitDeferredDiffsEvent{
+		seq: 9, hash: "dddddddddddddddddddddddddddddddddddddddd", indices: []int{0}, diffs: []changeset.FileDiff{big},
+	}) {
+		t.Fatal("expected wrong hash deferred event to be ignored")
+	}
+	if !app.handleCommitDeferredDiffs(&commitDeferredDiffsEvent{
+		seq: 9, hash: app.commitHash, indices: []int{0}, diffs: []changeset.FileDiff{big},
+	}) {
+		t.Fatal("expected matching deferred event to populate slot")
+	}
+	if app.slots[0].loading || app.slots[0].rawDiff == nil || app.totalAdded != 2 {
+		t.Fatalf("unexpected slot state after deferred load: loading=%v rawDiff=%v totalAdded=%d",
+			app.slots[0].loading, app.slots[0].rawDiff != nil, app.totalAdded)
+	}
+
+	// Verify cacheCurrentCommit skips partial commits while a deferred file is still loading,
+	// and handleCommitDeferredDiffs preserves scroll anchor when a deferred file expands above viewport.
+	app2 := New(changeset.Options{
+		Source:      changeset.SourceShow,
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		LineNumbers: true,
+		HunkHeaders: true,
+		Theme:       "github-dark-default",
+	})
+	app2.showCommitsSidebar = true
+	app2.width, app2.height = 120, 7
+	app2.commitHash = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	app2.commitLoadSeq = 1
+	second := changeset.FileDiff{
+		Entry:  changeset.FileEntry{Index: 1, Path: "b.go", Status: changeset.StatusModified, Added: 2},
+		Loaded: true,
+		Hunks: []changeset.Hunk{{
+			OldStart: 1, OldCount: 1, NewStart: 1, NewCount: 3,
+			Lines: []changeset.DiffLine{
+				{Kind: changeset.LineContext, Text: "package b", OldNum: 1, NewNum: 1},
+				{Kind: changeset.LineAdd, Text: "var A = 1", NewNum: 2},
+				{Kind: changeset.LineAdd, Text: "var B = 2", NewNum: 3},
+			},
+		}},
+	}
+	app2.slots = []fileSlot{
+		{entry: changeset.FileEntry{Index: 0, Path: "big.ptx", Status: changeset.StatusModified}, loading: true},
+		{entry: second.Entry, rawDiff: &second, diff: &second},
+	}
+	app2.layout.rebuild(app2.slots, false, true)
+	app2.cacheCurrentCommit(app2.commitHash)
+	if app2.commitCache != nil && app2.commitCache[app2.commitHash] != nil {
+		t.Fatal("expected cacheCurrentCommit to skip commit with loading slot")
+	}
+	beforeOff := app2.layout.offsets[1]
+	app2.scrollY = beforeOff + 1
+	if !app2.handleCommitDeferredDiffs(&commitDeferredDiffsEvent{
+		seq: 1, hash: app2.commitHash, indices: []int{0}, diffs: []changeset.FileDiff{big},
+	}) {
+		t.Fatal("expected deferred load to update slot 0")
+	}
+	afterOff := app2.layout.offsets[1]
+	if afterOff <= beforeOff {
+		t.Fatalf("expected slot 1 offset to grow when slot 0 loaded (%d -> %d)", beforeOff, afterOff)
+	}
+	if app2.scrollY != afterOff+1 {
+		t.Fatalf("expected scrollY anchored to slot 1 (%d), got %d", afterOff+1, app2.scrollY)
+	}
+}

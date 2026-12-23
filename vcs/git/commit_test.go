@@ -90,4 +90,74 @@ func TestCommitMetaAndAgentReviewPack(t *testing.T) {
 	if !two.IsMerge() || len(two.ParentHashes()) != 2 {
 		t.Fatalf("expected 2-parent commit reported as merge, got %v", two.ParentHashes())
 	}
+
+	// Single-pass LoadCommitIndexAndDiffs must match LoadIndex + LoadFileDiffBatch.
+	showOpts := changeset.Options{RepoDir: repo, Source: changeset.SourceShow, Target: "HEAD"}
+	spEntries, spDiffs, err := LoadCommitIndexAndDiffs(context.Background(), showOpts, 12)
+	if err != nil {
+		t.Fatalf("LoadCommitIndexAndDiffs: %v", err)
+	}
+	if len(spEntries) != len(mergeEntries) || len(spDiffs) != len(mergeEntries) {
+		t.Fatalf("LoadCommitIndexAndDiffs mismatch: got %d entries / %d diffs, want %d", len(spEntries), len(spDiffs), len(mergeEntries))
+	}
+	if len(spDiffs[0].Hunks) == 0 || len(spDiffs[0].Hunks[0].Lines) == 0 {
+		t.Fatalf("expected parsed hunk lines in single-pass diff, got %+v", spDiffs[0])
+	}
+
+	// Persistent cat-file --batch-check / --batch and git diff-pairs integration.
+	t.Cleanup(CloseCatFileCaches)
+	sizes := batchObjectSizes(context.Background(), repo, []string{"HEAD:a.go", "HEAD:nonexistent.go"})
+	if sizes["HEAD:a.go"] <= 0 {
+		t.Fatalf("expected positive size for HEAD:a.go, got %v", sizes)
+	}
+	if _, exists := sizes["HEAD:nonexistent.go"]; exists {
+		t.Fatalf("did not expect nonexistent.go in sizes: %v", sizes)
+	}
+	blob, err := readBlobBounded(context.Background(), repo, "HEAD:a.go", 1024)
+	if err != nil || !strings.Contains(string(blob), "var x = 2") {
+		t.Fatalf("readBlobBounded(HEAD:a.go) failed: err=%v blob=%q", err, blob)
+	}
+	if _, err := readBlobBounded(context.Background(), repo, "HEAD:a.go", 2); err == nil {
+		t.Fatal("expected readBlobBounded to reject blob exceeding maxBytes")
+	}
+	// Verify stream remained synchronized after rejecting oversized blob.
+	blob2, err := readBlobBounded(context.Background(), repo, "HEAD:a.go", 1024)
+	if err != nil || string(blob2) != string(blob) {
+		t.Fatalf("cat-file stream desynced after oversized reject: err=%v blob=%q", err, blob2)
+	}
+	// Reject newline injection and non-blob objects without desyncing stream.
+	if _, err := readBlobBounded(context.Background(), repo, "HEAD:a.go\nHEAD:a.go", 1024); err == nil {
+		t.Fatal("expected readBlobBounded to reject newline-injected spec")
+	}
+	if _, err := readBlobBounded(context.Background(), repo, "HEAD", 1024*1024); err == nil || !strings.Contains(err.Error(), "not blob") {
+		t.Fatalf("expected non-blob rejection for HEAD, got %v", err)
+	}
+	blob3, err := readBlobBounded(context.Background(), repo, "HEAD:a.go", 1024)
+	if err != nil || string(blob3) != string(blob) {
+		t.Fatalf("cat-file stream desynced after non-blob reject: err=%v blob=%q", err, blob3)
+	}
+	// Closed worker must refuse to respawn an orphan process.
+	rc := getRepoCatFiles(repo)
+	CloseCatFileCaches()
+	if _, err := rc.batch.readBlob("HEAD:a.go", 1024); err == nil {
+		t.Fatal("expected closed cat-file worker to refuse restart")
+	}
+	if gitSupportsDiffPairs() {
+		rawTree, err := runGit(context.Background(), repo, "diff-tree", "--root", "-m", "--no-commit-id", "--first-parent", "-r", "--raw", "--no-renames", "-z", "HEAD")
+		if err != nil {
+			t.Fatalf("diff-tree: %v", err)
+		}
+		te := parseDiffTreeRawZ(rawTree)
+		if len(te) == 0 {
+			t.Fatal("expected non-empty diff-tree entries")
+		}
+		var pairs []byte
+		for _, item := range te {
+			pairs = append(pairs, item.rawBytes...)
+		}
+		dp, err := runDiffPairs(context.Background(), showOpts, pairs)
+		if err != nil || !strings.Contains(string(dp), "diff --git") {
+			t.Fatalf("runDiffPairs failed: err=%v out=%q", err, dp)
+		}
+	}
 }

@@ -400,6 +400,9 @@ func computeFileRows(slot *fileSlot, split bool, hunkHeaders bool, fileGap, hunk
 			rows++
 		}
 		if split {
+			if len(fd.Hunks[hi].SplitRows) == 0 && len(fd.Hunks[hi].Lines) > 0 {
+				fd.Hunks[hi].SplitRows = diff.BuildSplitRows(fd.Hunks[hi].Lines)
+			}
 			rows += len(fd.Hunks[hi].SplitRows)
 		} else {
 			rows += len(fd.Hunks[hi].Lines)

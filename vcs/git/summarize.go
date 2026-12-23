@@ -32,7 +32,7 @@ func LoadRecentCommits(ctx context.Context, repoDir string, limit int) ([]Commit
 	format := recSep + "%H" + fieldSep + "%h" + fieldSep + "%P" + fieldSep + "%D" + fieldSep + "%an" + fieldSep + "%ae" + fieldSep + "%cr" + fieldSep + "%cs" + fieldSep + "%ct" + fieldSep + "%s" + fieldSep + "%b" + statSep
 	cmd := exec.CommandContext(ctx, "git", "log", fmt.Sprintf("-n%d", limit), "--decorate=short", "--shortstat", "--format="+format)
 	cmd.Dir = repoDir
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = gitEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -83,7 +83,7 @@ func LoadRecentCommits(ctx context.Context, repoDir string, limit int) ([]Commit
 func loadLocalOnlyCommitSet(ctx context.Context, repoDir string) map[string]struct{} {
 	cmd := exec.CommandContext(ctx, "git", "rev-list", "@{u}..HEAD")
 	cmd.Dir = repoDir
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = gitEnv()
 	out, err := cmd.Output()
 	if err != nil {
 		return nil

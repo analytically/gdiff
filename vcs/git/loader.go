@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -299,6 +300,12 @@ func runStashPatch(ctx context.Context, opts changeset.Options) ([]byte, error) 
 // `git diff` invocation for tracked repo files, drastically reducing os/exec fork
 // overhead on large reviews. Falls back to per-file loading on error.
 func LoadFileDiffBatch(ctx context.Context, opts changeset.Options, entries []changeset.FileEntry) []changeset.FileDiff {
+	return LoadFileDiffBatchOpts(ctx, opts, entries, true)
+}
+
+// LoadFileDiffBatchOpts behaves like LoadFileDiffBatch while allowing callers
+// in unified mode to skip eager SplitRows construction.
+func LoadFileDiffBatchOpts(ctx context.Context, opts changeset.Options, entries []changeset.FileEntry, buildSplitRows bool) []changeset.FileDiff {
 	out := make([]changeset.FileDiff, len(entries))
 	if len(entries) == 0 {
 		return out
@@ -324,7 +331,7 @@ func LoadFileDiffBatch(ctx context.Context, opts changeset.Options, entries []ch
 		}
 		for i, e := range entries {
 			if sl, ok := byPath[e.Path]; ok && sl.Offset >= 0 && sl.Length > 0 && sl.Offset+sl.Length <= len(raw) {
-				out[i] = diff.ParseSingleFile(raw[sl.Offset:sl.Offset+sl.Length], e)
+				out[i] = diff.ParseSingleFileOpts(raw[sl.Offset:sl.Offset+sl.Length], e, buildSplitRows)
 			} else {
 				out[i] = changeset.FileDiff{Entry: e, Loaded: true}
 			}
@@ -333,7 +340,11 @@ func LoadFileDiffBatch(ctx context.Context, opts changeset.Options, entries []ch
 	}
 	if len(entries) == 1 || opts.Source == changeset.SourcePatch || opts.Source == changeset.SourceFiles {
 		for i, e := range entries {
-			out[i] = LoadFileDiff(ctx, opts, e)
+			if opts.Source == changeset.SourceShow && !e.Untracked && e.Status != changeset.StatusUnmerged {
+				out[i] = loadSingleShowDiff(ctx, opts, e, buildSplitRows)
+			} else {
+				out[i] = LoadFileDiff(ctx, opts, e)
+			}
 		}
 		return out
 	}
@@ -397,12 +408,428 @@ func LoadFileDiffBatch(ctx context.Context, opts changeset.Options, entries []ch
 			out[i] = LoadFileDiff(ctx, opts, e)
 			continue
 		}
-		out[i] = diff.ParseSingleFile(raw[sl.Offset:sl.Offset+sl.Length], e)
+		out[i] = diff.ParseSingleFileOpts(raw[sl.Offset:sl.Offset+sl.Length], e, buildSplitRows)
 		if out[i].Binary {
 			populateBinarySizes(ctx, opts, &out[i])
 		}
 	}
 	return out
+}
+
+func loadSingleShowDiff(ctx context.Context, opts changeset.Options, entry changeset.FileEntry, buildSplitRows bool) changeset.FileDiff {
+	if err := validateRefOpts(opts); err != nil {
+		return changeset.FileDiff{Entry: entry, Loaded: true, LoadErr: err}
+	}
+	args := buildGitDiffCommand(opts, "--patch", "-U3")
+	args = append(args, "--")
+	if entry.OldPath != "" && entry.OldPath != entry.Path {
+		args = append(args, entry.OldPath)
+	}
+	args = append(args, entry.Path)
+	raw, err := runGitLiteral(ctx, opts.RepoDir, args...)
+	if err != nil {
+		return changeset.FileDiff{Entry: entry, Loaded: true, LoadErr: err}
+	}
+	var fd changeset.FileDiff
+	if entry.OldPath != "" && entry.OldPath != entry.Path {
+		slices := diff.IndexPatch(raw)
+		for _, sl := range slices {
+			if sl.Entry.Path == entry.Path && sl.Offset >= 0 && sl.Length > 0 && sl.Offset+sl.Length <= len(raw) {
+				fd = diff.ParseSingleFileOpts(raw[sl.Offset:sl.Offset+sl.Length], entry, buildSplitRows)
+				break
+			}
+		}
+		if !fd.Loaded && len(slices) == 1 && slices[0].Offset >= 0 && slices[0].Length > 0 && slices[0].Offset+slices[0].Length <= len(raw) {
+			fd = diff.ParseSingleFileOpts(raw[slices[0].Offset:slices[0].Offset+slices[0].Length], entry, buildSplitRows)
+		}
+		if !fd.Loaded {
+			fd = changeset.FileDiff{Entry: entry, Loaded: true}
+		}
+	} else {
+		fd = diff.ParseSingleFileOpts(raw, entry, buildSplitRows)
+	}
+	if fd.Binary {
+		populateBinarySizes(ctx, opts, &fd)
+	}
+	return fd
+}
+
+const maxSinglePassCommitPatchBytes = 32 << 20 // 32 MiB cap before falling back to two-pass index+batch
+
+var errPatchTooLarge = errors.New("single-pass commit patch exceeds size cap")
+
+type boundedBuf struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (b *boundedBuf) Write(p []byte) (int, error) {
+	if b.buf.Len()+len(p) > b.max {
+		return 0, errPatchTooLarge
+	}
+	return b.buf.Write(p)
+}
+
+func runGitBounded(ctx context.Context, dir string, maxBytes int, args ...string) ([]byte, error) {
+	fullArgs := make([]string, 0, len(args)+4)
+	fullArgs = append(fullArgs, "-c", "diff.mnemonicPrefix=false", "-c", "diff.noprefix=false")
+	fullArgs = append(fullArgs, args...)
+	cmd := exec.CommandContext(ctx, "git", fullArgs...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	cmd.Env = gitEnv()
+	var stdout boundedBuf
+	stdout.max = maxBytes
+	stdout.buf.Grow(64 * 1024)
+	var stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		if errors.Is(err, errPatchTooLarge) || stdout.buf.Len() >= maxBytes || stderr.Len() == 0 && errors.Is(err, io.ErrShortWrite) {
+			return nil, errPatchTooLarge
+		}
+		if stderr.Len() > 0 {
+			return nil, fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(stderr.String()))
+		}
+		return nil, fmt.Errorf("git %s: %w", args[0], err)
+	}
+	return stdout.buf.Bytes(), nil
+}
+
+// LoadCommitIndexAndDiffs loads a commit's file list and up to preloadMax parsed
+// diffs in a single `git show --first-parent --patch` invocation, eliminating the
+// duplicate tree-diff and rename-detection scan performed by LoadIndex followed
+// by LoadFileDiffBatch on large repositories. Falls back cleanly to two-pass
+// loading if the patch exceeds maxSinglePassCommitPatchBytes.
+func LoadCommitIndexAndDiffs(ctx context.Context, opts changeset.Options, preloadMax int) ([]changeset.FileEntry, []changeset.FileDiff, error) {
+	if opts.Source != changeset.SourceShow {
+		entries, err := LoadIndex(ctx, opts)
+		if err != nil || len(entries) == 0 || preloadMax <= 0 {
+			return entries, nil, err
+		}
+		n := min(len(entries), preloadMax)
+		return entries, LoadFileDiffBatch(ctx, opts, entries[:n]), nil
+	}
+	if err := validateRefOpts(opts); err != nil {
+		return nil, nil, err
+	}
+	args := buildGitDiffCommand(opts, "--patch", "-U3")
+	raw, err := runGitBounded(ctx, opts.RepoDir, maxSinglePassCommitPatchBytes, args...)
+	if err != nil {
+		if errors.Is(err, errPatchTooLarge) {
+			entries, ierr := LoadIndex(ctx, opts)
+			if ierr != nil || len(entries) == 0 || preloadMax <= 0 {
+				return entries, nil, ierr
+			}
+			n := min(len(entries), preloadMax)
+			return entries, LoadFileDiffBatch(ctx, opts, entries[:n]), nil
+		}
+		return nil, nil, err
+	}
+	slices := diff.IndexPatch(raw)
+	entries := make([]changeset.FileEntry, len(slices))
+	for i, sl := range slices {
+		e := sl.Entry
+		e.Index = i
+		entries[i] = e
+	}
+	if len(slices) == 0 || preloadMax <= 0 {
+		return entries, nil, nil
+	}
+	n := min(len(slices), preloadMax)
+	diffs := make([]changeset.FileDiff, n)
+	for i := 0; i < n; i++ {
+		sl := slices[i]
+		fd := diff.ParseSingleFileOpts(raw[sl.Offset:sl.Offset+sl.Length], entries[i], false)
+		if fd.Binary {
+			populateBinarySizes(ctx, opts, &fd)
+		}
+		diffs[i] = fd
+	}
+	return entries, diffs, nil
+}
+
+const fastFirstBlobThreshold = 1 << 20 // 1 MiB blob size threshold for deferred loading
+
+type rawDiffTreeEntry struct {
+	oldSHA   string
+	newSHA   string
+	status   changeset.ChangeStatus
+	path     string
+	rawBytes []byte // "<hdr>\0<path>\0" ready to feed straight into `git diff-pairs -z`
+}
+
+func parseDiffTreeRawZ(raw []byte) []rawDiffTreeEntry {
+	if len(raw) == 0 {
+		return nil
+	}
+	tokens := bytes.Split(raw, []byte{0})
+	out := make([]rawDiffTreeEntry, 0, len(tokens)/2)
+	for i := 0; i < len(tokens); i++ {
+		hdr := tokens[i]
+		if len(hdr) == 0 || hdr[0] != ':' {
+			continue
+		}
+		fields := bytes.Fields(hdr[1:])
+		if len(fields) < 5 || i+1 >= len(tokens) {
+			continue
+		}
+		i++
+		pBytes := tokens[i]
+		p := string(pBytes)
+		if p == "" {
+			continue
+		}
+		rec := make([]byte, 0, len(hdr)+len(pBytes)+2)
+		rec = append(rec, hdr...)
+		rec = append(rec, 0)
+		rec = append(rec, pBytes...)
+		rec = append(rec, 0)
+		out = append(out, rawDiffTreeEntry{
+			oldSHA:   string(fields[2]),
+			newSHA:   string(fields[3]),
+			status:   statusFromLetter(fields[4][0]),
+			path:     p,
+			rawBytes: rec,
+		})
+	}
+	return out
+}
+
+func isAllZeroHex(s string) bool {
+	if s == "" {
+		return true
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] != '0' {
+			return false
+		}
+	}
+	return true
+}
+
+var (
+	diffPairsOnce      sync.Once
+	diffPairsSupported bool
+)
+
+func gitSupportsDiffPairs() bool {
+	diffPairsOnce.Do(func() {
+		cmd := exec.Command("git", "diff-pairs", "-h")
+		cmd.Env = gitEnv()
+		out, _ := cmd.CombinedOutput()
+		diffPairsSupported = bytes.Contains(out, []byte("usage: git diff-pairs"))
+	})
+	return diffPairsSupported
+}
+
+func runDiffPairs(ctx context.Context, opts changeset.Options, pairs []byte) ([]byte, error) {
+	if len(pairs) == 0 {
+		return nil, nil
+	}
+	args := []string{"-c", "diff.mnemonicPrefix=false", "-c", "diff.noprefix=false",
+		"diff-pairs", "-z", "--patch", "--no-color", "--no-ext-diff", "-U3"}
+	args = appendIgnoreFlags(args, opts)
+	cmd := exec.CommandContext(ctx, "git", args...)
+	if opts.RepoDir != "" {
+		cmd.Dir = opts.RepoDir
+	}
+	cmd.Env = gitEnv()
+	cmd.Stdin = bytes.NewReader(pairs)
+	var stdout boundedBuf
+	stdout.max = maxSinglePassCommitPatchBytes
+	stdout.buf.Grow(64 * 1024)
+	var stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		if errors.Is(err, errPatchTooLarge) || stdout.buf.Len() >= maxSinglePassCommitPatchBytes || stderr.Len() == 0 && errors.Is(err, io.ErrShortWrite) {
+			return nil, errPatchTooLarge
+		}
+		if stderr.Len() > 0 {
+			return nil, fmt.Errorf("git diff-pairs: %s", strings.TrimSpace(stderr.String()))
+		}
+		return nil, fmt.Errorf("git diff-pairs: %w", err)
+	}
+	return stdout.buf.Bytes(), nil
+}
+
+// DeferredCommitPlan holds the raw `git diff-tree -z` records for oversized
+// blobs deferred during LoadCommitFastFirst so LoadDeferredCommitDiffs can
+// render them via `git diff-pairs -z` without re-walking the commit tree.
+type DeferredCommitPlan struct {
+	Indices  []int
+	RawPairs []byte
+}
+
+// LoadCommitFastFirst inspects a commit's tree diff and blob header sizes via
+// persistent `git cat-file --batch-check` (~5ms, zero blob inflate). When a
+// commit mixes normal files with oversized blobs (>1 MiB), it generates patches
+// only for the normal files via `git diff-pairs -z` (Git 2.50+) or excluded
+// pathspecs on older Git, returning deferred huge files for immediate background load.
+func LoadCommitFastFirst(ctx context.Context, opts changeset.Options, preloadMax int) (entries []changeset.FileEntry, diffs []changeset.FileDiff, deferred *DeferredCommitPlan, err error) {
+	if opts.Source != changeset.SourceShow {
+		e, d, err := LoadCommitIndexAndDiffs(ctx, opts, preloadMax)
+		return e, d, nil, err
+	}
+	if err := validateRefOpts(opts); err != nil {
+		return nil, nil, nil, err
+	}
+	target := opts.Target
+	if target == "" {
+		target = "HEAD"
+	}
+	rawTree, treeErr := runGit(ctx, opts.RepoDir, "diff-tree", "--root", "-m", "--no-commit-id", "--first-parent", "-r", "--raw", "--no-renames", "-z", "--end-of-options", target)
+	if treeErr != nil {
+		e, d, err := LoadCommitIndexAndDiffs(ctx, opts, preloadMax)
+		return e, d, nil, err
+	}
+	treeEntries := parseDiffTreeRawZ(rawTree)
+	if len(treeEntries) == 0 || len(treeEntries) > 64 {
+		e, d, err := LoadCommitIndexAndDiffs(ctx, opts, preloadMax)
+		return e, d, nil, err
+	}
+	shas := make([]string, 0, len(treeEntries)*2)
+	for _, te := range treeEntries {
+		shas = append(shas, te.oldSHA, te.newSHA)
+	}
+	sizes := batchObjectSizes(ctx, opts.RepoDir, shas)
+	if len(sizes) == 0 {
+		e, d, err := LoadCommitIndexAndDiffs(ctx, opts, preloadMax)
+		return e, d, nil, err
+	}
+	bigSet := make(map[string]bool)
+	var fastPairs, bigPairs bytes.Buffer
+	fastCount := 0
+	for _, te := range treeEntries {
+		oldSz := sizes[te.oldSHA]
+		newSz := sizes[te.newSHA]
+		if oldSz > fastFirstBlobThreshold || newSz > fastFirstBlobThreshold {
+			bigSet[te.path] = true
+			bigPairs.Write(te.rawBytes)
+		} else {
+			fastCount++
+			fastPairs.Write(te.rawBytes)
+		}
+	}
+	if len(bigSet) == 0 || fastCount == 0 {
+		e, d, err := LoadCommitIndexAndDiffs(ctx, opts, preloadMax)
+		return e, d, nil, err
+	}
+
+	var raw []byte
+	if gitSupportsDiffPairs() {
+		raw, err = runDiffPairs(ctx, opts, fastPairs.Bytes())
+	} else {
+		args := buildGitDiffCommand(opts, "--patch", "-U3")
+		args = append(args, "--", ".")
+		for p := range bigSet {
+			args = append(args, ":(exclude,literal)"+p)
+		}
+		raw, err = runGitBounded(ctx, opts.RepoDir, maxSinglePassCommitPatchBytes, args...)
+	}
+	if err != nil {
+		e, d, err := LoadCommitIndexAndDiffs(ctx, opts, preloadMax)
+		return e, d, nil, err
+	}
+	slices := diff.IndexPatch(raw)
+	byPath := make(map[string]diff.Slice, len(slices))
+	for _, sl := range slices {
+		byPath[sl.Entry.Path] = sl
+	}
+
+	entries = make([]changeset.FileEntry, 0, len(treeEntries))
+	var defIndices []int
+	var inRangePairs bytes.Buffer
+	for _, te := range treeEntries {
+		idx := len(entries)
+		if sl, ok := byPath[te.path]; ok {
+			e := sl.Entry
+			e.Index = idx
+			entries = append(entries, e)
+		} else if bigSet[te.path] {
+			entries = append(entries, changeset.FileEntry{
+				Index:  idx,
+				Path:   te.path,
+				Status: te.status,
+			})
+			if idx < preloadMax {
+				defIndices = append(defIndices, idx)
+				inRangePairs.Write(te.rawBytes)
+			}
+		} else {
+			// Preserve fast entries even if the patch output omitted a body (e.g. pure mode change).
+			entries = append(entries, changeset.FileEntry{
+				Index:  idx,
+				Path:   te.path,
+				Status: te.status,
+			})
+		}
+	}
+	if len(defIndices) > 0 {
+		deferred = &DeferredCommitPlan{
+			Indices:  defIndices,
+			RawPairs: inRangePairs.Bytes(),
+		}
+	}
+	if len(entries) == 0 || preloadMax <= 0 {
+		return entries, nil, deferred, nil
+	}
+	n := min(len(entries), preloadMax)
+	diffs = make([]changeset.FileDiff, n)
+	for i := 0; i < n; i++ {
+		if bigSet[entries[i].Path] {
+			continue // leave Loaded: false; loaded in background right after first paint
+		}
+		sl, ok := byPath[entries[i].Path]
+		if !ok || sl.Length <= 0 || sl.Offset < 0 || sl.Offset+sl.Length > len(raw) {
+			continue
+		}
+		fd := diff.ParseSingleFileOpts(raw[sl.Offset:sl.Offset+sl.Length], entries[i], false)
+		if fd.Binary {
+			populateBinarySizes(ctx, opts, &fd)
+		}
+		diffs[i] = fd
+	}
+	return entries, diffs, deferred, nil
+}
+
+// LoadDeferredCommitDiffs fetches and parses deferred oversized blobs using
+// `git diff-pairs -z` when available (no second tree walk), falling back to
+// LoadFileDiffBatchOpts on older Git.
+func LoadDeferredCommitDiffs(ctx context.Context, opts changeset.Options, entries []changeset.FileEntry, plan *DeferredCommitPlan, buildSplitRows bool) []changeset.FileDiff {
+	if plan == nil || len(plan.Indices) == 0 {
+		return nil
+	}
+	defEntries := make([]changeset.FileEntry, len(plan.Indices))
+	for k, idx := range plan.Indices {
+		defEntries[k] = entries[idx]
+	}
+	if len(plan.RawPairs) > 0 && gitSupportsDiffPairs() {
+		raw, err := runDiffPairs(ctx, opts, plan.RawPairs)
+		if err == nil {
+			slices := diff.IndexPatch(raw)
+			byPath := make(map[string]diff.Slice, len(slices))
+			for _, sl := range slices {
+				byPath[sl.Entry.Path] = sl
+			}
+			out := make([]changeset.FileDiff, len(defEntries))
+			for k, e := range defEntries {
+				if sl, ok := byPath[e.Path]; ok && sl.Length > 0 && sl.Offset >= 0 && sl.Offset+sl.Length <= len(raw) {
+					fd := diff.ParseSingleFileOpts(raw[sl.Offset:sl.Offset+sl.Length], e, buildSplitRows)
+					if fd.Binary {
+						populateBinarySizes(ctx, opts, &fd)
+					}
+					out[k] = fd
+				} else {
+					out[k] = loadSingleShowDiff(ctx, opts, e, buildSplitRows)
+				}
+			}
+			return out
+		}
+	}
+	return LoadFileDiffBatchOpts(ctx, opts, defEntries, buildSplitRows)
 }
 
 // populateBinarySizes fills OldSize/NewSize using instant O(1) git object-header
@@ -720,7 +1147,7 @@ func runGitWithPrefix(ctx context.Context, dir string, literalPathspecs bool, ar
 	if dir != "" {
 		cmd.Dir = dir
 	}
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = gitEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -742,7 +1169,7 @@ func runGitAllowDiffExit(ctx context.Context, dir string, args ...string) ([]byt
 	if dir != "" {
 		cmd.Dir = dir
 	}
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = gitEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

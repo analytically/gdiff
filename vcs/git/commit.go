@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -40,7 +39,7 @@ func (c CommitMeta) ParentHashes() []string {
 
 // IsMerge reports whether the commit has more than one parent.
 func (c CommitMeta) IsMerge() bool {
-	return len(c.ParentHashes()) > 1
+	return strings.ContainsAny(strings.TrimSpace(c.Parents), " \t")
 }
 
 // RebaseCommand returns the safe, explicit autosquash rebase command for this commit.
@@ -103,7 +102,7 @@ func LoadCommitMeta(ctx context.Context, repoDir, ref string) (CommitMeta, error
 	format := "%H" + sep + "%h" + sep + "%P" + sep + "%D" + sep + "%an" + sep + "%ae" + sep + "%ad" + sep + "%ct" + sep + "%s" + sep + "%b"
 	cmd := exec.CommandContext(ctx, "git", "log", "-1", "--date=format-local:%Y-%m-%d %H:%M:%SZ", "--decorate=short", "--format="+format, "--end-of-options", ref)
 	cmd.Dir = repoDir
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "TZ=UTC")
+	cmd.Env = append(gitEnv(), "TZ=UTC")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

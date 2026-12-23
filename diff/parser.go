@@ -186,6 +186,12 @@ func IndexPatch(data []byte) []Slice {
 
 // ParseSingleFile parses a unified diff payload for a single file into Hunks.
 func ParseSingleFile(data []byte, entry changeset.FileEntry) changeset.FileDiff {
+	return ParseSingleFileOpts(data, entry, true)
+}
+
+// ParseSingleFileOpts parses a unified diff payload for a single file into Hunks,
+// optionally skipping eager SplitRows generation when the caller displays unified mode.
+func ParseSingleFileOpts(data []byte, entry changeset.FileEntry, buildSplitRows bool) changeset.FileDiff {
 	out := changeset.FileDiff{
 		Entry:  entry,
 		Binary: entry.Binary,
@@ -194,8 +200,12 @@ func ParseSingleFile(data []byte, entry changeset.FileEntry) changeset.FileDiff 
 	if entry.Binary || len(data) == 0 {
 		return out
 	}
+	// Convert the single-file slice to one immutable string so each parsed
+	// DiffLine slices into it instead of heap-allocating per line.
+	dataStr := string(data)
 
-	var curHunk *changeset.Hunk
+	var curHunk changeset.Hunk
+	hasHunk := false
 	oldLine := 0
 	newLine := 0
 	remOld, remNew := 0, 0
@@ -203,19 +213,21 @@ func ParseSingleFile(data []byte, entry changeset.FileEntry) changeset.FileDiff 
 	seenFileHeader := false
 
 	pos := 0
-	for pos < len(data) {
-		lineEnd := bytes.IndexByte(data[pos:], '\n')
-		var raw []byte
-		nextPos := len(data)
+	for pos < len(dataStr) {
+		lineEnd := strings.IndexByte(dataStr[pos:], '\n')
+		rawStart := pos
+		rawEnd := len(dataStr)
+		nextPos := len(dataStr)
 		if lineEnd >= 0 {
-			raw = data[pos : pos+lineEnd]
-			nextPos = pos + lineEnd + 1
-		} else {
-			raw = data[pos:]
+			rawEnd = pos + lineEnd
+			nextPos = rawEnd + 1
 		}
-		raw = bytes.TrimSuffix(raw, []byte{'\r'})
+		if rawEnd > rawStart && dataStr[rawEnd-1] == '\r' {
+			rawEnd--
+		}
+		raw := dataStr[rawStart:rawEnd]
 
-		if bytes.HasPrefix(raw, []byte("diff --git ")) {
+		if strings.HasPrefix(raw, "diff --git ") {
 			if seenFileHeader {
 				break
 			}
@@ -224,14 +236,16 @@ func ParseSingleFile(data []byte, entry changeset.FileEntry) changeset.FileDiff 
 			continue
 		}
 
-		if bytes.HasPrefix(raw, []byte("@@ ")) {
-			if curHunk != nil {
-				curHunk.SplitRows = BuildSplitRows(curHunk.Lines)
-				out.Hunks = append(out.Hunks, *curHunk)
+		if strings.HasPrefix(raw, "@@ ") {
+			if hasHunk {
+				if buildSplitRows {
+					curHunk.SplitRows = BuildSplitRows(curHunk.Lines)
+				}
+				out.Hunks = append(out.Hunks, curHunk)
+				hasHunk = false
 			}
-			oldStart, oldCount, newStart, newCount, ok := parseHunkHeader(raw)
+			oldStart, oldCount, newStart, newCount, ok := parseHunkHeader(data[rawStart:rawEnd])
 			if !ok {
-				curHunk = nil
 				inHunk = false
 				pos = nextPos
 				continue
@@ -241,20 +255,28 @@ func ParseSingleFile(data []byte, entry changeset.FileEntry) changeset.FileDiff 
 			remOld = oldCount
 			remNew = newCount
 			inHunk = oldCount > 0 || newCount > 0
-			curHunk = &changeset.Hunk{
-				Header:   string(raw),
+			lineCap := oldCount + newCount
+			if lineCap < 0 {
+				lineCap = 0
+			} else if lineCap > 1<<16 {
+				lineCap = 1 << 16
+			}
+			curHunk = changeset.Hunk{
+				Header:   raw,
 				OldStart: oldStart,
 				OldCount: oldCount,
 				NewStart: newStart,
 				NewCount: newCount,
+				Lines:    make([]changeset.DiffLine, 0, lineCap),
 			}
+			hasHunk = true
 			pos = nextPos
 			continue
 		}
 
 		if !inHunk {
-			if curHunk == nil && len(out.Hunks) == 0 &&
-				(bytes.HasPrefix(raw, []byte("Binary files ")) || bytes.Equal(raw, []byte("GIT binary patch"))) {
+			if !hasHunk && len(out.Hunks) == 0 &&
+				(strings.HasPrefix(raw, "Binary files ") || raw == "GIT binary patch") {
 				out.Binary = true
 				out.Entry.Binary = true
 				return out
@@ -289,7 +311,7 @@ func ParseSingleFile(data []byte, entry changeset.FileEntry) changeset.FileDiff 
 					Kind:   changeset.LineContext,
 					OldNum: oldLine,
 					NewNum: newLine,
-					Text:   string(raw[1:]),
+					Text:   raw[1:],
 				})
 				oldLine++
 				newLine++
@@ -303,7 +325,7 @@ func ParseSingleFile(data []byte, entry changeset.FileEntry) changeset.FileDiff 
 				curHunk.Lines = append(curHunk.Lines, changeset.DiffLine{
 					Kind:   changeset.LineAdd,
 					NewNum: newLine,
-					Text:   string(raw[1:]),
+					Text:   raw[1:],
 				})
 				newLine++
 				remNew--
@@ -315,7 +337,7 @@ func ParseSingleFile(data []byte, entry changeset.FileEntry) changeset.FileDiff 
 				curHunk.Lines = append(curHunk.Lines, changeset.DiffLine{
 					Kind:   changeset.LineDelete,
 					OldNum: oldLine,
-					Text:   string(raw[1:]),
+					Text:   raw[1:],
 				})
 				oldLine++
 				remOld--
@@ -330,9 +352,11 @@ func ParseSingleFile(data []byte, entry changeset.FileEntry) changeset.FileDiff 
 		pos = nextPos
 	}
 
-	if curHunk != nil {
-		curHunk.SplitRows = BuildSplitRows(curHunk.Lines)
-		out.Hunks = append(out.Hunks, *curHunk)
+	if hasHunk {
+		if buildSplitRows {
+			curHunk.SplitRows = BuildSplitRows(curHunk.Lines)
+		}
+		out.Hunks = append(out.Hunks, curHunk)
 	}
 	// Keep Added/Deleted accurate after incremental watch reloads.
 	if len(out.Hunks) > 0 {
@@ -465,32 +489,50 @@ func parseHunkHeader(raw []byte) (oldStart, oldCount, newStart, newCount int, ok
 	if end < 0 {
 		return 0, 0, 0, 0, false
 	}
-	parts := bytes.SplitN(rest[:end], []byte{' '}, 2)
-	if len(parts) != 2 || len(parts[1]) < 2 || parts[1][0] != '+' {
+	hdr := rest[:end]
+	sp := bytes.IndexByte(hdr, ' ')
+	if sp < 0 || sp+2 >= len(hdr) || hdr[sp+1] != '+' {
 		return 0, 0, 0, 0, false
 	}
-	oldStart, oldCount, ok = parseRange(parts[0])
+	oldStart, oldCount, ok = parseRange(hdr[:sp])
 	if !ok {
 		return 0, 0, 0, 0, false
 	}
-	newStart, newCount, ok = parseRange(parts[1][1:])
+	newStart, newCount, ok = parseRange(hdr[sp+2:])
 	if !ok {
 		return 0, 0, 0, 0, false
 	}
 	return oldStart, oldCount, newStart, newCount, true
 }
 
+func parseUintBytes(b []byte) (int, bool) {
+	if len(b) == 0 {
+		return 0, false
+	}
+	n := 0
+	for _, c := range b {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		if n > 1<<28 {
+			return 0, false
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n, true
+}
+
 func parseRange(b []byte) (start, count int, ok bool) {
 	if idx := bytes.IndexByte(b, ','); idx >= 0 {
-		s, err1 := strconv.Atoi(string(b[:idx]))
-		c, err2 := strconv.Atoi(string(b[idx+1:]))
-		if err1 != nil || err2 != nil {
+		s, ok1 := parseUintBytes(b[:idx])
+		c, ok2 := parseUintBytes(b[idx+1:])
+		if !ok1 || !ok2 {
 			return 0, 0, false
 		}
 		return s, c, true
 	}
-	s, err := strconv.Atoi(string(b))
-	if err != nil {
+	s, ok := parseUintBytes(b)
+	if !ok {
 		return 0, 0, false
 	}
 	return s, 1, true

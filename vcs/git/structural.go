@@ -115,14 +115,7 @@ func ReadNewSideFile(ctx context.Context, opts changeset.Options, relPath string
 		}
 	}
 	if spec != "" {
-		out, err := runGit(ctx, opts.RepoDir, "show", "--end-of-options", spec)
-		if err != nil {
-			return nil, err
-		}
-		if int64(len(out)) > maxBytes {
-			return nil, fmt.Errorf("blob exceeds %d bytes", maxBytes)
-		}
-		return out, nil
+		return readBlobBounded(ctx, opts.RepoDir, spec, maxBytes)
 	}
 	data := readSafeWorkFile(opts.RepoDir, filepath.Clean(relPath), maxBytes)
 	if data == nil {
