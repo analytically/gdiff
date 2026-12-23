@@ -261,6 +261,21 @@ func findGoFuncBodyBrace(text string) int {
 		if ch == '/' && i+1 < n && text[i+1] == '/' {
 			break
 		}
+		if ch == '/' && i+1 < n && text[i+1] == '*' {
+			i += 2
+			for i+1 < n && (text[i] != '*' || text[i+1] != '/') {
+				i++
+			}
+			i++ // loop i++ advances past '/'
+			continue
+		}
+		if ch == '`' {
+			i++
+			for i < n && text[i] != '`' {
+				i++
+			}
+			continue
+		}
 		if ch == '"' || ch == '\'' {
 			q := ch
 			i++

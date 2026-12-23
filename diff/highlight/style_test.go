@@ -210,4 +210,16 @@ func TestGoSemanticHighlighting(t *testing.T) {
 	if !hasIfaceBody {
 		t.Fatalf("expected selector Baz after body '{' highlighted in Number color, got %+v", ifaceSpans)
 	}
+	// Block comment with unmatched '(' before body '{' must not break findGoFuncBodyBrace.
+	cmtSig := "func Cmt(/* ( */ x int) { return c.Qux }"
+	cmtSpans := h.Line("app.go", cmtSig)
+	hasCmtBody := false
+	for _, sp := range cmtSpans {
+		if cmtSig[sp.Start:sp.End] == "Qux" && sp.FG == pal.Number {
+			hasCmtBody = true
+		}
+	}
+	if !hasCmtBody {
+		t.Fatalf("expected selector Qux after /* ( */ highlighted in Number color, got %+v", cmtSpans)
+	}
 }
