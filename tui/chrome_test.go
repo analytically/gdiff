@@ -1028,6 +1028,64 @@ func TestMenuBarCommitIDCopyAndChangedLabel(t *testing.T) {
 	}
 }
 
+func TestHeaderCommitIDDoubleClickCopies(t *testing.T) {
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: false,
+		LineNumbers: true,
+		HunkHeaders: true,
+		TabWidth:    4,
+		Theme:       "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(120, 20)
+	app.screen = sim
+	app.width, app.height = 120, 20
+	app.commitHash = "abcdef1234567890abcdef1234567890abcdef12"
+	app.commitShort = "abcdef1"
+	app.applyEntries([]changeset.FileEntry{
+		{Index: 0, Path: "a.go", Status: changeset.StatusModified, Added: 1},
+	})
+	app.render()
+
+	if app.commitIDHit[1] <= app.commitIDHit[0] {
+		t.Fatalf("expected valid commitIDHit bounds, got %v", app.commitIDHit)
+	}
+	if app.commitIDHit[1] > app.commitCopyHit[0] {
+		t.Fatalf("expected commitIDHit %v not to overlap commitCopyHit %v", app.commitIDHit, app.commitCopyHit)
+	}
+	idX := app.commitIDHit[0]
+
+	// Single click records the timestamp and does not copy.
+	app.handleMouse(tcell.NewEventMouse(idX, 0, tcell.Button1, tcell.ModNone))
+	if app.statusMsg != "" {
+		t.Fatalf("expected single click on commit ID not to copy, got status=%q", app.statusMsg)
+	}
+	// Drag/held Button1 event without release must not count as a second click.
+	app.handleMouse(tcell.NewEventMouse(idX+1, 0, tcell.Button1, tcell.ModNone))
+	if app.statusMsg != "" {
+		t.Fatalf("expected held Button1 motion on commit ID not to copy, got status=%q", app.statusMsg)
+	}
+	// Release, click elsewhere, then click commit ID: must not copy.
+	app.handleMouse(tcell.NewEventMouse(idX+1, 0, tcell.ButtonNone, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(idX, 5, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(idX, 5, tcell.ButtonNone, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(idX, 0, tcell.Button1, tcell.ModNone))
+	if app.statusMsg != "" {
+		t.Fatalf("expected click after intervening click elsewhere not to copy, got status=%q", app.statusMsg)
+	}
+	// Release and second click on commit ID completes the double-click and copies.
+	app.handleMouse(tcell.NewEventMouse(idX, 0, tcell.ButtonNone, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(idX+2, 0, tcell.Button1, tcell.ModNone))
+	if app.statusMsg != "copied abcdef1" {
+		t.Fatalf("expected double-click on commit ID to copy commit hash, got status=%q", app.statusMsg)
+	}
+}
+
 func TestHorizontalScrollLeftRight(t *testing.T) {
 	app := New(changeset.Options{
 		Mode:        changeset.ModeUnified,

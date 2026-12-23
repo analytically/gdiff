@@ -268,7 +268,10 @@ type App struct {
 	commitMeta              *git.CommitMeta
 	commitHash              string
 	commitShort             string
+	commitIDHit             [2]int
 	commitCopyHit           [2]int
+	lastCommitIDClickTime   time.Time
+	commitIDBtnDown         bool
 	fileTypeSummary         string
 	fileTypeItems           []fileTypeCount
 	fileTypeOther           int
@@ -2305,6 +2308,9 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	if btns&tcell.Button1 == 0 {
 		a.fileClickBtnDown = false
 		a.sidebarBtnDown = false
+		a.commitIDBtnDown = false
+	} else if my != 0 || mx < a.commitIDHit[0] || mx >= a.commitIDHit[1] {
+		a.lastCommitIDClickTime = time.Time{}
 	}
 	sw := a.sidebarWidth()
 	sidebarX, _, diffX, diffW := a.sidebarBounds(a.width)
@@ -2518,13 +2524,23 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		}
 		if a.commitHash != "" && a.commitCopyHit[1] > a.commitCopyHit[0] &&
 			mx >= a.commitCopyHit[0] && mx < a.commitCopyHit[1] {
-			_ = copyToClipboard(a.commitHash)
-			label := a.commitShort
-			if label == "" {
-				label = a.commitHash
-			}
-			a.statusMsg = "copied " + label
+			a.copyCommitHash()
 			a.activeMenu = menuNone
+			return
+		}
+		if a.commitHash != "" && a.commitIDHit[1] > a.commitIDHit[0] &&
+			mx >= a.commitIDHit[0] && mx < a.commitIDHit[1] {
+			a.activeMenu = menuNone
+			if !a.commitIDBtnDown {
+				a.commitIDBtnDown = true
+				now := time.Now()
+				if !a.lastCommitIDClickTime.IsZero() && now.Sub(a.lastCommitIDClickTime) <= doubleClickMaxGap {
+					a.lastCommitIDClickTime = time.Time{}
+					a.copyCommitHash()
+				} else {
+					a.lastCommitIDClickTime = now
+				}
+			}
 			return
 		}
 		if a.showCommitsSidebar && a.marqueeGap[1] > a.marqueeGap[0] &&

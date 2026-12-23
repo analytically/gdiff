@@ -677,6 +677,7 @@ func (a *App) drawMenuBar(w int) {
 	}
 
 	// Right-aligned changeset label, short commit ID + copy button, and "N files changed" summary.
+	a.commitIDHit = [2]int{}
 	a.commitCopyHit = [2]int{}
 	if len(a.slots) > 0 && w-x > 14 {
 		x = drawText(a.screen, x, 0, w-1, " │ ", st.Foreground(a.theme.Border))
@@ -730,7 +731,9 @@ func (a *App) drawMenuBar(w int) {
 			if label != "" {
 				x += 2
 			}
+			hashStart := x
 			x = drawText(a.screen, x, 0, w-1-sumW, a.commitShort, st.Foreground(a.theme.Accent).Bold(true))
+			a.commitIDHit = [2]int{hashStart, x}
 			x++
 			copyStart := x
 			x = drawText(a.screen, x, 0, w-1-sumW, "⧉", st.Foreground(a.theme.Muted))

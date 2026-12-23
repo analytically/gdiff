@@ -329,8 +329,9 @@ func (a *App) cursorShapeAt(mx, my int, btns tcell.ButtonMask) string {
 		} else if mx >= 1 && mx < 11 {
 			return mouseCursorPointer
 		}
-		if a.commitHash != "" && a.commitCopyHit[1] > a.commitCopyHit[0] &&
-			mx >= a.commitCopyHit[0] && mx < a.commitCopyHit[1] {
+		if a.commitHash != "" &&
+			((a.commitCopyHit[1] > a.commitCopyHit[0] && mx >= a.commitCopyHit[0] && mx < a.commitCopyHit[1]) ||
+				(a.commitIDHit[1] > a.commitIDHit[0] && mx >= a.commitIDHit[0] && mx < a.commitIDHit[1])) {
 			return mouseCursorPointer
 		}
 		if a.showCommitsSidebar && a.marqueeGap[1] > a.marqueeGap[0] &&

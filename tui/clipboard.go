@@ -52,6 +52,15 @@ func defaultCopyToClipboard(text string) string {
 	return "unavailable"
 }
 
+func (a *App) copyCommitHash() {
+	_ = copyToClipboard(a.commitHash)
+	label := a.commitShort
+	if label == "" {
+		label = a.commitHash
+	}
+	a.statusMsg = "copied " + label
+}
+
 func (a *App) copyCommitForAgent(ctx context.Context) {
 	if ctx == nil {
 		ctx = context.Background()
