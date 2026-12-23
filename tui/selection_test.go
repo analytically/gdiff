@@ -508,3 +508,90 @@ func TestDoubleClickSignIncludesOffscreenLinesAndClearsOnASTToggle(t *testing.T)
 		t.Fatal("expected toggleStructural() to clear active selection")
 	}
 }
+
+func TestWordDragLineDragAndFullLineTripleClick(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(80, 14)
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: false,
+		LineNumbers: true,
+		HunkHeaders: true,
+		TabWidth:    4,
+		Theme:       "github-dark-default",
+	})
+	app.screen = sim
+	app.width, app.height = 80, 14
+
+	longLine := "alpha beta_value " + strings.Repeat("segment_", 12) + "END_TAIL"
+	secondLine := "gamma delta_value final_token"
+	patch := "diff --git a/w.go b/w.go\n" +
+		"--- a/w.go\n+++ b/w.go\n" +
+		"@@ -1,2 +1,2 @@\n" +
+		" " + longLine + "\n" +
+		" " + secondLine + "\n"
+	e := changeset.FileEntry{Index: 0, Path: "w.go", Status: changeset.StatusModified}
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, diff.ParseSingleFile([]byte(patch), e))
+	app.render()
+
+	if len(app.codeRows) < 2 {
+		t.Fatalf("expected 2 codeRows, got %d", len(app.codeRows))
+	}
+	r0, r1 := app.codeRows[0], app.codeRows[1]
+
+	// 1. Double-click "alpha" and drag right partway into "beta_value" -> snaps to full words.
+	app.handleMouse(tcell.NewEventMouse(r0.startX+1, r0.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r0.startX+1, r0.y, tcell.ButtonNone, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r0.startX+1, r0.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r0.startX+8, r0.y, tcell.Button1, tcell.ModNone)) // inside "beta_value"
+	if got := app.selectedText(); got != "alpha beta_value" {
+		t.Fatalf("word-drag right selectedText() = %q, want %q", got, "alpha beta_value")
+	}
+	app.handleMouse(tcell.NewEventMouse(r0.startX+8, r0.y, tcell.ButtonNone, tcell.ModNone))
+
+	// 2. Double-click "delta_value" and drag left partway into "gamma" -> snaps backward to full words.
+	app.sel = textSelection{}
+	app.handleMouse(tcell.NewEventMouse(r1.startX+8, r1.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r1.startX+8, r1.y, tcell.ButtonNone, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r1.startX+8, r1.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r1.startX+2, r1.y, tcell.Button1, tcell.ModNone)) // inside "gamma"
+	if got := app.selectedText(); got != "gamma delta_value" {
+		t.Fatalf("word-drag left selectedText() = %q, want %q", got, "gamma delta_value")
+	}
+	app.handleMouse(tcell.NewEventMouse(r1.startX+2, r1.y, tcell.ButtonNone, tcell.ModNone))
+
+	// 3. Triple-click line 0 wider than viewport -> captures entire off-screen line including END_TAIL.
+	app.sel = textSelection{}
+	app.handleMouse(tcell.NewEventMouse(r0.startX+2, r0.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r0.startX+2, r0.y, tcell.ButtonNone, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r0.startX+2, r0.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r0.startX+2, r0.y, tcell.ButtonNone, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r0.startX+2, r0.y, tcell.Button1, tcell.ModNone))
+	if got := app.selectedText(); got != longLine {
+		t.Fatalf("triple-click full line = %q, want %q", got, longLine)
+	}
+
+	// 4. Holding after triple-click and dragging down partway onto line 1 selects BOTH full lines.
+	app.handleMouse(tcell.NewEventMouse(r1.startX+2, r1.y, tcell.Button1, tcell.ModNone))
+	if got := app.selectedText(); got != longLine+"\n"+secondLine {
+		t.Fatalf("triple-click line-drag down = %q, want %q", got, longLine+"\n"+secondLine)
+	}
+	app.handleMouse(tcell.NewEventMouse(r1.startX+2, r1.y, tcell.ButtonNone, tcell.ModNone))
+
+	// 5. Triple-click line 1 and drag up partway onto line 0 selects BOTH full lines.
+	app.sel = textSelection{}
+	app.handleMouse(tcell.NewEventMouse(r1.startX+3, r1.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r1.startX+3, r1.y, tcell.ButtonNone, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r1.startX+3, r1.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r1.startX+3, r1.y, tcell.ButtonNone, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r1.startX+3, r1.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r0.startX+3, r0.y, tcell.Button1, tcell.ModNone))
+	if got := app.selectedText(); got != longLine+"\n"+secondLine {
+		t.Fatalf("triple-click line-drag up = %q, want %q", got, longLine+"\n"+secondLine)
+	}
+}

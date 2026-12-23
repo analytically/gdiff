@@ -58,6 +58,11 @@ type textSelection struct {
 	blockMaxNum     int
 	lineRangeAll    bool
 	lineRangeAnchor int
+	// Multi-click drag snapping (IntelliJ-style): 0=char, 1=word, 2=line.
+	dragMode     byte
+	wordAnchorY  int
+	wordAnchorX0 int
+	wordAnchorX1 int
 }
 
 func (s textSelection) normalized() (y0, x0, y1, x1 int) {
@@ -366,6 +371,10 @@ func (a *App) startSelectionAt(x, y int, now time.Time) bool {
 					active:        true,
 					dragging:      true,
 					multiClick:    true,
+					dragMode:      1,
+					wordAnchorY:   y,
+					wordAnchorX0:  sx,
+					wordAnchorX1:  ex,
 					side:          row.side,
 					anchorY:       y,
 					anchorX:       sx,
@@ -396,6 +405,7 @@ func (a *App) startSelectionAt(x, y int, now time.Time) bool {
 			active:        endCol > 0,
 			dragging:      true,
 			multiClick:    true,
+			dragMode:      2,
 			side:          row.side,
 			anchorY:       y,
 			anchorX:       row.startX,
@@ -437,6 +447,8 @@ func (a *App) updateSelection(x, y int) {
 		return
 	}
 	// Clamp X to the locked side's code column range when on a rendered code row.
+	var hitRow renderedCodeRow
+	foundRow := false
 	for _, r := range a.codeRows {
 		if r.y == y && r.side == a.sel.side {
 			if x < r.startX {
@@ -445,8 +457,73 @@ func (a *App) updateSelection(x, y int) {
 			if x >= r.endX {
 				x = r.endX - 1
 			}
+			hitRow = r
+			foundRow = true
 			break
 		}
+	}
+	switch a.sel.dragMode {
+	case 1:
+		// Word-by-word drag (IntelliJ-style): keep the initial word fully selected.
+		cx0, cx1 := x, x
+		if foundRow {
+			expanded := expandTabs(hitRow.text, a.tabWidthForFile(hitRow.filePath))
+			targetCol := (x - hitRow.startX) + hitRow.scroll
+			if ws, we, _ := wordBoundsAtDisplayCol(expanded, targetCol); we > ws {
+				cx0 = max(hitRow.startX, hitRow.startX+ws-hitRow.scroll)
+				cx1 = min(hitRow.endX-1, hitRow.startX+we-1-hitRow.scroll)
+			}
+		}
+		a.sel.active = true
+		switch {
+		case y < a.sel.wordAnchorY || (y == a.sel.wordAnchorY && cx0 < a.sel.wordAnchorX0):
+			a.sel.multiClick = false
+			a.sel.selectedWord = ""
+			a.sel.anchorY = a.sel.wordAnchorY
+			a.sel.anchorX = a.sel.wordAnchorX1
+			a.sel.headY = y
+			a.sel.headX = cx0
+		case y > a.sel.wordAnchorY || (y == a.sel.wordAnchorY && cx1 > a.sel.wordAnchorX1):
+			a.sel.multiClick = false
+			a.sel.selectedWord = ""
+			a.sel.anchorY = a.sel.wordAnchorY
+			a.sel.anchorX = a.sel.wordAnchorX0
+			a.sel.headY = y
+			a.sel.headX = cx1
+		default:
+			a.sel.anchorY = a.sel.wordAnchorY
+			a.sel.anchorX = a.sel.wordAnchorX0
+			a.sel.headY = a.sel.wordAnchorY
+			a.sel.headX = a.sel.wordAnchorX1
+		}
+		return
+	case 2:
+		// Line-by-line drag (IntelliJ-style): always select full lines across [anchorY, y].
+		a.sel.multiClick = false
+		a.sel.selectedWord = ""
+		a.sel.active = true
+		anchorStart, anchorEnd := a.sel.anchorX, a.sel.headX
+		for _, r := range a.codeRows {
+			if r.y == a.sel.anchorY && r.side == a.sel.side {
+				anchorStart = r.startX
+				anchorEnd = r.endX - 1
+				break
+			}
+		}
+		headStart, headEnd := x, x
+		if foundRow {
+			headStart = hitRow.startX
+			headEnd = hitRow.endX - 1
+		}
+		a.sel.headY = y
+		if y >= a.sel.anchorY {
+			a.sel.anchorX = anchorStart
+			a.sel.headX = headEnd
+		} else {
+			a.sel.anchorX = anchorEnd
+			a.sel.headX = headStart
+		}
+		return
 	}
 	a.sel.multiClick = false
 	a.sel.selectedWord = ""
@@ -672,6 +749,12 @@ func (a *App) selectedText() string {
 		if r.side != a.sel.side || r.y < y0 || r.y > y1 {
 			continue
 		}
+		expanded := expandTabs(r.text, a.tabWidthForFile(r.filePath))
+		if a.sel.dragMode == 2 {
+			// Full-line mode (triple-click / line-drag) includes off-screen text past row.endX.
+			lines = append(lines, strings.TrimRight(expanded, " "))
+			continue
+		}
 		cs := 0
 		ce := r.endX - r.startX
 		if r.y == y0 {
@@ -689,7 +772,6 @@ func (a *App) selectedText() string {
 		if ce <= cs {
 			continue
 		}
-		expanded := expandTabs(r.text, a.tabWidthForFile(r.filePath))
 		sub := sliceByDisplayCols(expanded, cs+r.scroll, ce+r.scroll)
 		lines = append(lines, strings.TrimRight(sub, " "))
 	}
