@@ -274,7 +274,7 @@ func LoadFileStructuralDiff(ctx context.Context, opts changeset.Options, entry c
 		if fd, ok := diff.BuildStructuralFileDiff(entry, oldSrc, newSrc); ok {
 			return fd, true
 		}
-		return diff.BuildDifftStructuralDiff(ctx, entry, oldSrc, newSrc)
+		return diff.BuildDifftStructuralDiffWithOptions(ctx, entry, oldSrc, newSrc, diff.DifftOptions{TabWidth: opts.TabWidth})
 	}
 	if opts.RepoDir == "" {
 		return changeset.FileDiff{}, false
@@ -357,5 +357,5 @@ func LoadFileStructuralDiff(ctx context.Context, opts changeset.Options, entry c
 	if fd, ok := diff.BuildStructuralFileDiff(entry, oldSrc, newSrc); ok {
 		return fd, true
 	}
-	return diff.BuildDifftStructuralDiff(ctx, entry, oldSrc, newSrc)
+	return diff.BuildDifftStructuralDiffWithOptions(ctx, entry, oldSrc, newSrc, diff.DifftOptions{TabWidth: opts.TabWidth})
 }

@@ -134,3 +134,53 @@ func TestHighlighterChromaBoundsRustNixGoBlockCommentsAndStyleFallback(t *testin
 		t.Fatalf("Rust escaped single-quote char literal mislexed: %+v", h.Line("lib.rs", rsChar))
 	}
 }
+
+func TestMultilineLexStateAndLineLimit(t *testing.T) {
+	h := New("github-dark")
+	pal := defaultPalette()
+	h.SetPalette(pal)
+
+	// Lines between 1024 and 4096 bytes are highlighted instead of dropped.
+	longLine := `const msg = "` + strings.Repeat("a", 1500) + `"`
+	if spans := h.Line("main.go", longLine); len(spans) == 0 {
+		t.Fatalf("expected line of len=%d to be highlighted", len(longLine))
+	}
+
+	// Go multiline block comment carries StateBlockComment across lines.
+	sp1, st1 := h.LineState("main.go", "/* start comment", StateNormal)
+	if st1 != StateBlockComment || len(sp1) != 1 || sp1[0].FG != pal.Comment {
+		t.Fatalf("expected Go opener to enter StateBlockComment, got st=%v spans=%+v", st1, sp1)
+	}
+	sp2, st2 := h.LineState("main.go", "still inside comment", st1)
+	if st2 != StateBlockComment || len(sp2) != 1 || sp2[0].FG != pal.Comment {
+		t.Fatalf("expected Go continuation to stay StateBlockComment, got st=%v spans=%+v", st2, sp2)
+	}
+	sp3, st3 := h.LineState("main.go", "end */ return x", st2)
+	if st3 != StateNormal || len(sp3) < 2 || sp3[0].FG != pal.Comment || sp3[1].FG != pal.Keyword {
+		t.Fatalf("expected Go closer to return to StateNormal and highlight return, got st=%v spans=%+v", st3, sp3)
+	}
+
+	// Go multiline raw string carries StateRawString across lines.
+	rp1, rt1 := h.LineState("main.go", "const q = `SELECT *", StateNormal)
+	if rt1 != StateRawString {
+		t.Fatalf("expected Go raw string opener to enter StateRawString, got %v spans=%+v", rt1, rp1)
+	}
+	rp2, rt2 := h.LineState("main.go", "FROM users", rt1)
+	if rt2 != StateRawString || len(rp2) != 1 || rp2[0].FG != pal.String {
+		t.Fatalf("expected Go raw string continuation to highlight String, got st=%v spans=%+v", rt2, rp2)
+	}
+	rp3, rt3 := h.LineState("main.go", "WHERE id = 1`; return q", rt2)
+	if rt3 != StateNormal || len(rp3) < 2 || rp3[0].FG != pal.String || rp3[1].FG != pal.Keyword {
+		t.Fatalf("expected Go raw string closer to return to StateNormal and highlight return, got st=%v spans=%+v", rt3, rp3)
+	}
+
+	// C multiline block comment carries StateBlockComment across lines.
+	cp1, ct1 := h.LineState("kernel.cl", "/* warp layout", StateNormal)
+	if ct1 != StateBlockComment || len(cp1) != 1 || cp1[0].FG != pal.Comment {
+		t.Fatalf("expected C opener to enter StateBlockComment, got st=%v spans=%+v", ct1, cp1)
+	}
+	cp2, ct2 := h.LineState("kernel.cl", "end */ int x = 1;", ct1)
+	if ct2 != StateNormal || len(cp2) < 2 || cp2[0].FG != pal.Comment || cp2[1].FG != pal.Type {
+		t.Fatalf("expected C closer to return to StateNormal and highlight int, got st=%v spans=%+v", ct2, cp2)
+	}
+}

@@ -195,6 +195,9 @@ type App struct {
 	activeMDLineIdx         int
 	activeMDSplit           bool
 	activeMDSplitOld        bool
+	activeLexState          highlight.LexState
+	activeOldLexState       highlight.LexState
+	activeNewLexState       highlight.LexState
 	activeMDSplitNum        int
 	activeMDRendered        bool
 	gapHits                 []gapHit
@@ -1049,6 +1052,23 @@ func (a *App) onIndexRefreshed(entries []changeset.FileEntry) {
 	a.sidebarCursor = prevSidebarCursor
 	a.sidebarScroll = prevSidebarScroll
 	a.sidebarManualScroll = prevSidebarManual
+	if len(a.slots) == 0 {
+		a.sidebarCursor = 0
+		a.sidebarScroll = 0
+	} else {
+		if a.sidebarCursor >= len(a.slots) {
+			a.sidebarCursor = len(a.slots) - 1
+		}
+		if a.sidebarCursor < 0 {
+			a.sidebarCursor = 0
+		}
+		if a.sidebarScroll >= len(a.slots) {
+			a.sidebarScroll = len(a.slots) - 1
+		}
+		if a.sidebarScroll < 0 {
+			a.sidebarScroll = 0
+		}
+	}
 	if anchorPath != "" {
 		if idx, ok := a.pathIndex[anchorPath]; ok {
 			a.scrollY = max(0, a.streamCommitHeaderHeight()+a.layout.offsets[idx]+localOffset)

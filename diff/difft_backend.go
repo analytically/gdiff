@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,11 +18,17 @@ import (
 
 const difftCacheMax = 128
 
+// DifftOptions configures optional difft CLI flags.
+type DifftOptions struct {
+	TabWidth int
+}
+
 type difftCacheKey struct {
-	ext     string
-	status  changeset.ChangeStatus
-	oldHash [32]byte
-	newHash [32]byte
+	ext      string
+	status   changeset.ChangeStatus
+	tabWidth int
+	oldHash  [32]byte
+	newHash  [32]byte
 }
 
 type difftCacheEntry struct {
@@ -204,6 +211,12 @@ const difftContextLines = 2
 // converts its tree-sitter AST diff into a changeset.FileDiff. Returns (zero, false)
 // when difft is unavailable, times out, fails, or falls back to plain Text mode.
 func BuildDifftStructuralDiff(ctx context.Context, entry changeset.FileEntry, oldSrc, newSrc []byte) (changeset.FileDiff, bool) {
+	return BuildDifftStructuralDiffWithOptions(ctx, entry, oldSrc, newSrc, DifftOptions{})
+}
+
+// BuildDifftStructuralDiffWithOptions invokes `difft` in JSON mode with optional
+// CLI flags (such as --tab-width) and converts its tree-sitter AST diff into a FileDiff.
+func BuildDifftStructuralDiffWithOptions(ctx context.Context, entry changeset.FileEntry, oldSrc, newSrc []byte, dopts DifftOptions) (changeset.FileDiff, bool) {
 	if !HasDifft() || !isDifftLanguageExt(entry.Path) {
 		return changeset.FileDiff{}, false
 	}
@@ -220,10 +233,11 @@ func BuildDifftStructuralDiff(ctx context.Context, entry changeset.FileEntry, ol
 
 	ext := strings.ToLower(filepath.Ext(entry.Path))
 	ck := difftCacheKey{
-		ext:     ext,
-		status:  entry.Status,
-		oldHash: sha256.Sum256(oldSrc),
-		newHash: sha256.Sum256(newSrc),
+		ext:      ext,
+		status:   entry.Status,
+		tabWidth: dopts.TabWidth,
+		oldHash:  sha256.Sum256(oldSrc),
+		newHash:  sha256.Sum256(newSrc),
 	}
 	if cached, ok, hit := difftCacheGet(ck); hit {
 		cached.Entry.Path = entry.Path
@@ -253,6 +267,9 @@ func BuildDifftStructuralDiff(ctx context.Context, entry changeset.FileEntry, ol
 	}
 
 	baseArgs := []string{"--display=json", "--color=never", "--syntax-highlight=off"}
+	if dopts.TabWidth > 0 {
+		baseArgs = append(baseArgs, "--tab-width="+strconv.Itoa(dopts.TabWidth))
+	}
 	if !bytes.ContainsRune(oldSrc, '\r') && !bytes.ContainsRune(newSrc, '\r') {
 		baseArgs = append(baseArgs, "--strip-cr=off")
 	}

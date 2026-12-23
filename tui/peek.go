@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/analytically/gdiff/diff/highlight"
 	"github.com/gdamore/tcell/v2"
 )
 
@@ -285,6 +286,10 @@ func (a *App) drawPeekCodeSlice(x, y, w, h int, filePath string, lines []string,
 	tabW := a.tabWidthForFile(filePath)
 	selBG := tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.FG)
 	numW := 5
+	lexState := highlight.StateNormal
+	for li := 0; li < startIdx && li < len(lines); li++ {
+		_, lexState = a.hl.LineState(filePath, lines[li], lexState)
+	}
 	for r := 0; r < h; r++ {
 		li := startIdx + r
 		ry := y + r
@@ -307,7 +312,8 @@ func (a *App) drawPeekCodeSlice(x, y, w, h int, filePath string, lines []string,
 		cx := drawText(a.screen, x+1, ry, x+w, fmt.Sprintf("%*d ", numW, lineNo), numSt)
 		codeW := x + w - cx
 		if codeW > 0 {
-			spans := a.hl.Line(filePath, lines[li])
+			var spans []highlight.Span
+			spans, lexState = a.hl.LineState(filePath, lines[li], lexState)
 			drawHighlightedPlain(a.screen, cx, ry, codeW, lines[li], scrollX, tabW, rowSt, spans)
 		}
 	}

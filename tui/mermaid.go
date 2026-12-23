@@ -13,7 +13,8 @@ import (
 )
 
 func paletteFromTheme(th Theme) highlight.Palette {
-	if th.Name == "github-dark-default" {
+	switch th.Name {
+	case "github-dark-default":
 		// GitHub Dark Default (@primer/primitives dark.css / prettylights-syntax-*) palette.
 		return highlight.Palette{
 			FG:      tcell.NewRGBColor(0xf0, 0xf6, 0xfc),
@@ -27,6 +28,49 @@ func paletteFromTheme(th Theme) highlight.Palette {
 			Warning: tcell.NewRGBColor(0xd2, 0xa8, 0xff), // builtins
 			Error:   tcell.NewRGBColor(0xf8, 0x51, 0x49),
 			Comment: tcell.NewRGBColor(0x91, 0x98, 0xa1), // --color-prettylights-syntax-comment
+		}
+	case "github-light-default":
+		// GitHub Light Default (--color-prettylights-syntax-*) palette.
+		return highlight.Palette{
+			FG:      tcell.NewRGBColor(0x1f, 0x23, 0x28),
+			Muted:   tcell.NewRGBColor(0x59, 0x63, 0x6e),
+			Accent:  tcell.NewRGBColor(0x09, 0x69, 0xda),
+			Keyword: tcell.NewRGBColor(0xcf, 0x22, 0x2e),
+			Type:    tcell.NewRGBColor(0x95, 0x38, 0x00),
+			Func:    tcell.NewRGBColor(0x82, 0x50, 0xdf),
+			String:  tcell.NewRGBColor(0x0a, 0x30, 0x69),
+			Number:  tcell.NewRGBColor(0x05, 0x50, 0xae),
+			Warning: tcell.NewRGBColor(0x82, 0x50, 0xdf),
+			Error:   tcell.NewRGBColor(0xcf, 0x22, 0x2e),
+			Comment: tcell.NewRGBColor(0x59, 0x63, 0x6e),
+		}
+	case "tokyo-night":
+		return highlight.Palette{
+			FG:      tcell.NewRGBColor(0xc0, 0xca, 0xf5),
+			Muted:   tcell.NewRGBColor(0x56, 0x5f, 0x89),
+			Accent:  tcell.NewRGBColor(0x7a, 0xa2, 0xf7),
+			Keyword: tcell.NewRGBColor(0xbb, 0x9a, 0xf7),
+			Type:    tcell.NewRGBColor(0x2a, 0xc3, 0xde),
+			Func:    tcell.NewRGBColor(0x7a, 0xa2, 0xf7),
+			String:  tcell.NewRGBColor(0x9e, 0xce, 0x6a),
+			Number:  tcell.NewRGBColor(0xff, 0x9e, 0x64),
+			Warning: tcell.NewRGBColor(0xe0, 0xaf, 0x68),
+			Error:   tcell.NewRGBColor(0xf7, 0x76, 0x8e),
+			Comment: tcell.NewRGBColor(0x56, 0x5f, 0x89),
+		}
+	case "catppuccin-mocha":
+		return highlight.Palette{
+			FG:      tcell.NewRGBColor(0xcd, 0xd6, 0xf4),
+			Muted:   tcell.NewRGBColor(0x6c, 0x70, 0x86),
+			Accent:  tcell.NewRGBColor(0x89, 0xb4, 0xfa),
+			Keyword: tcell.NewRGBColor(0xcb, 0xa6, 0xf7),
+			Type:    tcell.NewRGBColor(0xf9, 0xe2, 0xaf),
+			Func:    tcell.NewRGBColor(0x89, 0xb4, 0xfa),
+			String:  tcell.NewRGBColor(0xa6, 0xe3, 0xa1),
+			Number:  tcell.NewRGBColor(0xfa, 0xb3, 0x87),
+			Warning: tcell.NewRGBColor(0xf9, 0xe2, 0xaf),
+			Error:   tcell.NewRGBColor(0xf3, 0x8b, 0xa8),
+			Comment: tcell.NewRGBColor(0x6c, 0x70, 0x86),
 		}
 	}
 	return highlight.Palette{

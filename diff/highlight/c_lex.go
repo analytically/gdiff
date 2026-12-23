@@ -66,18 +66,36 @@ var (
 // highlightCLine lexes a single line of C, C++, OpenCL, CUDA, Metal, or GLSL
 // without Chroma regex overhead. Zero allocations on lines without highlights.
 func highlightCLine(text string, pal Palette) []Span {
+	spans, _ := highlightCLineState(text, pal, StateNormal)
+	return spans
+}
+
+func highlightCLineState(text string, pal Palette, in LexState) ([]Span, LexState) {
 	n := len(text)
 	if n == 0 {
-		return nil
+		return nil, in
 	}
 	var spans []Span
 	i := 0
+	out := StateNormal
+	if in == StateBlockComment {
+		j := 0
+		for j+1 < n && (text[j] != '*' || text[j+1] != '/') {
+			j++
+		}
+		if j+1 >= n {
+			return appendSpan(spans, n, Span{Start: 0, End: n, FG: pal.Comment, Italic: pal.commentItalic()}), StateBlockComment
+		}
+		end := j + 2
+		spans = appendSpan(spans, n, Span{Start: 0, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
+		i = end
+	}
 	// Skip leading indentation.
 	for i < n && (text[i] == ' ' || text[i] == '\t') {
 		i++
 	}
 	// Preprocessor directive (#include, #define, #pragma, #if, ...).
-	if i < n && text[i] == '#' {
+	if in == StateNormal && i < n && text[i] == '#' {
 		j := i + 1
 		for j < n && (text[j] == ' ' || text[j] == '\t') {
 			j++
@@ -141,6 +159,8 @@ func highlightCLine(text string, pal Palette) []Span {
 			end := n
 			if j+1 < n {
 				end = j + 2
+			} else {
+				out = StateBlockComment
 			}
 			spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
 			i = end
@@ -216,7 +236,7 @@ func highlightCLine(text string, pal Palette) []Span {
 		}
 		i++
 	}
-	return spans
+	return spans, out
 }
 
 func isCTypedefName(word string) bool {

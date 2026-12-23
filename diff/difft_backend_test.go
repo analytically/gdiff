@@ -85,6 +85,25 @@ func TestNetBraceDepthIgnoresStringsAndComments(t *testing.T) {
 	}
 }
 
+func TestDifftTabWidthOption(t *testing.T) {
+	if !HasDifft() {
+		t.Skip("difft not installed")
+	}
+	entry := changeset.FileEntry{Path: "main.c", Status: changeset.StatusModified}
+	oldSrc := []byte("int main() {\n\tint x = 1;\n\treturn x;\n}\n")
+	newSrc := []byte("int main() {\n\tint x = 2;\n\treturn x;\n}\n")
+	fd, ok := BuildDifftStructuralDiffWithOptions(context.Background(), entry, oldSrc, newSrc, DifftOptions{TabWidth: 8})
+	if !ok || len(fd.Hunks) == 0 {
+		t.Fatalf("expected valid difft AST hunk with TabWidth=8, ok=%v hunks=%d", ok, len(fd.Hunks))
+	}
+	// Verify cache key separates distinct tab widths.
+	k4 := difftCacheKey{ext: ".c", status: entry.Status, tabWidth: 4}
+	k8 := difftCacheKey{ext: ".c", status: entry.Status, tabWidth: 8}
+	if k4 == k8 {
+		t.Fatalf("expected difftCacheKey to distinguish tabWidth")
+	}
+}
+
 func TestDifftStructuralOpenCLAndCPP(t *testing.T) {
 	if !HasDifft() {
 		t.Skip("difft not installed")

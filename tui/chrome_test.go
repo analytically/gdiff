@@ -1086,6 +1086,26 @@ func TestHeaderCommitIDDoubleClickCopies(t *testing.T) {
 	}
 }
 
+func TestThemeSyntaxPalettes(t *testing.T) {
+	for _, tc := range []struct {
+		themeName   string
+		wantKeyword tcell.Color
+		wantString  tcell.Color
+	}{
+		{"github-dark-default", tcell.NewRGBColor(0xff, 0x7b, 0x72), tcell.NewRGBColor(0xa5, 0xd6, 0xff)},
+		{"github-light-default", tcell.NewRGBColor(0xcf, 0x22, 0x2e), tcell.NewRGBColor(0x0a, 0x30, 0x69)},
+		{"tokyo-night", tcell.NewRGBColor(0xbb, 0x9a, 0xf7), tcell.NewRGBColor(0x9e, 0xce, 0x6a)},
+		{"catppuccin-mocha", tcell.NewRGBColor(0xcb, 0xa6, 0xf7), tcell.NewRGBColor(0xa6, 0xe3, 0xa1)},
+	} {
+		app := New(changeset.Options{Theme: tc.themeName})
+		pal := paletteFromTheme(app.theme)
+		if pal.Keyword != tc.wantKeyword || pal.String != tc.wantString {
+			t.Fatalf("%s: got Keyword=%v String=%v, want Keyword=%v String=%v",
+				tc.themeName, pal.Keyword, pal.String, tc.wantKeyword, tc.wantString)
+		}
+	}
+}
+
 func TestHorizontalScrollLeftRight(t *testing.T) {
 	app := New(changeset.Options{
 		Mode:        changeset.ModeUnified,

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -406,6 +407,7 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 					a.activeMDSplit = false
 				}
 				wordSpans := slot.getUnifiedWordDiff(sr.hunkIdx, sr.lineIdx, hk.Lines, isMD, paletteFromTheme(a.theme))
+				a.activeLexState = a.hunkUnifiedLexState(slot.entry.Path, hk, sr.lineIdx)
 				a.activeBlameSlot = slot
 				if a.opts.Wrap {
 					drawn += a.drawUnifiedLineWrapped(x, y+drawn, w, h-drawn, slot.entry.Path, ln, wordSpans)
@@ -413,6 +415,7 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 					a.drawUnifiedLine(x, y+drawn, w, slot.entry.Path, ln, wordSpans)
 					drawn++
 				}
+				a.activeLexState = highlight.StateNormal
 				a.activeBlameSlot = nil
 				a.activeMDSlot = nil
 			}
@@ -453,12 +456,16 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 					oldSpans = wp.oldSpans
 					newSpans = wp.newSpans
 				}
+				a.activeOldLexState, a.activeNewLexState = a.hunkSplitLexState(slot.entry.Path, hk, sr.lineIdx)
 				if a.opts.Wrap {
 					drawn += a.drawSplitLineWrapped(x, y+drawn, w, h-drawn, slot.entry.Path, row, oldSpans, newSpans)
 				} else {
 					a.drawSplitLine(x, y+drawn, w, slot.entry.Path, row, oldSpans, newSpans)
 					drawn++
 				}
+				a.activeLexState = highlight.StateNormal
+				a.activeOldLexState = highlight.StateNormal
+				a.activeNewLexState = highlight.StateNormal
 				a.activeMDSlot = nil
 			}
 		}
@@ -1128,12 +1135,14 @@ func (a *App) drawSplitLineWrapped(x, y, w, maxH int, filePath string, row chang
 	if row.HasOld {
 		a.activeMDSplitOld = true
 		a.activeMDSplitNum = row.OldNum
+		a.activeLexState = a.activeOldLexState
 		oldText, oldSyn, oldMD, oldLinks = a.prepareCodeLine(filePath, row.OldText)
 		leftChunks = wrapLineOffsets(oldText, leftCodeW, a.effectiveTabWidth())
 	}
 	if row.HasNew {
 		a.activeMDSplitOld = false
 		a.activeMDSplitNum = row.NewNum
+		a.activeLexState = a.activeNewLexState
 		newText, newSyn, newMD, newLinks = a.prepareCodeLine(filePath, row.NewText)
 		rightChunks = wrapLineOffsets(newText, rightCodeW, a.effectiveTabWidth())
 	}
@@ -1239,6 +1248,11 @@ func (a *App) drawSplitSide(x, y, w int, filePath string, kind changeset.LineKin
 		strongBG = a.theme.DelStrongBG
 	}
 	a.activeMDSplitOld = isOld
+	if isOld {
+		a.activeLexState = a.activeOldLexState
+	} else {
+		a.activeLexState = a.activeNewLexState
+	}
 	a.activeMDSplitNum = num
 	renderText, synSpans, mdRendered, mdLinks := a.prepareCodeLine(filePath, text)
 	var wdBuf [3]wordOverlay
@@ -1378,7 +1392,62 @@ func (a *App) prepareCodeLine(filePath, text string) (renderText string, synSpan
 		renderText, synSpans, mdLinks = renderMarkdownLine(text, pal)
 		return renderText, synSpans, true, mdLinks
 	}
-	return text, a.hl.Line(filePath, text), false, nil
+	spans, _ := a.hl.LineState(filePath, text, a.activeLexState)
+	return text, spans, false, nil
+}
+
+func isMultilineLexFile(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".go", ".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx",
+		".cu", ".cuh", ".cl", ".metal", ".glsl", ".vert", ".frag", ".comp":
+		return true
+	}
+	return false
+}
+
+func (a *App) hunkUnifiedLexState(filePath string, hk *changeset.Hunk, lineIdx int) highlight.LexState {
+	if !isMultilineLexFile(filePath) || hk == nil || lineIdx <= 0 {
+		return highlight.StateNormal
+	}
+	var oldSt, newSt highlight.LexState
+	if lineIdx > len(hk.Lines) {
+		lineIdx = len(hk.Lines)
+	}
+	for i := 0; i < lineIdx; i++ {
+		ln := hk.Lines[i]
+		switch ln.Kind {
+		case changeset.LineDelete:
+			_, oldSt = a.hl.LineState(filePath, ln.Text, oldSt)
+		case changeset.LineAdd:
+			_, newSt = a.hl.LineState(filePath, ln.Text, newSt)
+		default:
+			_, out := a.hl.LineState(filePath, ln.Text, oldSt)
+			oldSt, newSt = out, out
+		}
+	}
+	if lineIdx < len(hk.Lines) && hk.Lines[lineIdx].Kind == changeset.LineAdd {
+		return newSt
+	}
+	return oldSt
+}
+
+func (a *App) hunkSplitLexState(filePath string, hk *changeset.Hunk, rowIdx int) (oldSt, newSt highlight.LexState) {
+	if !isMultilineLexFile(filePath) || hk == nil || rowIdx <= 0 {
+		return highlight.StateNormal, highlight.StateNormal
+	}
+	if rowIdx > len(hk.SplitRows) {
+		rowIdx = len(hk.SplitRows)
+	}
+	for i := 0; i < rowIdx; i++ {
+		row := hk.SplitRows[i]
+		if row.HasOld {
+			_, oldSt = a.hl.LineState(filePath, row.OldText, oldSt)
+		}
+		if row.HasNew {
+			_, newSt = a.hl.LineState(filePath, row.NewText, newSt)
+		}
+	}
+	return oldSt, newSt
 }
 
 func (a *App) drawCodeSlice(x, y, maxW int, text string, skipCols int, baseSt tcell.Style, baseBG tcell.Color, syn []highlight.Span, wd []wordOverlay) {
@@ -1791,7 +1860,7 @@ func (a *App) drawBreadcrumbs(x, y, w int) {
 	hunkIdx := -1
 	hunkCount := 0
 	ctxPrefix, ctxBody := "", ""
-	if slot.diff != nil && slot.diff.Loaded && len(slot.diff.Hunks) > 0 {
+	if slot.diff != nil && slot.diff.Loaded && len(slot.diff.Hunks) > 0 && cur < len(a.layout.offsets) {
 		hunkCount = len(slot.diff.Hunks)
 		row := a.scrollY - a.streamCommitHeaderHeight() - a.layout.offsets[cur]
 		hi := 0

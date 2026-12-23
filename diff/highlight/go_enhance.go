@@ -33,11 +33,41 @@ var goKeywords = map[string]bool{
 // builtins, primitive types, constants, struct tags, and italic comments) on top
 // of chroma spans so Go diffs pop cleanly across every theme.
 func enhanceGoLine(text string, base []Span, pal Palette) []Span {
+	spans, _ := enhanceGoLineState(text, base, pal, StateNormal)
+	return spans
+}
+
+func enhanceGoLineState(text string, base []Span, pal Palette, in LexState) ([]Span, LexState) {
 	if len(text) == 0 {
-		return base
+		return base, in
 	}
 	var overlays []Span
 	n := len(text)
+	i := 0
+	out := StateNormal
+	if in == StateBlockComment {
+		j := 0
+		for j+1 < n && (text[j] != '*' || text[j+1] != '/') {
+			j++
+		}
+		if j+1 >= n {
+			return appendSpan(overlays, n, Span{Start: 0, End: n, FG: pal.Comment, Italic: pal.commentItalic()}), StateBlockComment
+		}
+		end := j + 2
+		overlays = appendSpan(overlays, n, Span{Start: 0, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
+		i = end
+	} else if in == StateRawString {
+		j := 0
+		for j < n && text[j] != '`' {
+			j++
+		}
+		if j >= n {
+			return appendSpan(overlays, n, Span{Start: 0, End: n, FG: pal.String}), StateRawString
+		}
+		end := j + 1
+		overlays = appendSpan(overlays, n, Span{Start: 0, End: end, FG: pal.String})
+		i = end
+	}
 	trimmed := strings.TrimLeft(text, " \t")
 	isFuncSig := strings.HasPrefix(trimmed, "func ")
 	isTypeDecl := strings.HasPrefix(trimmed, "type ")
@@ -47,7 +77,7 @@ func enhanceGoLine(text string, base []Span, pal Palette) []Span {
 	}
 
 	// Scan line while respecting strings and comments.
-	for i := 0; i < n; {
+	for i < n {
 		ch := text[i]
 		// Line comment -> comment tint.
 		if ch == '/' && i+1 < n && text[i+1] == '/' {
@@ -63,6 +93,8 @@ func enhanceGoLine(text string, base []Span, pal Palette) []Span {
 			end := n
 			if j+1 < n {
 				end = j + 2
+			} else {
+				out = StateBlockComment
 			}
 			overlays = appendSpan(overlays, n, Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
 			i = end
@@ -97,10 +129,12 @@ func enhanceGoLine(text string, base []Span, pal Palette) []Span {
 			}
 			if j < n {
 				j++
+			} else {
+				out = StateRawString
 			}
 			fg := pal.String
 			// Struct tags (e.g. `json:"name,omitempty"`) stand out nicely in type cyan.
-			if strings.Contains(text[i:j], ":") && strings.Contains(text[i:j], `"`) {
+			if out == StateNormal && strings.Contains(text[i:j], ":") && strings.Contains(text[i:j], `"`) {
 				fg = pal.Type
 			}
 			overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: fg})
@@ -180,9 +214,9 @@ func enhanceGoLine(text string, base []Span, pal Palette) []Span {
 	}
 
 	if len(overlays) == 0 {
-		return base
+		return base, out
 	}
-	return overlays
+	return overlays, out
 }
 
 func goOperatorLen(text string, i int) int {

@@ -13,9 +13,18 @@ import (
 )
 
 const (
-	maxLineBytes   = 1024
+	maxLineBytes   = 4096
 	maxCachedFiles = 512
 	maxCachedLines = 8000
+)
+
+// LexState tracks cross-line lexical context (multiline comments and raw strings).
+type LexState uint8
+
+const (
+	StateNormal LexState = iota
+	StateBlockComment
+	StateRawString
 )
 
 // Span represents a colored byte range within a single line.
@@ -49,8 +58,9 @@ func (p Palette) commentItalic() bool {
 }
 
 type fileCache struct {
-	lexer chroma.Lexer
-	lines map[string][]Span
+	lexer  chroma.Lexer
+	lines  map[string][]Span
+	states map[string]LexState
 }
 
 // Highlighter performs lazy, viewport-only syntax highlighting with bounded caching.
@@ -128,41 +138,63 @@ func (h *Highlighter) SetStyle(styleName string) {
 // Line returns syntax-highlight spans for a single line of filePath.
 // Returns nil when no lexer matches or the line is too large.
 func (h *Highlighter) Line(filePath, text string) []Span {
+	spans, _ := h.LineState(filePath, text, StateNormal)
+	return spans
+}
+
+// LineState highlights a single line starting from lexical state in and returns
+// the resulting spans and ending lexical state for multiline constructs.
+func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, LexState) {
 	if len(text) == 0 || len(text) > maxLineBytes {
-		return nil
+		return nil, in
 	}
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
 	ext := fastExtLower(filePath)
-	// Fast path for Markdown, Go, and common repo languages: skip Chroma XML/regexp2 completely.
 	fastL := detectFastLang(ext)
+	if in != StateNormal {
+		switch {
+		case ext == ".go":
+			return enhanceGoLineState(text, nil, h.effectivePalette(), in)
+		case fastL == langC:
+			return highlightCLineState(text, h.effectivePalette(), in)
+		}
+	}
+	// Fast path for Markdown, Go, and common repo languages: skip Chroma XML/regexp2 completely.
 	if isMarkdownExt(ext) || ext == ".go" || fastL != langNone {
 		key := ext
 		fc, ok := h.cache[key]
 		if !ok {
-			fc = &fileCache{lines: make(map[string][]Span)}
+			fc = &fileCache{lines: make(map[string][]Span), states: make(map[string]LexState)}
 			h.cache[key] = fc
 			h.order = append(h.order, key)
 		}
 		if spans, hit := fc.lines[text]; hit {
-			return spans
+			return spans, fc.states[text]
 		}
 		var spans []Span
+		out := StateNormal
 		switch {
 		case ext == ".go":
-			spans = enhanceGoLine(text, nil, h.effectivePalette())
+			spans, out = enhanceGoLineState(text, nil, h.effectivePalette(), StateNormal)
 		case isMarkdownExt(ext):
 			spans = highlightMarkdownLine(text, h.effectivePalette())
+		case fastL == langC:
+			spans, out = highlightCLineState(text, h.effectivePalette(), StateNormal)
 		default:
 			spans = highlightFastLine(fastL, text, h.effectivePalette())
 		}
 		if len(fc.lines) >= maxCachedLines {
 			fc.lines = make(map[string][]Span)
+			fc.states = make(map[string]LexState)
 		}
 		fc.lines[text] = spans
-		return spans
+		if out != StateNormal {
+			fc.states[text] = out
+		}
+		return spans, out
 	}
 
 	fc, ok := h.cache[filePath]
@@ -192,17 +224,17 @@ func (h *Highlighter) Line(filePath, text string) []Span {
 		h.order = append(h.order, filePath)
 	}
 	if fc.lexer == nil {
-		return nil
+		return nil, StateNormal
 	}
 	if spans, hit := fc.lines[text]; hit {
-		return spans
+		return spans, StateNormal
 	}
 
 	safeText := sanitizeValidUTF8SameLen(text)
 	it, err := fc.lexer.Tokenise(nil, safeText)
 	if err != nil {
 		fc.lines[text] = nil
-		return nil
+		return nil, StateNormal
 	}
 
 	var spans []Span
@@ -246,7 +278,7 @@ func (h *Highlighter) Line(filePath, text string) []Span {
 		fc.lines = make(map[string][]Span)
 	}
 	fc.lines[text] = spans
-	return spans
+	return spans, StateNormal
 }
 
 func (h *Highlighter) resolveStyle(tt chroma.TokenType) (tcell.Color, bool, bool, bool) {
