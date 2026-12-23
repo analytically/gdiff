@@ -494,9 +494,9 @@ func (h *Highlighter) resolveStyle(tt chroma.TokenType) (tcell.Color, bool, bool
 		switch {
 		case tt.InCategory(chroma.Comment) && h.palette.Comment != 0:
 			col = h.palette.Comment
-		case tt.InCategory(chroma.LiteralNumber) && h.palette.Number != 0:
+		case tt.InSubCategory(chroma.LiteralNumber) && h.palette.Number != 0:
 			col = h.palette.Number
-		case tt.InCategory(chroma.LiteralString) && h.palette.String != 0:
+		case tt.InSubCategory(chroma.LiteralString) && h.palette.String != 0:
 			col = h.palette.String
 		case tt.InCategory(chroma.Keyword) && h.palette.Keyword != 0:
 			col = h.palette.Keyword

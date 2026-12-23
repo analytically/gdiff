@@ -389,20 +389,23 @@ func TestChromaPaletteRemapAndMoreAliases(t *testing.T) {
 	}
 	h.SetPalette(pal)
 
-	// Chroma Lua number '0' and comment '-- note' must remap to pal.Number and pal.Comment.
-	luaLine := "local x = 0 -- note"
-	gotNum, gotCmt := false, false
+	// Chroma Lua number '0', string '"hi"', and comment '-- note' must remap accurately (not confuse LiteralNumber vs LiteralString).
+	luaLine := `local x = 0; local s = "hi" -- note`
+	gotNum, gotStr, gotCmt := false, false, false
 	for _, sp := range h.Line("init.lua", luaLine) {
 		tok := luaLine[sp.Start:sp.End]
 		if tok == "0" && sp.FG == pal.Number {
 			gotNum = true
 		}
+		if tok == `"hi"` && sp.FG == pal.String {
+			gotStr = true
+		}
 		if tok == "-- note" && sp.FG == pal.Comment {
 			gotCmt = true
 		}
 	}
-	if !gotNum || !gotCmt {
-		t.Fatalf("expected Lua number->pal.Number (%v) and comment->pal.Comment (%v), got %+v", gotNum, gotCmt, h.Line("init.lua", luaLine))
+	if !gotNum || !gotStr || !gotCmt {
+		t.Fatalf("expected Lua number->pal.Number (%v), string->pal.String (%v), comment->pal.Comment (%v), got %+v", gotNum, gotStr, gotCmt, h.Line("init.lua", luaLine))
 	}
 
 	// Extra aliases discovered in jq/fzf/hcl/lazy.nvim/sinatra audit.
