@@ -6,6 +6,7 @@ import (
 
 	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/diff"
+	"github.com/analytically/gdiff/vcs/git"
 	"github.com/gdamore/tcell/v2"
 )
 
@@ -345,5 +346,43 @@ func TestExtractAgentTitleAndAccentHeadings(t *testing.T) {
 	hdr := readSimScreen(sim, 100, 1)
 	if !strings.Contains(hdr, "CUDA port of V centroid kernel") || !strings.Contains(hdr, "agy (low)") {
 		t.Fatalf("expected extracted title and model metadata in inline card header, got %q", hdr)
+	}
+}
+
+func TestNewCommitArrivalKeepsActiveCommitAndInlineCardAnchored(t *testing.T) {
+	app := New(changeset.Options{Mode: changeset.ModeUnified, Theme: "github-dark-default"})
+	app.showCommitsSidebar = true
+	app.commits = []git.CommitMeta{
+		{Hash: "bbbb", Short: "bbbb", Subject: "Active commit B"},
+		{Hash: "aaaa", Short: "aaaa", Subject: "Older commit A"},
+	}
+	app.commitsCursor = 0
+	app.commitHash = "bbbb"
+	app.scrollY = 42
+	app.slots = []fileSlot{{entry: changeset.FileEntry{Index: 0, Path: "ops.go", Status: changeset.StatusModified}}}
+	app.pathIndex["ops.go"] = 0
+	app.agentRespOpen = true
+	app.agentRespAnchored = true
+	app.agentRespAnchor = inlineAgentAnchor{filePath: "ops.go", side: "new", lineNum: 2411, commitHash: "bbbb"}
+	app.slots[0].inlineBlock = inlineAgentBlock{active: true, hunkIdx: 1, lineIdx: 10, height: 8}
+
+	// Simulate a brand-new commit "cccc" arriving at index 0 with empty anchorHash.
+	app.handleCommitsLoaded(&commitsLoadedEvent{
+		commits: []git.CommitMeta{
+			{Hash: "cccc", Short: "cccc", Subject: "New incoming commit C"},
+			{Hash: "bbbb", Short: "bbbb", Subject: "Active commit B"},
+			{Hash: "aaaa", Short: "aaaa", Subject: "Older commit A"},
+		},
+	})
+	if app.commitsCursor != 1 {
+		t.Fatalf("expected commitsCursor to follow active commit 'bbbb' to index 1, got %d", app.commitsCursor)
+	}
+	if app.commitHash != "bbbb" || app.scrollY != 42 {
+		t.Fatalf("expected active commit and scrollY preserved, got hash=%q scrollY=%d", app.commitHash, app.scrollY)
+	}
+	// While slot diff is unloaded, syncInlineAgentLayout must not jump the card to hunkIdx=-1.
+	app.syncInlineAgentLayout(90)
+	if app.slots[0].inlineBlock.hunkIdx != 1 || app.slots[0].inlineBlock.lineIdx != 10 {
+		t.Fatalf("expected inline card anchor preserved while unloaded, got %+v", app.slots[0].inlineBlock)
 	}
 }

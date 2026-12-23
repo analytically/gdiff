@@ -251,12 +251,17 @@ func (a *App) syncInlineAgentLayout(paneW int) {
 		a.clearInlineAgentBlocks()
 		return
 	}
+	slot := &a.slots[idx]
+	// Don't jump a line-anchored card up to the file header while its patch is still loading.
+	if !a.agentRespAnchor.isFileHeader && a.agentRespAnchor.lineNum > 0 && (slot.diff == nil || !slot.diff.Loaded) {
+		return
+	}
 	_, _, innerW := a.inlineCardBounds(0, paneW)
 	lines := a.agentResponseStyledLinesCached(innerW)
 	wantH := len(lines) + 2 // compact: 1 header border + body lines + 1 bottom action border
 	split := a.currentSplit()
-	fileSplit := splitForFile(&a.slots[idx], split, a.layout.smart)
-	hunkIdx, lineIdx, _ := resolveInlineAnchorInSlot(&a.slots[idx], fileSplit, a.agentRespAnchor)
+	fileSplit := splitForFile(slot, split, a.layout.smart)
+	hunkIdx, lineIdx, _ := resolveInlineAnchorInSlot(slot, fileSplit, a.agentRespAnchor)
 	want := inlineAgentBlock{
 		active:  true,
 		hunkIdx: hunkIdx,

@@ -279,6 +279,25 @@ func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 			a.commitsScroll = 0
 			a.commitsManualScroll = false
 		}
+	} else if a.commitHash != "" {
+		// Keep the currently viewed commit selected (and its diff/scroll/inline cards untouched)
+		// when background refreshes prepend new commits.
+		found := -1
+		for i := range a.commits {
+			if a.commits[i].Hash == a.commitHash {
+				found = i
+				break
+			}
+		}
+		if found >= 0 {
+			delta := found - a.commitsCursor
+			a.commitsCursor = found
+			if a.commitsScroll > 0 && delta > 0 {
+				a.commitsScroll += delta
+			}
+		} else if a.commitsCursor < 0 || a.commitsCursor >= len(a.commits) {
+			a.commitsCursor = 0
+		}
 	} else {
 		if a.commitsCursor < 0 || a.commitsCursor >= len(a.commits) {
 			a.commitsCursor = 0
@@ -312,6 +331,12 @@ func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 					a.commitsCursor = vis[0]
 					a.commitsScroll = 0
 				}
+				if a.commitsCursor >= 0 && a.commitsCursor < len(a.commits) &&
+					a.commits[a.commitsCursor].Hash == a.commitHash &&
+					len(a.slots) > 0 && !a.commitRestore.active {
+					// Active commit is already loaded; don't wipe slots, scrollY, or inline agent cards.
+					return
+				}
 				a.selectCommit(a.commitsCursor)
 				return
 			}
@@ -319,6 +344,12 @@ func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 				a.resolveOutOfWindowCommit(a.runCtx, q, 0)
 				return
 			}
+		}
+		if a.commitsCursor >= 0 && a.commitsCursor < len(a.commits) &&
+			a.commits[a.commitsCursor].Hash == a.commitHash &&
+			len(a.slots) > 0 && !a.commitRestore.active {
+			// Active commit is already loaded; don't wipe slots, scrollY, or inline agent cards.
+			return
 		}
 		a.selectCommit(a.commitsCursor)
 	}
