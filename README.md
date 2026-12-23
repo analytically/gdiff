@@ -2,7 +2,7 @@
 
 A fast terminal diff viewer for large changesets, AST-aware code review, and agent-assisted workflows.
 
-Review massive diffs instantaneously with smooth scrolling and live file watching — no lag, no manual reloads. Switch seamlessly between split and unified views, browse commit history in a timeline sidebar, filter by commit SHA, overlay Go/LCOV test coverage onto changed lines, toggle structural AST diffs (Go, JSON, and C/C++/OpenCL/CUDA/Rust/Python/JS/TS via optional `difft`), send selected code or commits straight to coding agents with tracked review rounds across `git rebase`, and pick from **66 built-in themes** plus live Omarchy theme syncing. Modeled after [Hunk](https://github.com/modem-dev/hunk).
+Review massive diffs instantaneously with smooth scrolling and live file watching — no lag, no manual reloads. Switch seamlessly between split and unified views, browse commit history in a timeline sidebar with fast-first oversized blob loading, filter by commit SHA, overlay Go/LCOV test coverage onto changed lines, toggle structural AST diffs (Go, JSON, and C/C++/OpenCL/CUDA/Rust/Python/JS/TS via optional `difft`), stream live coding-agent reviews directly inside the UI over ACP (`agy acp --stdio`) with slash commands, tool timelines, and rebase-safe review-round tracking, and pick from **66 built-in themes** plus live Omarchy theme syncing. Modeled after [Hunk](https://github.com/modem-dev/hunk).
 
 ### Split Diff & Coverage Overlay
 
@@ -107,7 +107,7 @@ git -c core.pager="gdiff pager" log -p -n 3
 | Blame gutter (`B`) | ✓ | — | — | — | File view | ✓ | File view |
 | Themes + live preview | 66 + Omarchy live | 65 + terminal | Many (bat) | Basic ANSI | Custom | Basic | Light / Dark |
 | Ignore diff modes (trim / ws / ws+blank / fmt) | ✓ | `-w` | `-w` | AST-aware | `-w` | `-w` | Hide whitespace |
-| Agent handoff (`review-pack`, Send to agent) | ✓ | ✓ (sessions) | — | — | — | — | Comments / API |
+| Agent handoff (`review-pack`, Send to agent) | ✓ (ACP streaming + slash cmds) | ✓ (sessions) | — | — | — | — | Comments / API |
 | Rebase-safe review-round tracking | ✓ | — | — | — | — | — | — |
 | Live HTTP/WS session daemon + `--web` | ✓ | ✓ | — | — | — | — | Native |
 | JS/TS plugin runtime | CLI flags only | ✓ | — | — | — | — | Actions / Apps |
@@ -120,18 +120,20 @@ git -c core.pager="gdiff pager" log -p -n 3
 
 ## Features
 
-- **Instant lazy diffs:** parallel `--name-status -z` / `--numstat -z` index, 4-worker visible-first patch loading, `O(log N)` prefix-sum stream layout, and scroll-anchor stability when patches above the viewport finish loading.
+- **Instant lazy diffs & large-repo Git pipeline:** parallel `--raw --numstat -z` index, 4-worker visible-first patch loading, `O(log N)` prefix-sum stream layout, scroll-anchor stability when patches above the viewport load, fast-first oversized blob deferral (`git diff-tree -m` + persistent `git cat-file --batch` / `--batch-check` worker pool), `git diff-pairs -z` (Git 2.50+ with automatic fallback), `GIT_NO_LAZY_FETCH=1`, memoized commit stats cache, and single-string zero-alloc hunk parsing.
 - **Live file watching:** always-on background watching with automatic reload on edits, branch switches, and index updates (`vcs/watch/watcher_linux.go`, `vcs/watch/watcher_darwin.go`).
-- **Commits timeline mode (`Shift+Tab`):** left sidebar with uniform 5-line cards grouped by day with counts (`○─ Commits (N) today`), inline blue conventional-commit prefixes, unread tracking for incoming commits (auto-scrolls into view), local-only `↑` markers with a `Remote` divider, adaptive author name/initials and relative ages (`23h ago`), compact diffstat bars (`+13k -10k`, hidden uniformly when narrow), drag-resizable and double-click-collapsible sidebar divider (`↔`) and pinned commit header card (`↕`), conventional prefix tag in the top menu bar, LRU diff caching, and a permanent 3-row agent comment prompt bar (sends directly to your Omarchy default agent with active model hint on `Enter`, `Shift+Enter` to pick a session).
+- **Commits timeline mode (`Shift+Tab`):** left sidebar with uniform 5-line cards grouped by day with counts (`○─ Commits (N) today`), inline blue conventional-commit prefixes, `merge` badges with clickable `2 parents:` links (`--first-parent` diffs), unread tracking for incoming commits (auto-scrolls into view), local-only `↑` markers with a `Remote` divider, adaptive author name/initials and relative ages (`23h ago`), compact diffstat bars (`+13k -10k`, hidden uniformly when narrow), drag-resizable and double-click-collapsible sidebar divider (`↔`) and pinned commit header card (`↕`), LRU diff caching, parallel `HEAD` prefetch on mode switch, and a permanent 3-row agent prompt bar (`@ctx · mode · model · effort`).
+- **AGY / ACP agent integration:** zero-dependency JSON-RPC 2.0 ACP client (`agent/acp`) over `agy acp --stdio` with persistent warm sessions (commit-scoped in Commits mode, shared in Diff mode), a docked full-width resizable drawer under the diff (`↕` drag handle, braille spinner + elapsed timer, collapsible `▸ Thought` preview, deduplicated `✓`/`✗` tool timeline with `×N` counts, live streaming `▌` cursor, Quiet GitHub Markdown cards with hanging bullet indent, and inline permission prompts with read-only auto-allow in `auto` mode), full slash commands & autocomplete popup (`/effort`, `/model`, `/mode`, `/agent`, `/sandbox`, `/new`, `/resume`, `/usage`, `/clear`), rune-safe cursor editing, prompt history (`↑`/`↓`), and `@file:line` / `@<short>` context chips (`Esc` cancels active turns; `Shift+Enter` opens the session picker).
 - **AST structural diffing (`a`):**
   - Built-in declaration diffing (`added`, `removed`, `modified`, `signature`, `renamed`) for `.go` files and path-level structural diffing for `.json`.
   - Optional `difft` (difftastic) backend for `.c`, `.h`, `.cc`, `.cpp`, `.cu`, `.cuh`, `.cl`, `.metal`, `.rs`, `.py`, `.js`, `.jsx`, `.ts`, `.tsx`, `.nix`, `.sh`, `.toml`, and `.yaml`, with OpenCL qualifier masking (preserving comments/literals and original output text), aligned ±2 context lines, enclosing kernel/function names, and `difft`'s exact AST token change spans rendered as word-diff pills.
   - Rolling-window moved-block detection (`↪`) toggled with **`S`**.
-- **Best-in-class syntax & inline word diffing:** fast native lexers for Go (GitHub Dark Default palette: sky-blue exported selectors, purple declarations, default call sites), C/C++/OpenCL/CUDA/Metal/GLSL, Markdown (rendered headings, tables, links, `<details>` blocks, sky-blue inline code/bold, and mid-fence hunk detection), and common languages (Chroma fallback), plus inline word-diff emphasis (including atomic 2-char operators and `gofmt` alignment spaces), clickable file-bar collapse chevrons (`⌄`/`›`), and visible whitespace markers (`→` tabs, `·` spaces) in both unwrapped and soft-wrapped lines.
+- **Best-in-class syntax, selection & inline word diffing:** fast native lexers for Go (GitHub Dark Default palette: sky-blue exported selectors, purple declarations, default call sites), C/C++/OpenCL/CUDA/Metal/GLSL, shell heredocs with embedded language highlighting, Elixir heredoc `LexState` tracking, Markdown (rendered headings, tables, links, `<details>` blocks, sky-blue inline code/bold, and mid-fence hunk detection), and common languages (Chroma fallback), plus inline word-diff emphasis (including atomic 2-char operators and `gofmt` alignment spaces), clickable file-bar collapse chevrons (`⌄`/`›`), visible whitespace markers (`→` tabs, `·` spaces), and IntelliJ-style word-drag, line-drag, and triple-click text selection.
 - **Diff test coverage & blame overlays:** parses Go `coverprofile` and LCOV (auto-discovers `cover.out`, `coverage.out`, `coverage/lcov.info`, `lcov.info`), draws green/red gutter markers on added lines, toggles with **`C`**, jumps to next uncovered line with **`U`**, and loads git blame per visible file with **`B`**.
 - **66 built-in themes (65 contrast-calibrated + `mono`) + Omarchy live sync:** includes all 65 Hunk bundled themes (plus legacy aliases `graphite`, `midnight`, `paper`, `ember`, `zenburn`), `mono`, and virtual **`omarchy`** theme that reads `$XDG_STATE_HOME/omarchy/current/theme/colors.toml` and live-reloads when `theme.generation` changes. Features a scrollable **Theme** dropdown menu grouped by dark/light, live preview on arrow/wheel navigation (Esc reverts), `t`/`T` cycling, and a contrast-aware tint solver guaranteeing WCAG AA (`>= 4.5`) readability and crisp word-highlight separation (`>= 28`). Automatically keeps light themes opaque on dark terminals so dark ink is never painted over `ColorDefault`.
 - **In-place hot reload & footer telemetry:** running sessions automatically reload via `syscall.Exec` when the `gdiff` binary is replaced on disk (preserving view state), and the footer displays live 8-level btop-style sparklines for `CPU`, `GPU`, `MEM`, and `NET` alongside a gradient-colored `DSK` percentage.
 - **Commit review rounds & agent handoff:** stores review history in `<git-common-dir>/gdiff/reviews.json` keyed by `Change-Id` (or normalized subject) so counts survive `git rebase`. **`Send to agent`** modal (`o` / `p`) supports `←`/`→`/`Tab` mode switching (`commit`, `pointer`, `message`), clickable tabs/rows, scrolling, match highlighting, and dispatches to Omarchy, Claude, Codex, AGY, or Pi sessions.
+- **Built-in profiling & diagnostics:** `--pprof <addr|1>` (exposes `/debug/pprof/` and `/debug/gdiff/metrics` on loopback), `--debug-log <path|1>`, `--cpu-profile <path>`, and `--trace <path>` (plus matching `GDIFF_*` env vars), writing active endpoints to `$XDG_STATE_HOME/gdiff/diag.url`.
 - **Modern terminal integration:** Ghostty/Kitty/WezTerm/foot support for DEC-2026 synchronized output, OSC 8 clickable hyperlinks, undercurl, window titles, progress bars, inline PNG previews, smooth IntelliJ-style momentum scrolling, and mouse drag text selection.
 
 ## Keybindings
@@ -141,7 +143,7 @@ git -c core.pager="gdiff pager" log -p -n 3
 | `j` / `k`, `↑` / `↓` | Scroll line / step sidebar or commits cursor |
 | `d` / `u`, `Space`, `PgUp` / `PgDn` | Half / full page scroll |
 | `g` / `G`, `Home` / `End` | Top / bottom (respects focused sidebar/modal) |
-| `]` / `[` | Next / previous chunk |
+| `]` / `[` | Next / previous hunk |
 | `.` / `,` | Next / previous file |
 | `}` / `{` | Next / previous note |
 | `h` / `l`, `←` / `→` | Horizontal scroll (no-op in wrap mode) |
@@ -152,10 +154,11 @@ git -c core.pager="gdiff pager" log -p -n 3
 | `P` / `M` / `I` | Toggle rendered markdown / hide mermaid / hide Go imports |
 | `t` / `T` | Cycle theme next / previous (live preview in menu & palette) |
 | `Alt+V` / `N` / `A` / `T` | Open View / Navigate / Agent / Theme menus |
-| `Tab` | Focus sidebar / switch modal tabs (`←`/`→`/`Shift-Tab`) |
+| `Tab` | Cycle focus (`files/commits → diff → agent`) / switch modal tabs |
 | `/` / `Ctrl-F`, `f` | Search modal / live filter file tree |
 | `n` / `N` | Next / previous search match |
-| `c` | Focus commit prompt bar (commits mode) / add inline note |
+| `c` | Focus agent prompt bar (commits mode) / add inline note |
+| `Esc` | Cancel active agent turn / dismiss popup or modal |
 | `C` / `U` / `z` | Coverage overlay / next uncovered line / expand context gap |
 | `y` / `Y` / `R` / `A` | Copy selection or path / copy review pack / copy rebase cmd / approve |
 | `o` / `p` | Send commit / code pointer to agent session |
@@ -210,26 +213,27 @@ Measured on Linux (`Intel Core Ultra 7 355`):
 - Persisted UI preferences: `$XDG_STATE_HOME/gdiff/preferences.json`
 - Omarchy live theme: `$XDG_STATE_HOME/omarchy/current/theme/colors.toml` (`theme = "omarchy"` or `--theme omarchy`)
 - Review rounds store: `<git-common-dir>/gdiff/reviews.json`
-- Environment: `GDIFF_*` (e.g. `GDIFF_MCP_DISABLE=1`, `GDIFF_MCP_HOST`, `GDIFF_MCP_PORT`, `GDIFF_SESSION_ID`)
+- Diagnostics endpoint: `$XDG_STATE_HOME/gdiff/diag.url` (when `--pprof` / `GDIFF_PPROF` is enabled)
+- Environment: `GDIFF_*` (e.g. `GDIFF_PPROF`, `GDIFF_DEBUG_LOG`, `GDIFF_CPU_PROFILE`, `GDIFF_TRACE`, `GDIFF_MCP_DISABLE=1`, `GDIFF_MCP_HOST`, `GDIFF_MCP_PORT`, `GDIFF_SESSION_ID`)
 
 ## Development
 
 Seven top-level packages grouped by domain:
 
 - `cmd/gdiff/` — CLI entrypoint, help, and subprocess contract tests (`cli_test.go`)
-- `core/` — `changeset`, `config`, `theme`, `version`
+- `core/` — `changeset`, `config`, `diag`, `theme`, `version`
 - `diff/` — unified parser, word diff, AST/difft backend, plus `coverage`, `highlight`, `search`
-- `vcs/` — status/log across Git/JJ/Sapling, plus `git`, `gh`, `watch`, `reviewlog`
-- `agent/` — `agents`, `session`, `skills`, `stml`
+- `vcs/` — status/log across Git/JJ/Sapling, plus `git` (incl. `cat-file --batch` & `diff-pairs`), `gh`, `watch`, `reviewlog`
+- `agent/` — `acp`, `agents`, `session`, `skills`, `stml`
 - `tui/` — interactive terminal UI, plus `pager`
 - `cli/` — `completion`, `extension`, `feedback`, `update`
+
+Requires **Go 1.27+** (or install the prebuilt binary).
 
 ```bash
 go vet ./...
 go test -race -count=1 ./...
 ```
-
-All 25 Go packages pass under `-race`.
 
 ## Known Limitations
 
