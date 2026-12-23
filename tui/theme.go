@@ -22,6 +22,28 @@ type omarchyThemeChangedEvent struct {
 
 func (e *omarchyThemeChangedEvent) When() time.Time { return e.when }
 
+func tracksOmarchyTheme(id string) bool {
+	return id == theme.OmarchyThemeID || id == theme.SystemThemeID
+}
+
+func (a *App) handleOmarchyThemeChanged(e *omarchyThemeChangedEvent) bool {
+	if !tracksOmarchyTheme(a.opts.Theme) || a.themePreviewActive {
+		return false
+	}
+	if !e.force && e.gen == a.omarchyGen {
+		return false
+	}
+	a.omarchyGen = e.gen
+	th := theme.Resolve(a.opts.Theme)
+	a.theme = th
+	a.hl.SetStyle(th.ChromaStyle)
+	a.hl.SetPalette(paletteFromTheme(th))
+	if name := theme.OmarchyThemeName(); name != "" {
+		a.statusMsg = "theme: " + a.opts.Theme + " (" + name + ")"
+	}
+	return true
+}
+
 func (a *App) stopOmarchyWatch() {
 	if a.omarchyCancel != nil {
 		a.omarchyCancel()
@@ -30,9 +52,7 @@ func (a *App) stopOmarchyWatch() {
 }
 
 func (a *App) ensureOmarchyWatch() {
-	isSystem := a.opts.Theme == theme.SystemThemeID
-	isOmarchy := a.opts.Theme == theme.OmarchyThemeID
-	if (!isOmarchy && !isSystem) || !theme.HasOmarchy() || a.runCtx == nil || a.screen == nil {
+	if !tracksOmarchyTheme(a.opts.Theme) || !theme.HasOmarchy() || a.runCtx == nil || a.screen == nil {
 		return
 	}
 	if a.omarchyCancel != nil {

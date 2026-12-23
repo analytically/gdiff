@@ -515,7 +515,7 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 		}
 	}
 	a.startWorkers(runCtx)
-	if a.opts.Theme == "omarchy" {
+	if tracksOmarchyTheme(a.opts.Theme) {
 		a.omarchyGen = theme.OmarchyGeneration()
 		a.ensureOmarchyWatch()
 	}
@@ -772,21 +772,9 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 				dirty = true
 
 			case *omarchyThemeChangedEvent:
-				if (a.opts.Theme != theme.OmarchyThemeID && a.opts.Theme != theme.SystemThemeID) || a.themePreviewActive {
-					break
+				if a.handleOmarchyThemeChanged(e) {
+					dirty = true
 				}
-				if !e.force && e.gen == a.omarchyGen {
-					break
-				}
-				a.omarchyGen = e.gen
-				th := theme.Resolve(a.opts.Theme)
-				a.theme = th
-				a.hl.SetStyle(th.ChromaStyle)
-				a.hl.SetPalette(paletteFromTheme(th))
-				if name := theme.OmarchyThemeName(); name != "" {
-					a.statusMsg = "theme: " + a.opts.Theme + " (" + name + ")"
-				}
-				dirty = true
 
 			case *tcell.EventMouse:
 				if a.handleMouseWheelCommitsOnly(e) {

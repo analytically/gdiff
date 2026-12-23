@@ -146,3 +146,56 @@ func TestResolveOmarchyAlias(t *testing.T) {
 		}
 	}
 }
+
+func TestOmarchyGenerationNameAndLuminanceFallback(t *testing.T) {
+	stateHome := t.TempDir()
+	themeDir := filepath.Join(stateHome, "omarchy", "current", "theme")
+	if err := os.MkdirAll(themeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	colorsPath := filepath.Join(themeDir, "colors.toml")
+	if err := os.WriteFile(colorsPath, []byte("background = \"#f5f5f0\"\nforeground = \"#202020\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_STATE_HOME", stateHome)
+
+	// Missing theme.generation falls back to colors.toml mtime stamp.
+	if gen := OmarchyGeneration(); gen == "" {
+		t.Fatal("expected non-empty OmarchyGeneration mtime fallback")
+	}
+	// Explicit theme.generation takes precedence.
+	genPath := filepath.Join(stateHome, "omarchy", "current", "theme.generation")
+	if err := os.WriteFile(genPath, []byte("  gen-77 \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if gen := OmarchyGeneration(); gen != "gen-77" {
+		t.Fatalf("OmarchyGeneration() = %q, want 'gen-77'", gen)
+	}
+	// Theme name trims whitespace.
+	if err := os.WriteFile(filepath.Join(stateHome, "omarchy", "current", "theme.name"), []byte("  nord \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if name := OmarchyThemeName(); name != "nord" {
+		t.Fatalf("OmarchyThemeName() = %q, want 'nord'", name)
+	}
+	// Missing mode infers light polarity from background luminance.
+	th, ok := LoadOmarchy()
+	if !ok || !th.Light {
+		t.Fatalf("expected inferred light theme from #f5f5f0 BG, ok=%v light=%v", ok, th.Light)
+	}
+	// Malformed hex colors fail cleanly.
+	if _, ok := ThemeFromOmarchyColors([]byte("background = \"#zzz\"\nforeground = \"#fff\"\n")); ok {
+		t.Fatal("expected malformed hex colors to return ok=false")
+	}
+	// LoadOmarchy with empty state dir returns false.
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if _, ok := LoadOmarchy(); ok {
+		t.Fatal("expected LoadOmarchy=false when colors.toml missing")
+	}
+	if name := OmarchyThemeName(); name != "" {
+		t.Fatalf("expected empty theme name when missing, got %q", name)
+	}
+	if gen := OmarchyGeneration(); gen != "" {
+		t.Fatalf("expected empty generation when missing, got %q", gen)
+	}
+}

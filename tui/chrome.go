@@ -152,11 +152,11 @@ func (a *App) applyTheme(id string) {
 	a.hl.SetStyle(a.theme.ChromaStyle)
 	a.hl.SetPalette(paletteFromTheme(a.theme))
 	a.savePref(func(p *config.Preferences) { p.Theme = id })
-	if id == theme.OmarchyThemeID {
+	if tracksOmarchyTheme(id) {
 		a.omarchyGen = theme.OmarchyGeneration()
 		a.ensureOmarchyWatch()
 		if name := theme.OmarchyThemeName(); name != "" {
-			a.statusMsg = "theme: omarchy (" + name + ")"
+			a.statusMsg = "theme: " + id + " (" + name + ")"
 			return
 		}
 	} else {
