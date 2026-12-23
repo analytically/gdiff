@@ -17,6 +17,7 @@ const (
 	langC
 	langAsm
 	langPTX
+	langIgnore
 )
 
 func detectFastLang(ext string) fastLang {
@@ -44,6 +45,8 @@ func detectFastLang(ext string) fastLang {
 		return langAsm
 	case ".ptx", ".sass":
 		return langPTX
+	case ".gitignore", ".gitattributes", ".dockerignore", ".eslintignore", ".prettierignore", ".hgignore":
+		return langIgnore
 	default:
 		return langNone
 	}
@@ -120,6 +123,9 @@ func highlightFastLineState(lang fastLang, text string, pal Palette, in LexState
 	}
 	if lang == langPTX {
 		return highlightPTXLine(text, pal), StateNormal
+	}
+	if lang == langIgnore {
+		return highlightIgnoreLine(text, pal), StateNormal
 	}
 	var spans []Span
 	startIdx := 0
@@ -351,6 +357,51 @@ func highlightFastLineState(lang fastLang, text string, pal Palette, in LexState
 		i++
 	}
 	return spans, out
+}
+
+func highlightIgnoreLine(text string, pal Palette) []Span {
+	n := len(text)
+	if n == 0 {
+		return nil
+	}
+	i := 0
+	for i < n && (text[i] == ' ' || text[i] == '\t') {
+		i++
+	}
+	if i >= n {
+		return nil
+	}
+	if text[i] == '#' {
+		return appendSpan(nil, n, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
+	}
+	var spans []Span
+	if text[i] == '!' {
+		spans = appendSpan(spans, n, Span{Start: i, End: i + 1, FG: pal.Keyword})
+		i++
+	}
+	trimmedEnd := n
+	for trimmedEnd > i && (text[trimmedEnd-1] == ' ' || text[trimmedEnd-1] == '\t') {
+		trimmedEnd--
+	}
+	isDir := trimmedEnd > i && text[trimmedEnd-1] == '/'
+	start := i
+	for i < trimmedEnd {
+		ch := text[i]
+		if ch == '*' || ch == '?' {
+			if i > start && isDir {
+				spans = appendSpan(spans, n, Span{Start: start, End: i, FG: pal.Type})
+			}
+			spans = appendSpan(spans, n, Span{Start: i, End: i + 1, FG: pal.Accent})
+			i++
+			start = i
+			continue
+		}
+		i++
+	}
+	if isDir && trimmedEnd > start {
+		spans = appendSpan(spans, n, Span{Start: start, End: trimmedEnd, FG: pal.Type})
+	}
+	return spans
 }
 
 func fastKeywordSet(lang fastLang) map[string]bool {

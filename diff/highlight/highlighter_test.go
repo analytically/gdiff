@@ -286,3 +286,34 @@ func TestExtensionAliases(t *testing.T) {
 		}
 	}
 }
+
+func TestIgnoreFileHighlighting(t *testing.T) {
+	h := New("github-dark")
+	pal := defaultPalette()
+	h.SetPalette(pal)
+
+	for _, file := range []string{".gitignore", ".dockerignore", ".gitattributes", ".hgignore"} {
+		cmt := h.Line(file, "# build artifacts")
+		if len(cmt) != 1 || cmt[0].FG != pal.Comment || !cmt[0].Italic {
+			t.Fatalf("%s: expected italic comment span, got %+v", file, cmt)
+		}
+	}
+	neg := h.Line(".gitignore", "!dist/keep.txt")
+	if len(neg) == 0 || neg[0].FG != pal.Keyword || neg[0].End != 1 {
+		t.Fatalf("expected leading '!' highlighted as Keyword, got %+v", neg)
+	}
+	dir := h.Line(".gitignore", "node_modules/")
+	if len(dir) == 0 || dir[0].FG != pal.Type || dir[0].End != len("node_modules/") {
+		t.Fatalf("expected trailing-slash dir highlighted as Type, got %+v", dir)
+	}
+	glob := h.Line(".gitignore", "*.log")
+	hasGlob := false
+	for _, sp := range glob {
+		if "*.log"[sp.Start:sp.End] == "*" && sp.FG == pal.Accent {
+			hasGlob = true
+		}
+	}
+	if !hasGlob {
+		t.Fatalf("expected '*' wildcard highlighted as Accent, got %+v", glob)
+	}
+}
