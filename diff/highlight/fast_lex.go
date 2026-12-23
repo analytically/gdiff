@@ -24,13 +24,13 @@ func detectFastLang(ext string) fastLang {
 	switch ext {
 	case ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts":
 		return langJS
-	case ".json", ".jsonc", ".ndjson":
+	case ".json", ".jsonc", ".ndjson", ".swift-format":
 		return langJSON
 	case ".yaml", ".yml":
 		return langYAML
 	case ".toml":
 		return langTOML
-	case ".sh", ".bash", ".zsh":
+	case ".sh", ".bash", ".zsh", ".envrc":
 		return langShell
 	case ".nix":
 		return langNix
@@ -45,7 +45,7 @@ func detectFastLang(ext string) fastLang {
 		return langAsm
 	case ".ptx", ".sass":
 		return langPTX
-	case ".gitignore", ".ignore", ".gitattributes", ".dockerignore", ".eslintignore", ".prettierignore", ".styluaignore", ".hgignore":
+	case ".gitignore", ".ignore", ".gitattributes", ".dockerignore", ".eslintignore", ".prettierignore", ".styluaignore", ".hgignore", ".licenseignore", ".unacceptablelanguageignore":
 		return langIgnore
 	default:
 		return langNone

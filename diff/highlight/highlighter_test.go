@@ -415,9 +415,114 @@ func TestChromaPaletteRemapAndMoreAliases(t *testing.T) {
 		{".gitmodules", `[submodule "a"]`},
 		{".styluaignore", `# skip vendor`},
 		{"main.wxs", `<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi" />`},
+		{".envrc", `if has nix; then # setup`},
+		{".licenseignore", `*.md`},
+		{".unacceptablelanguageignore", `# skip generated`},
+		{".swift-format", `{"indentation": {"spaces": 2}}`},
 	} {
 		if spans := h.Line(tc.file, tc.line); len(spans) == 0 {
 			t.Fatalf("expected non-empty spans for %s (%q)", tc.file, tc.line)
+		}
+	}
+}
+
+func TestElixirHeredocsAndChromaTypeNamespaceRemap(t *testing.T) {
+	h := New("github-dark")
+	pal := Palette{
+		FG:      tcell.NewRGBColor(0xf0, 0xf6, 0xfc),
+		Muted:   tcell.NewRGBColor(0x91, 0x98, 0xa1),
+		Accent:  tcell.NewRGBColor(0x44, 0x93, 0xf8),
+		Keyword: tcell.NewRGBColor(0xff, 0x7b, 0x72),
+		Type:    tcell.NewRGBColor(0xff, 0xa6, 0x57),
+		Func:    tcell.NewRGBColor(0xd2, 0xa8, 0xff),
+		String:  tcell.NewRGBColor(0xa5, 0xd6, 0xff),
+		Number:  tcell.NewRGBColor(0x79, 0xc0, 0xff),
+		Warning: tcell.NewRGBColor(0xd2, 0xa8, 0xff),
+		Error:   tcell.NewRGBColor(0xf8, 0x51, 0x49),
+		Comment: tcell.NewRGBColor(0x91, 0x98, 0xa1),
+	}
+	h.SetPalette(pal)
+
+	// 1. Elixir @moduledoc """...""" heredoc keeps string coloring across lines.
+	opener := `  @moduledoc """`
+	_, st1 := h.LineState("lib/plug.ex", opener, StateNormal)
+	if st1 != StatePyTripleDouble {
+		t.Fatalf("expected Elixir heredoc opener to enter StatePyTripleDouble, got %v", st1)
+	}
+	if ns := h.NextLexState("lib/plug.ex", opener, StateNormal); ns != st1 {
+		t.Fatalf("NextLexState mismatch on Elixir opener: %v != %v", ns, st1)
+	}
+	cont := `  The Plug specification and helpers.`
+	sp2, st2 := h.LineState("lib/plug.ex", cont, st1)
+	if st2 != StatePyTripleDouble || len(sp2) != 1 || sp2[0].Start != 0 || sp2[0].End != len(cont) || sp2[0].FG != pal.String {
+		t.Fatalf("expected Elixir heredoc continuation colored as single String span, got st=%v spans=%+v", st2, sp2)
+	}
+	if ns := h.NextLexState("lib/plug.ex", cont, st1); ns != st2 {
+		t.Fatalf("NextLexState mismatch on Elixir continuation: %v != %v", ns, st2)
+	}
+	// Closing line with trailing code highlights heredoc portion as String and code after it normally.
+	closer := `  """ <> "more"`
+	sp3, st3 := h.LineState("lib/plug.ex", closer, st2)
+	if st3 != StateNormal || len(sp3) < 2 || sp3[0].End != len(`  """`) || sp3[0].FG != pal.String {
+		t.Fatalf("expected Elixir heredoc closer to return StateNormal and color closing quotes String, got st=%v spans=%+v", st3, sp3)
+	}
+	if ns := h.NextLexState("lib/plug.ex", closer, st2); ns != st3 {
+		t.Fatalf("NextLexState mismatch on Elixir closer: %v != %v", ns, st3)
+	}
+	// Single-quoted charlist heredoc and ?" codepoint guard.
+	if got := h.NextLexState("test.exs", `  @doc '''`, StateNormal); got != StatePyTripleSingle {
+		t.Fatalf("expected Elixir ''' opener to enter StatePyTripleSingle, got %v", got)
+	}
+	if got := h.NextLexState("test.exs", `  sep = ?" ; """`, StateNormal); got != StatePyTripleDouble {
+		t.Fatalf("expected Elixir ?\" codepoint literal not to swallow heredoc opener, got %v", got)
+	}
+	if got := h.NextLexState("test.exs", `  """one-liner"""`, StateNormal); got != StateNormal {
+		t.Fatalf("expected Elixir single-line heredoc to stay StateNormal, got %v", got)
+	}
+	// Cached StateNormal opener line must still return StatePyTripleDouble on second call.
+	if _, stAgain := h.LineState("lib/plug.ex", opener, StateNormal); stAgain != StatePyTripleDouble {
+		t.Fatalf("expected cached Elixir opener to preserve StatePyTripleDouble, got %v", stAgain)
+	}
+
+	// 2. Chroma NameClass maps to pal.Type (#ffa657, not older #f0883e) in Elixir, Swift, GraphQL, Proto.
+	for _, tc := range []struct{ file, line, wantTok string }{
+		{"lib/plug.ex", `  defmodule Plug.Conn do`, "Plug.Conn"},
+		{"cmd.swift", `public struct ParsableCommand: Decodable {`, "ParsableCommand"},
+		{"schema.graphql", `type Query { user(id: ID!): User }`, "Query"},
+		{"msg.proto", `message Person { repeated string emails = 1; }`, "Person"},
+	} {
+		found := false
+		for _, sp := range h.Line(tc.file, tc.line) {
+			if tc.line[sp.Start:sp.End] == tc.wantTok {
+				if sp.FG != pal.Type {
+					t.Fatalf("%s: expected %q colored pal.Type (#%06x), got #%06x", tc.file, tc.wantTok, pal.Type.Hex(), sp.FG.Hex())
+				}
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s: token %q not found in spans for %q", tc.file, tc.wantTok, tc.line)
+		}
+	}
+
+	// 3. Chroma NameNamespace maps to pal.FG (not red keyword color) in Kotlin.
+	// Note: adjacent pal.FG whitespace (" ") merges with the namespace span.
+	for _, tc := range []struct{ file, line, wantTok string }{
+		{"Adapter.kt", `package com.squareup.moshi`, "com.squareup.moshi"},
+		{"Adapter.kt", `import com.squareup.moshi.JsonAdapter`, "com.squareup.moshi.JsonAdapter"},
+	} {
+		idx := strings.Index(tc.line, tc.wantTok)
+		found := false
+		for _, sp := range h.Line(tc.file, tc.line) {
+			if sp.Start <= idx && idx+len(tc.wantTok) <= sp.End {
+				if sp.FG != pal.FG {
+					t.Fatalf("%s: expected %q colored pal.FG (#%06x), got #%06x", tc.file, tc.wantTok, pal.FG.Hex(), sp.FG.Hex())
+				}
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s: token %q not found in spans for %q", tc.file, tc.wantTok, tc.line)
 		}
 	}
 }
