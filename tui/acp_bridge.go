@@ -173,6 +173,93 @@ func (a *App) closeACP() {
 	}
 }
 
+type commitAgentState struct {
+	acpSessionID   string
+	open           bool
+	collapsed      bool
+	scroll         int
+	autoFollow     bool
+	title          string
+	extractedTitle string
+	body           string
+	respCtx        agentRespContext
+}
+
+func (a *App) switchCommitAgentScope(oldHash, newHash string) {
+	if oldHash == newHash {
+		return
+	}
+	if oldHash != "" {
+		a.saveCommitAgentState(oldHash)
+	}
+	a.cancelAgentResponse()
+	a.restoreCommitAgentState(newHash)
+}
+
+func (a *App) saveCommitAgentState(hash string) {
+	if hash == "" {
+		return
+	}
+	if a.commitAgentStates == nil {
+		a.commitAgentStates = make(map[string]commitAgentState)
+	}
+	a.acpMu.Lock()
+	sid := a.acpSessionID
+	a.acpMu.Unlock()
+	st := commitAgentState{acpSessionID: sid}
+	if a.agentRespOpen && !a.agentRespAnchored {
+		st.open = true
+		st.collapsed = a.agentDrawerCollapsed
+		st.scroll = a.agentRespScroll
+		st.autoFollow = a.agentRespAutoFollow
+		st.title = a.agentRespTitle
+		st.extractedTitle = a.agentRespExtractedTitle
+		st.body = a.agentRespBody
+		st.respCtx = a.agentRespCtx
+	}
+	a.commitAgentStates[hash] = st
+}
+
+func (a *App) restoreCommitAgentState(hash string) {
+	st, ok := a.commitAgentStates[hash]
+	a.acpMu.Lock()
+	if ok {
+		a.acpSessionID = st.acpSessionID
+	} else {
+		a.acpSessionID = ""
+	}
+	c := a.acpClient
+	a.acpMu.Unlock()
+	if !ok && c != nil {
+		c.ResetSession()
+	}
+	if a.agentRespAnchored {
+		return
+	}
+	if ok && st.open {
+		a.agentRespOpen = true
+		a.agentDrawerCollapsed = st.collapsed
+		a.agentRespScroll = st.scroll
+		a.agentRespAutoFollow = st.autoFollow
+		a.agentRespTitle = st.title
+		a.agentRespExtractedTitle = st.extractedTitle
+		a.agentRespBody = st.body
+		a.agentRespCtx = st.respCtx
+		a.agentRespCacheLines = nil
+	} else {
+		a.agentRespOpen = false
+		a.agentDrawerCollapsed = false
+		a.agentRespScroll = 0
+		a.agentRespAutoFollow = true
+		a.agentRespTitle = ""
+		a.agentRespExtractedTitle = ""
+		a.agentRespBody = ""
+		a.agentRespCtx = agentRespContext{}
+		a.agentRespBox = [4]int{}
+		a.agentRespCacheLines = nil
+	}
+}
+
 func (a *App) resetACPSession() {
 	a.acpMu.Lock()
 	c := a.acpClient
@@ -180,6 +267,12 @@ func (a *App) resetACPSession() {
 	a.acpMu.Unlock()
 	if c != nil {
 		c.ResetSession()
+	}
+	if a.showCommitsSidebar && a.commitHash != "" && a.commitAgentStates != nil {
+		if st, ok := a.commitAgentStates[a.commitHash]; ok {
+			st.acpSessionID = ""
+			a.commitAgentStates[a.commitHash] = st
+		}
 	}
 }
 
@@ -433,6 +526,10 @@ func (a *App) runAGYTurnACP(ctx context.Context, gen uint64, target agents.Sessi
 				return "", nerr, false
 			}
 			sid = res.SessionID
+		} else if c.CurrentSessionID() != sid && c.Capabilities().LoadSession {
+			if res, lerr := c.LoadSession(ctx, sid, repoDir); lerr == nil {
+				sid = res.SessionID
+			}
 		}
 	} else if sid != target.ID {
 		if res, lerr := c.LoadSession(ctx, target.ID, repoDir); lerr == nil {

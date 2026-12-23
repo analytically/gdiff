@@ -275,3 +275,55 @@ func TestACPBridgeStreamingCommandsAndPermissionBar(t *testing.T) {
 		}
 	}
 }
+
+func TestCommitScopedACPSessionAndDrawerState(t *testing.T) {
+	app := New(changeset.Options{Mode: changeset.ModeUnified, Theme: "github-dark-default"})
+	app.showCommitsSidebar = true
+	app.commitHash = "commitAAA"
+	app.acpSessionID = "sess-A"
+	app.agentRespOpen = true
+	app.agentRespAnchored = false
+	app.agentRespExtractedTitle = "Review A"
+	app.agentRespBody = "Analysis for commit A"
+	app.agentRespScroll = 4
+	app.agentDrawerCollapsed = false
+
+	// Switch to commit B -> A saved, drawer closed, ACP session cleared so B gets its own session.
+	app.switchCommitAgentScope("commitAAA", "commitBBB")
+	app.commitHash = "commitBBB"
+	if app.acpSessionID != "" || app.agentRespOpen || app.agentRespBody != "" {
+		t.Fatalf("expected clean agent state on commit B, got sid=%q open=%v body=%q",
+			app.acpSessionID, app.agentRespOpen, app.agentRespBody)
+	}
+	app.acpSessionID = "sess-B"
+	app.agentRespOpen = true
+	app.agentRespBody = "Analysis for commit B"
+	app.agentDrawerCollapsed = true
+
+	// Switch back to commit A -> restores A's exact session ID, drawer content, and scroll state.
+	app.switchCommitAgentScope("commitBBB", "commitAAA")
+	app.commitHash = "commitAAA"
+	if app.acpSessionID != "sess-A" || !app.agentRespOpen || app.agentRespExtractedTitle != "Review A" || app.agentRespBody != "Analysis for commit A" || app.agentRespScroll != 4 || app.agentDrawerCollapsed {
+		t.Fatalf("expected commit A state restored, got sid=%q open=%v title=%q body=%q scroll=%d collapsed=%v",
+			app.acpSessionID, app.agentRespOpen, app.agentRespExtractedTitle, app.agentRespBody, app.agentRespScroll, app.agentDrawerCollapsed)
+	}
+
+	// Switch back to commit B -> B's state and collapsed flag are preserved independently.
+	app.switchCommitAgentScope("commitAAA", "commitBBB")
+	app.commitHash = "commitBBB"
+	if app.acpSessionID != "sess-B" || !app.agentRespOpen || app.agentRespBody != "Analysis for commit B" || !app.agentDrawerCollapsed {
+		t.Fatalf("expected commit B state restored, got sid=%q open=%v body=%q collapsed=%v",
+			app.acpSessionID, app.agentRespOpen, app.agentRespBody, app.agentDrawerCollapsed)
+	}
+
+	// /new (resetACPSession) clears only commit B's session ID, leaving commit A intact.
+	app.resetACPSession()
+	app.switchCommitAgentScope("commitBBB", "commitAAA")
+	if app.acpSessionID != "sess-A" {
+		t.Fatalf("expected commit A session preserved after reset on B, got %q", app.acpSessionID)
+	}
+	app.switchCommitAgentScope("commitAAA", "commitBBB")
+	if app.acpSessionID != "" {
+		t.Fatalf("expected commit B session cleared after reset, got %q", app.acpSessionID)
+	}
+}

@@ -275,6 +275,7 @@ type App struct {
 	acpTurnGen               uint64
 	acpTurnDone              <-chan struct{}
 	acpTurnText              *strings.Builder
+	commitAgentStates        map[string]commitAgentState
 	acpCommands              []acp.CommandInfo
 	acpPermReq               *acpPermEvent
 	acpCommand               string

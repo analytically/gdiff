@@ -1420,10 +1420,12 @@ func (a *App) applyCachedCommit(meta git.CommitMeta, c *cachedCommitReview) {
 	clear(a.inFlight)
 	clear(a.dirtyInFlight)
 	a.mu.Unlock()
+	prevHash := a.commitHash
 	m := meta
 	a.commitMeta = &m
 	a.commitHash = meta.Hash
 	a.commitShort = meta.Short
+	a.switchCommitAgentScope(prevHash, meta.Hash)
 	a.slots = c.slots
 	a.pathIndex = c.pathIndex
 	a.layout = c.layout.clone()
@@ -1553,10 +1555,12 @@ func (a *App) applyLoadedCommit(meta git.CommitMeta, entries []changeset.FileEnt
 	clear(a.inFlight)
 	clear(a.dirtyInFlight)
 	a.mu.Unlock()
+	prevHash := a.commitHash
 	m := meta
 	a.commitMeta = &m
 	a.commitHash = meta.Hash
 	a.commitShort = meta.Short
+	a.switchCommitAgentScope(prevHash, meta.Hash)
 	a.scrollY = 0
 	a.scrollX = 0
 	a.selectedHunk = 0
