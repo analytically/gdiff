@@ -165,3 +165,26 @@ func TestHunkUnifiedLexStateKeepsOldAndNewSeparateAcrossContext(t *testing.T) {
 		t.Fatalf("expected deleted '/*' not to poison '+' line after context line, got state=%d", got)
 	}
 }
+
+func TestHunkUnifiedLexStateShellHeredocAndElixir(t *testing.T) {
+	app := New(changeset.Options{Mode: changeset.ModeUnified, Theme: "github-dark-default"})
+	hk := &changeset.Hunk{
+		Lines: []changeset.DiffLine{
+			{Kind: changeset.LineAdd, NewNum: 1, Text: "cat <<'C'"},
+			{Kind: changeset.LineAdd, NewNum: 2, Text: "#include <stdbool.h>"},
+			{Kind: changeset.LineAdd, NewNum: 3, Text: "struct xe_exec_queue {"},
+			{Kind: changeset.LineAdd, NewNum: 4, Text: "C"},
+		},
+	}
+	stInc := app.hunkUnifiedLexState("verify.sh", hk, 1)
+	if stInc == 0 {
+		t.Fatal("expected verify.sh heredoc opener to advance LexState for #include line")
+	}
+	sp, _ := app.hl.LineState("verify.sh", hk.Lines[1].Text, stInc)
+	if len(sp) == 0 || sp[0].Italic {
+		t.Fatalf("expected #include inside verify.sh <<'C' highlighted as C, not italic shell comment: %+v", sp)
+	}
+	if stAfter := app.hunkUnifiedLexState("verify.sh", hk, 4); stAfter != 0 {
+		t.Fatalf("expected closing 'C' to reset state to 0, got %d", stAfter)
+	}
+}

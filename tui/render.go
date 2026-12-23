@@ -1404,7 +1404,8 @@ func slotHLPath(slot *fileSlot) string {
 
 func isMultilineLexFile(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
-	case ".go", ".rs", ".py", ".pyi",
+	case ".go", ".rs", ".py", ".pyi", ".ex", ".exs",
+		".sh", ".bash", ".zsh", ".envrc",
 		".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts",
 		".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx",
 		".mm", ".cu", ".cuh", ".cl", ".metal", ".glsl", ".vert", ".frag", ".comp":
