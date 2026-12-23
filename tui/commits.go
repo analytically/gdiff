@@ -2710,6 +2710,8 @@ func (a *App) drawCommitPromptBar(w, y int) {
 		ruleColor = a.theme.Accent
 	}
 	ruleSt := tcell.StyleDefault.Background(bg).Foreground(ruleColor)
+	rightX := startX + barW - 1
+	innerStartX := startX
 	if startX > 0 && borderX >= 0 {
 		// Always Accent here: frames the prompt box left edge when focused, and continues
 		// the shared Accent vertical splitter cleanly when sidebar or diff owns focus.
@@ -2723,14 +2725,22 @@ func (a *App) drawCommitPromptBar(w, y int) {
 		a.screen.SetContent(borderX, y+1, '│', nil, borderSt)
 		// Clean bottom-left corner so no blue stem dangles down into the footer row.
 		a.screen.SetContent(borderX, y+2, '└', nil, borderSt)
+	} else {
+		innerStartX = startX + 1
+		a.screen.SetContent(startX, y, '┌', nil, ruleSt)
+		a.screen.SetContent(startX, y+1, '│', nil, ruleSt)
+		a.screen.SetContent(startX, y+2, '└', nil, ruleSt)
 	}
-	for cx := startX; cx < startX+barW; cx++ {
+	for cx := innerStartX; cx < rightX; cx++ {
 		a.screen.Put(cx, y, "─", ruleSt)
 		a.screen.Put(cx, y+2, "─", ruleSt)
 	}
+	a.screen.SetContent(rightX, y, '┐', nil, ruleSt)
+	a.screen.SetContent(rightX, y+1, '│', nil, ruleSt)
+	a.screen.SetContent(rightX, y+2, '┘', nil, ruleSt)
 	rowSt := tcell.StyleDefault.Background(barBG).Foreground(a.theme.FG)
-	fillRow(a.screen, startX, y+1, barW, rowSt)
-	cx := drawText(a.screen, startX+1, y+1, w-1, "> ", rowSt.Foreground(a.theme.Accent).Bold(true))
+	fillRow(a.screen, innerStartX, y+1, rightX-innerStartX, rowSt)
+	cx := drawText(a.screen, innerStartX+1, y+1, rightX, "> ", rowSt.Foreground(a.theme.Accent).Bold(true))
 
 	// Right-side hint / selection pill.
 	agentName, agentModel := defaultOmarchyAgentAndModel()
@@ -2754,7 +2764,7 @@ func (a *App) drawCommitPromptBar(w, y int) {
 		}
 	}
 	hintW := textDisplayWidth(hint)
-	textMax := w - 2
+	textMax := rightX - 2
 	if textMax-cx <= hintW+12 && agentName != "" && agentModel != "" {
 		// Drop model name first when the right-hand prompt bar is narrow.
 		hint = "Enter: " + agentName + " · " + suffix
@@ -2764,8 +2774,8 @@ func (a *App) drawCommitPromptBar(w, y int) {
 		hintW = textDisplayWidth(hint)
 	}
 	if textMax-cx > hintW+12 {
-		drawText(a.screen, w-1-hintW, y+1, w-1, hint, rowSt.Foreground(a.theme.Muted))
-		textMax = w - 2 - hintW
+		drawText(a.screen, rightX-1-hintW, y+1, rightX-1, hint, rowSt.Foreground(a.theme.Muted))
+		textMax = rightX - 2 - hintW
 	}
 
 	if a.commitPromptBuf == "" {

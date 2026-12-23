@@ -2443,6 +2443,21 @@ func TestCommitsModeFocusVisualIndicators(t *testing.T) {
 	if fg, _, _ := pBotSt.Decompose(); pBotCh != '└' || fg != app.theme.Accent {
 		t.Fatalf("focused diff expected prompt bottom corner '└' Accent (%v), got %q fg=%v", app.theme.Accent, string(pBotCh), fg)
 	}
+	if ch, _, st, _ := sim.GetContent(w-1, promptTopY); ch != '┐' {
+		t.Fatalf("focused diff expected prompt top-right '┐', got %q", string(ch))
+	} else if fg, _, _ := st.Decompose(); fg != app.theme.Border {
+		t.Fatalf("focused diff expected prompt top-right Border (%v), got %v", app.theme.Border, fg)
+	}
+	if ch, _, st, _ := sim.GetContent(w-1, promptTopY+1); ch != '│' {
+		t.Fatalf("focused diff expected prompt right edge '│', got %q", string(ch))
+	} else if fg, _, _ := st.Decompose(); fg != app.theme.Border {
+		t.Fatalf("focused diff expected prompt right edge Border (%v), got %v", app.theme.Border, fg)
+	}
+	if ch, _, st, _ := sim.GetContent(w-1, promptTopY+2); ch != '┘' {
+		t.Fatalf("focused diff expected prompt bottom-right '┘', got %q", string(ch))
+	} else if fg, _, _ := st.Decompose(); fg != app.theme.Border {
+		t.Fatalf("focused diff expected prompt bottom-right Border (%v), got %v", app.theme.Border, fg)
+	}
 	if scr := readSimScreen(sim, w, h); !strings.Contains(scr, "j k scroll") {
 		t.Fatalf("focused diff pane in commits mode expected footer hint 'j k scroll':\n%s", scr)
 	}
@@ -2479,5 +2494,11 @@ func TestCommitsModeFocusVisualIndicators(t *testing.T) {
 	pBotCh, _, pBotSt, _ = sim.GetContent(borderX, promptTopY+2)
 	if fg, _, _ := pBotSt.Decompose(); pBotCh != '└' || fg != app.theme.Accent {
 		t.Fatalf("prompt-focused expected prompt bottom corner '└' Accent (%v), got %q fg=%v", app.theme.Accent, string(pBotCh), fg)
+	}
+	for row, wantCh := range map[int]rune{promptTopY: '┐', promptTopY + 1: '│', promptTopY + 2: '┘'} {
+		ch, _, st, _ := sim.GetContent(w-1, row)
+		if fg, _, _ := st.Decompose(); ch != wantCh || fg != app.theme.Accent {
+			t.Fatalf("prompt-focused expected %q Accent (%v) at (%d,%d), got %q fg=%v", string(wantCh), app.theme.Accent, w-1, row, string(ch), fg)
+		}
 	}
 }
