@@ -2434,6 +2434,15 @@ func TestCommitsModeFocusVisualIndicators(t *testing.T) {
 	if fg, _, _ := vSplitSt.Decompose(); fg != app.theme.Accent {
 		t.Fatalf("focused diff expected shared vertical splitter Accent (%v), got %v", app.theme.Accent, fg)
 	}
+	promptTopY := h - 1 - app.commitPromptBarHeight()
+	pTopCh, _, pTopSt, _ := sim.GetContent(borderX, promptTopY)
+	if fg, _, _ := pTopSt.Decompose(); pTopCh != '├' || fg != app.theme.Accent {
+		t.Fatalf("focused diff expected prompt top tee '├' Accent (%v), got %q fg=%v", app.theme.Accent, string(pTopCh), fg)
+	}
+	pBotCh, _, pBotSt, _ := sim.GetContent(borderX, promptTopY+2)
+	if fg, _, _ := pBotSt.Decompose(); pBotCh != '└' || fg != app.theme.Accent {
+		t.Fatalf("focused diff expected prompt bottom corner '└' Accent (%v), got %q fg=%v", app.theme.Accent, string(pBotCh), fg)
+	}
 	if scr := readSimScreen(sim, w, h); !strings.Contains(scr, "j k scroll") {
 		t.Fatalf("focused diff pane in commits mode expected footer hint 'j k scroll':\n%s", scr)
 	}
@@ -2462,5 +2471,13 @@ func TestCommitsModeFocusVisualIndicators(t *testing.T) {
 	_, _, vSplitSt, _ = sim.GetContent(borderX, 3)
 	if fg, _, _ := vSplitSt.Decompose(); fg != app.theme.Border {
 		t.Fatalf("prompt-focused expected vertical splitter Border (%v), got %v", app.theme.Border, fg)
+	}
+	pTopCh, _, pTopSt, _ = sim.GetContent(borderX, promptTopY)
+	if fg, _, _ := pTopSt.Decompose(); pTopCh != '┌' || fg != app.theme.Accent {
+		t.Fatalf("prompt-focused expected prompt top corner '┌' Accent (%v), got %q fg=%v", app.theme.Accent, string(pTopCh), fg)
+	}
+	pBotCh, _, pBotSt, _ = sim.GetContent(borderX, promptTopY+2)
+	if fg, _, _ := pBotSt.Decompose(); pBotCh != '└' || fg != app.theme.Accent {
+		t.Fatalf("prompt-focused expected prompt bottom corner '└' Accent (%v), got %q fg=%v", app.theme.Accent, string(pBotCh), fg)
 	}
 }
