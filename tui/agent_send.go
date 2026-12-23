@@ -349,12 +349,16 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 	a.commitPromptBuf = ""
 	a.commitPromptFocused = false
 	a.clearSelection()
-	if strings.Contains(msg, "omarchy") {
+	a.statusMsg = formatAgentSendStatus(target, msg)
+}
+
+func formatAgentSendStatus(target agents.Session, msg string) string {
+	if target.Provider == agents.ProviderOmarchy {
 		if defName, _ := defaultOmarchyAgentAndModel(); defName != "" {
-			msg = "sent to " + defName
+			return "sent to " + defName
 		}
 	}
-	a.statusMsg = msg
+	return msg
 }
 
 func (a *App) buildAgentPayload(ctx context.Context, kind sendPayloadKind, extraMsg string) (string, error) {

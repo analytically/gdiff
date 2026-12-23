@@ -47,21 +47,11 @@ func (a *App) rebaseRangeWithAgent(lo, hi int) {
 	sessions := agents.Discover(a.runCtx, a.opts.RepoDir)
 	var target agents.Session
 	found := false
-	defName, _ := defaultOmarchyAgentAndModel()
 	for _, s := range sessions {
 		if s.SameRepo && s.Provider == agents.ProviderAGY {
 			target = s
 			found = true
 			break
-		}
-	}
-	if !found && defName != "" {
-		for _, s := range sessions {
-			if strings.EqualFold(string(s.Provider), defName) && s.Provider == agents.ProviderAGY {
-				target = s
-				found = true
-				break
-			}
 		}
 	}
 	if !found {

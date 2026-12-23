@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/analytically/gdiff/core/theme"
@@ -23,6 +24,7 @@ type omarchyThemeChangedEvent struct {
 func (e *omarchyThemeChangedEvent) When() time.Time { return e.when }
 
 func tracksOmarchyTheme(id string) bool {
+	id = strings.TrimSpace(strings.ToLower(id))
 	return id == theme.OmarchyThemeID || id == theme.SystemThemeID
 }
 

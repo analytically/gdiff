@@ -195,6 +195,9 @@ func (a *App) cancelThemePreview() {
 	a.themePreviewActive = false
 	a.themePreviewOrig = ""
 	a.previewTheme(orig)
+	if tracksOmarchyTheme(orig) {
+		a.omarchyGen = theme.OmarchyGeneration()
+	}
 }
 
 func (a *App) syncPaletteThemePreview() {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/analytically/gdiff/agent/agents"
 	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/core/theme"
 	"github.com/gdamore/tcell/v2"
@@ -43,6 +44,10 @@ func TestTracksOmarchyTheme(t *testing.T) {
 	}{
 		{theme.OmarchyThemeID, true},
 		{theme.SystemThemeID, true},
+		{"Omarchy", true},
+		{"SYSTEM", true},
+		{" omarchy ", true},
+		{" System ", true},
 		{"github-dark-default", false},
 		{"tokyo-night", false},
 		{"", false},
@@ -293,5 +298,54 @@ func TestDefaultOmarchyAgentAndModel(t *testing.T) {
 	resetCache()
 	if n, m := defaultOmarchyAgentAndModel(); n != "claude" || m != "" {
 		t.Fatalf("expected (claude, ''), got (%q, %q)", n, m)
+	}
+}
+
+func TestCancelThemePreviewSyncsOmarchyGen(t *testing.T) {
+	stateHome := setupFakeOmarchyState(t, "base", "1", "#101018", "#e0e0e8")
+	app := New(changeset.Options{Source: changeset.SourceWorkingTree, Theme: theme.SystemThemeID})
+	app.omarchyGen = "1"
+	app.beginThemePreview()
+	app.previewTheme("github-light-default")
+
+	// Generation advances while user is previewing another theme.
+	if err := os.WriteFile(filepath.Join(stateHome, "omarchy", "current", "theme.generation"), []byte("99\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app.cancelThemePreview()
+	if app.omarchyGen != "99" {
+		t.Fatalf("expected cancelThemePreview to sync omarchyGen=99, got %q", app.omarchyGen)
+	}
+}
+
+func TestFormatAgentSendStatusChecksProviderNotSubstring(t *testing.T) {
+	resetCache := func() {
+		agentHintCacheMu.Lock()
+		agentHintCacheAt = time.Time{}
+		agentHintCacheName = ""
+		agentHintCacheMod = ""
+		agentHintCacheMu.Unlock()
+	}
+	resetCache()
+	t.Cleanup(resetCache)
+
+	cfgHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	agentFile := filepath.Join(cfgHome, "omarchy", "defaults", "agent")
+	if err := os.MkdirAll(filepath.Dir(agentFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agentFile, []byte("codex\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-Omarchy session whose message mentions "omarchy" must NOT be rewritten.
+	claudeMsg := "sent to claude session omarchy-dotfiles"
+	if got := formatAgentSendStatus(agents.Session{Provider: agents.ProviderClaude}, claudeMsg); got != claudeMsg {
+		t.Fatalf("expected non-Omarchy status unchanged, got %q", got)
+	}
+	// Omarchy provider rewrites to default agent name.
+	if got := formatAgentSendStatus(agents.Session{Provider: agents.ProviderOmarchy}, "sent to omarchy"); got != "sent to codex" {
+		t.Fatalf("expected Omarchy status rewritten to 'sent to codex', got %q", got)
 	}
 }
