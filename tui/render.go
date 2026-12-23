@@ -112,6 +112,9 @@ func (a *App) render() {
 	}
 	if promptH > 0 {
 		a.drawCommitPromptBar(w, h-1-promptH)
+		if a.commitPromptFocused {
+			a.drawPromptSlashPopup(w, h-1-promptH)
+		}
 	}
 	a.drawFooter(w, h-1)
 

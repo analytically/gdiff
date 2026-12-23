@@ -2604,24 +2604,113 @@ func (a *App) cyclePaneFocus() {
 }
 
 func (a *App) handleCommitPromptKey(ctx context.Context, ev *tcell.EventKey) bool {
+	items := a.promptSlashItems()
+	popupOpen := a.hasSelectableSlashItems(items)
+	a.ensurePromptCursorClamped()
 	switch ev.Key() {
-	case tcell.KeyEscape, tcell.KeyCtrlC:
+	case tcell.KeyEscape:
+		if popupOpen {
+			a.promptSlashDismissed = true
+			return false
+		}
+		a.commitPromptFocused = false
+		return false
+	case tcell.KeyCtrlC:
 		a.commitPromptFocused = false
 		return false
 	case tcell.KeyTab:
+		if popupOpen {
+			a.clampSlashIdx(items)
+			it := items[a.promptSlashIdx]
+			a.setPromptBuffer(it.insertText)
+			return false
+		}
 		a.cyclePaneFocus()
 		return false
+	case tcell.KeyUp:
+		if popupOpen {
+			a.stepSlashIdx(items, -1)
+			return false
+		}
+		a.stepPromptHistory(-1)
+		return false
+	case tcell.KeyDown:
+		if popupOpen {
+			a.stepSlashIdx(items, 1)
+			return false
+		}
+		a.stepPromptHistory(1)
+		return false
+	case tcell.KeyLeft, tcell.KeyCtrlB:
+		if a.promptCursor > 0 {
+			a.promptCursor--
+		}
+		return false
+	case tcell.KeyRight, tcell.KeyCtrlF:
+		if n := len([]rune(a.commitPromptBuf)); a.promptCursor < n {
+			a.promptCursor++
+		}
+		return false
+	case tcell.KeyHome, tcell.KeyCtrlA:
+		a.promptCursor = 0
+		return false
+	case tcell.KeyEnd, tcell.KeyCtrlE:
+		a.promptCursor = len([]rune(a.commitPromptBuf))
+		return false
+	case tcell.KeyCtrlW:
+		a.deletePrevWord()
+		return false
+	case tcell.KeyCtrlK:
+		r := []rune(a.commitPromptBuf)
+		a.commitPromptBuf = string(r[:a.promptCursor])
+		a.promptSlashDismissed = false
+		a.promptSlashIdx = 0
+		return false
 	case tcell.KeyCtrlU:
-		a.commitPromptBuf = ""
+		r := []rune(a.commitPromptBuf)
+		a.commitPromptBuf = string(r[a.promptCursor:])
+		a.promptCursor = 0
+		a.promptSlashDismissed = false
+		a.promptSlashIdx = 0
+		return false
+	case tcell.KeyDelete, tcell.KeyCtrlD:
+		r := []rune(a.commitPromptBuf)
+		if a.promptCursor < len(r) {
+			a.commitPromptBuf = string(append(r[:a.promptCursor], r[a.promptCursor+1:]...))
+			a.promptSlashDismissed = false
+			a.promptSlashIdx = 0
+		}
 		return false
 	case tcell.KeyBackspace, tcell.KeyBackspace2:
-		if len(a.commitPromptBuf) > 0 {
+		if a.promptCursor > 0 {
 			r := []rune(a.commitPromptBuf)
-			a.commitPromptBuf = string(r[:len(r)-1])
+			a.commitPromptBuf = string(append(r[:a.promptCursor-1], r[a.promptCursor:]...))
+			a.promptCursor--
+			a.promptSlashDismissed = false
+			a.promptSlashIdx = 0
 		}
 		return false
 	case tcell.KeyEnter:
-		msg := strings.TrimSpace(a.commitPromptBuf)
+		if popupOpen {
+			a.clampSlashIdx(items)
+			it := items[a.promptSlashIdx]
+			if it.isCmd && it.needsArg {
+				a.setPromptBuffer(it.insertText)
+				return false
+			}
+			// Execute exact selected item directly (command or arg).
+			if a.executePromptSlashCommand(ctx, it.insertText) {
+				return false
+			}
+		}
+		if a.executePromptSlashCommand(ctx, a.commitPromptBuf) {
+			return false
+		}
+		rawMsg := strings.TrimSpace(a.commitPromptBuf)
+		if rawMsg != "" {
+			a.recordPromptHistory(rawMsg)
+		}
+		msg := rawMsg
 		hasSel := false
 		if selCtx := a.selectedCodeContext(); selCtx != "" {
 			hasSel = true
@@ -2632,6 +2721,7 @@ func (a *App) handleCommitPromptKey(ctx context.Context, ev *tcell.EventKey) boo
 			}
 		}
 		a.commitPromptFocused = false
+		a.promptSlashDismissed = false
 		kind := sendKindCommit
 		if !a.showCommitsSidebar && a.opts.Source != changeset.SourceShow {
 			if msg != "" || hasSel {
@@ -2647,7 +2737,17 @@ func (a *App) handleCommitPromptKey(ctx context.Context, ev *tcell.EventKey) boo
 		}
 		return false
 	case tcell.KeyRune:
-		a.commitPromptBuf += string(ev.Rune())
+		r := []rune(a.commitPromptBuf)
+		ch := ev.Rune()
+		out := make([]rune, 0, len(r)+1)
+		out = append(out, r[:a.promptCursor]...)
+		out = append(out, ch)
+		out = append(out, r[a.promptCursor:]...)
+		a.commitPromptBuf = string(out)
+		a.promptCursor++
+		a.promptHistIdx = -1
+		a.promptSlashDismissed = false
+		a.promptSlashIdx = 0
 		return false
 	}
 	return false
@@ -2742,11 +2842,21 @@ func (a *App) drawCommitPromptBar(w, y int) {
 	fillRow(a.screen, innerStartX, y+1, rightX-innerStartX, rowSt)
 	cx := drawText(a.screen, innerStartX+1, y+1, rightX, "> ", rowSt.Foreground(a.theme.Accent).Bold(true))
 
-	// Right-side hint / selection pill.
+	// Right-side hint / selection pill / sticky AGY override chips.
 	agentName, agentModel := defaultOmarchyAgentAndModel()
+	if a.promptAGYOpts.Model != "" {
+		agentModel = a.promptAGYOpts.Model
+	}
 	target := agentName
 	if agentName != "" && agentModel != "" {
 		target = agentName + " (" + agentModel + ")"
+	}
+	if agyChips := a.promptAGYHintSuffix(); agyChips != "" {
+		if target != "" {
+			target += " · " + agyChips
+		} else {
+			target = agyChips
+		}
 	}
 	suffix := "c"
 	if a.commitPromptFocused {
@@ -2767,7 +2877,11 @@ func (a *App) drawCommitPromptBar(w, y int) {
 	textMax := rightX - 2
 	if textMax-cx <= hintW+12 && agentName != "" && agentModel != "" {
 		// Drop model name first when the right-hand prompt bar is narrow.
-		hint = "Enter: " + agentName + " · " + suffix
+		shortTarget := agentName
+		if agyChips := a.promptAGYHintSuffix(); agyChips != "" {
+			shortTarget += " · " + agyChips
+		}
+		hint = "Enter: " + shortTarget + " · " + suffix
 		if a.sel.active {
 			hint = "+ sel · " + hint
 		}
@@ -2778,23 +2892,38 @@ func (a *App) drawCommitPromptBar(w, y int) {
 		textMax = rightX - 2 - hintW
 	}
 
-	if a.commitPromptBuf == "" {
+	runes := []rune(a.commitPromptBuf)
+	cur := a.promptCursor
+	if cur < 0 {
+		cur = 0
+	} else if cur > len(runes) {
+		cur = len(runes)
+	}
+	if len(runes) == 0 {
 		if a.commitPromptFocused {
 			a.screen.Put(cx, y+1, "█", rowSt.Foreground(a.theme.Accent).Blink(true))
 		}
 		return
 	}
-	// Show the trailing visible slice when the comment overflows the bar width.
-	avail := textMax - cx - 1
-	shown := a.commitPromptBuf
-	if avail > 1 {
-		runes := []rune(shown)
-		if len(runes) > avail {
-			shown = string(runes[len(runes)-avail:])
-		}
+	// Keep cursor strictly visible inside the horizontal input viewport.
+	avail := max(1, textMax-cx-1)
+	winStart := 0
+	if cur >= avail {
+		winStart = cur - avail + 1
 	}
-	endX := drawText(a.screen, cx, y+1, textMax, shown, rowSt)
-	if a.commitPromptFocused && endX < textMax {
-		a.screen.Put(endX, y+1, "█", rowSt.Foreground(a.theme.Accent).Blink(true))
+	winEnd := min(len(runes), winStart+avail)
+	shown := string(runes[winStart:winEnd])
+	drawText(a.screen, cx, y+1, textMax, shown, rowSt)
+	if a.commitPromptFocused {
+		curX := cx + textDisplayWidth(string(runes[winStart:cur]))
+		if curX < textMax {
+			if cur < len(runes) {
+				// Inverse cell over the rune under the cursor.
+				curSt := tcell.StyleDefault.Background(a.theme.Accent).Foreground(barBG)
+				a.screen.Put(curX, y+1, string(runes[cur]), curSt)
+			} else {
+				a.screen.Put(curX, y+1, "█", rowSt.Foreground(a.theme.Accent).Blink(true))
+			}
+		}
 	}
 }

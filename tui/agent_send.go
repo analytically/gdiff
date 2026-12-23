@@ -274,10 +274,24 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 	a.showAgentPicker = false
 	sendOpts := a.agentSendOpts
 	a.agentSendOpts = agents.SendOptions{}
+	if sendOpts == (agents.SendOptions{}) {
+		sendOpts = a.promptAGYOpts
+	}
+	if target.Provider == agents.ProviderAGY && a.promptAGYFresh {
+		target.ID = ""
+		a.promptAGYFresh = false
+	}
 	if target.Provider == agents.ProviderAGY && a.screen != nil && a.runCtx != nil {
 		title := string(target.Provider)
+		var metaParts []string
 		if sendOpts.Effort != "" {
-			title += " (" + sendOpts.Effort + ")"
+			metaParts = append(metaParts, sendOpts.Effort)
+		}
+		if sendOpts.Mode != "" {
+			metaParts = append(metaParts, sendOpts.Mode)
+		}
+		if len(metaParts) > 0 {
+			title += " (" + strings.Join(metaParts, ", ") + ")"
 		}
 		anchor := a.captureAgentRespAnchor()
 		anchored := anchor.filePath != ""
@@ -312,6 +326,7 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 			a.syncInlineAgentLayout(a.diffPaneWidth())
 		}
 		a.commitPromptBuf = ""
+		a.promptCursor = 0
 		a.commitPromptFocused = false
 		a.clearSelection()
 		a.statusMsg = "asking " + string(target.Provider) + "…"
@@ -347,6 +362,7 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 		return
 	}
 	a.commitPromptBuf = ""
+	a.promptCursor = 0
 	a.commitPromptFocused = false
 	a.clearSelection()
 	a.statusMsg = formatAgentSendStatus(target, msg)

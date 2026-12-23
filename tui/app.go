@@ -311,6 +311,21 @@ type App struct {
 	commitLoadSeq           uint64
 	commitPromptBuf         string
 	commitPromptFocused     bool
+	promptCursor            int
+	promptHistory           []string
+	promptHistIdx           int
+	promptHistDraft         string
+	promptSlashIdx          int
+	promptSlashDismissed    bool
+	promptSlashBox          [4]int
+	promptAGYOpts           agents.SendOptions
+	promptAGYFresh          bool
+	promptModelsCache       []string
+	promptModelsLoaded      bool
+	promptModelsLoading     bool
+	promptAgentsCache       []string
+	promptAgentsLoaded      bool
+	promptAgentsLoading     bool
 	commitCardCache         map[string]cachedCommitCard
 	commitCardCacheW        int
 	commitHdrCacheHash      string
@@ -392,6 +407,7 @@ func New(opts changeset.Options) *App {
 		showSidebar:        opts.ShowSidebar,
 		showMoved:          opts.ShowMoved,
 		commitsRangeAnchor: -1,
+		promptHistIdx:      -1,
 		modelVerbosity:     config.LoadPreferences().ModelVerbosity,
 		layout:             layoutIndex{fileGap: opts.FileGap, hunkGap: opts.HunkGap, smart: opts.Mode == changeset.ModeSmart},
 		pathIndex:          make(map[string]int),
@@ -769,6 +785,10 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 				if a.agentRespAnchored {
 					a.syncInlineAgentLayout(a.diffPaneWidth())
 				}
+				dirty = true
+
+			case *agySubcmdEvent:
+				a.handleAGYSubcmdEvent(e)
 				dirty = true
 
 			case *omarchyThemeChangedEvent:
@@ -1619,6 +1639,7 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 	}
 
 	if a.commitPromptFocused {
+		a.ensurePromptCursorClamped()
 		return a.handleCommitPromptKey(ctx, ev)
 	}
 
@@ -2844,12 +2865,21 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		}
 		if btns&tcell.Button1 != 0 && mx >= promptStartX && my >= promptTop && my < a.height-1 {
 			a.commitPromptFocused = true
+			a.ensurePromptCursorClamped()
 			a.inputMode = inputNone
 			a.inputBuf = ""
 			a.activeMenu = menuNone
 			return
 		}
+		if a.commitPromptFocused && (btns&(tcell.WheelUp|tcell.WheelDown) != 0) {
+			if a.handlePromptSlashMouse(a.runCtx, mx, my, btns) {
+				return
+			}
+		}
 		if btns&tcell.Button1 != 0 && my < promptTop && a.commitPromptFocused {
+			if a.handlePromptSlashMouse(a.runCtx, mx, my, btns) {
+				return
+			}
 			a.commitPromptFocused = false
 		}
 	}

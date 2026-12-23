@@ -129,6 +129,29 @@ func TestBuildSendCommandWithOptions(t *testing.T) {
 	if !reflect.DeepEqual(freshArgv, wantFresh) {
 		t.Fatalf("fresh got %v, want %v", freshArgv, wantFresh)
 	}
+
+	// Mode, agent, and sandbox flags are passed through cleanly (leading-dash values rejected).
+	fullArgv, fullCap, err := BuildSendCommandWithOptions(Session{Provider: ProviderAGY, ID: "a-2"}, "review", SendOptions{
+		Model:   "Gemini Helium (High)",
+		Effort:  "xhigh",
+		Mode:    "plan",
+		Agent:   "reviewer",
+		Sandbox: true,
+	})
+	if err != nil || !fullCap {
+		t.Fatalf("unexpected error on full options: cap=%v err=%v", fullCap, err)
+	}
+	wantFull := []string{"agy", "--conversation", "a-2", "--model", "Gemini Helium (High)", "--effort", "xhigh", "--mode", "plan", "--agent", "reviewer", "--sandbox", "--prompt", "review"}
+	if !reflect.DeepEqual(fullArgv, wantFull) {
+		t.Fatalf("full got %v, want %v", fullArgv, wantFull)
+	}
+	dashArgv, _, err := BuildSendCommandWithOptions(Session{Provider: ProviderAGY}, "hi", SendOptions{Mode: "--bad", Agent: "-evil"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !reflect.DeepEqual(dashArgv, []string{"agy", "--prompt", "hi"}) {
+		t.Fatalf("expected leading-dash mode/agent ignored, got %v", dashArgv)
+	}
 }
 
 func TestWalkJSONLDiscoversNewestPast100OldFilesAndUTF8Truncation(t *testing.T) {

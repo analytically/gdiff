@@ -460,10 +460,43 @@ func BuildSendCommand(target Session, payload string) ([]string, bool, error) {
 	}
 }
 
-// SendOptions supplies optional model/effort overrides for providers that accept them.
+// SendOptions supplies optional model/effort/mode/agent/sandbox overrides for providers that accept them.
 type SendOptions struct {
-	Model  string
-	Effort string
+	Model   string
+	Effort  string
+	Mode    string
+	Agent   string
+	Sandbox bool
+}
+
+// ValidAGYEfforts lists the reasoning effort values accepted by `agy --effort`.
+var ValidAGYEfforts = []string{"none", "low", "medium", "high", "xhigh", "max"}
+
+// ValidAGYModes lists the execution mode values accepted by `agy --mode`.
+var ValidAGYModes = []string{"accept-edits", "auto", "plan"}
+
+// RunAGYSubcommand executes a read-only `agy` subcommand (such as "usage", "models", or "agents").
+func RunAGYSubcommand(ctx context.Context, cwd string, args ...string) (string, error) {
+	bin, err := exec.LookPath("agy")
+	if err != nil {
+		return "", fmt.Errorf("agy not found on PATH")
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
+	if isExistingDir(cwd) {
+		cmd.Dir = cwd
+	}
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	err = cmd.Run()
+	text := strings.TrimSpace(out.String())
+	if err != nil {
+		if text != "" {
+			return text, fmt.Errorf("agy %s: %w", strings.Join(args, " "), err)
+		}
+		return "", fmt.Errorf("agy %s: %w", strings.Join(args, " "), err)
+	}
+	return text, nil
 }
 
 // BuildSendCommandWithOptions returns the argv, whether stdout/stderr should be
@@ -485,6 +518,15 @@ func BuildSendCommandWithOptions(target Session, payload string, opts SendOption
 		}
 		if ef := strings.TrimSpace(opts.Effort); ef != "" && !strings.HasPrefix(ef, "-") {
 			argv = append(argv, "--effort", ef)
+		}
+		if md := strings.TrimSpace(opts.Mode); md != "" && !strings.HasPrefix(md, "-") {
+			argv = append(argv, "--mode", md)
+		}
+		if ag := strings.TrimSpace(opts.Agent); ag != "" && !strings.HasPrefix(ag, "-") {
+			argv = append(argv, "--agent", ag)
+		}
+		if opts.Sandbox {
+			argv = append(argv, "--sandbox")
 		}
 		argv = append(argv, "--prompt", payload)
 		return argv, true, nil
