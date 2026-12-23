@@ -592,13 +592,14 @@ func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 		closeX := cx + cardW - 5
 		limitX := cx + cardW - 2
 		if closeX > cx+6 {
-			sx := drawText(a.screen, closeX, y, cx+cardW-1, " ✕ ", bg.Foreground(a.theme.Muted))
+			closeSt := tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.FooterFG)
+			sx := drawText(a.screen, closeX, y, cx+cardW-1, " × ", closeSt)
 			a.agentRespBtns = append(a.agentRespBtns, agentRespBtnHit{
 				y: y, startX: closeX, endX: sx, key: 'q', cardID: card.ID, action: "delete",
 			})
 			limitX = closeX - 1
 		}
-		label := " ▸ ✦ "
+		label := " ▸ "
 		if extractedTitle != "" {
 			label += extractedTitle
 		} else {
@@ -636,8 +637,8 @@ func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 		closeX := cx + cardW - 5
 		limitX := cx + cardW - 2
 		if closeX > cx+6 {
-			lbl := " ✕ "
-			sx := drawText(a.screen, closeX, y, cx+cardW-1, lbl, bg.Foreground(a.theme.Muted))
+			closeSt := tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.FooterFG)
+			sx := drawText(a.screen, closeX, y, cx+cardW-1, " × ", closeSt)
 			delAction := ""
 			cid := ""
 			if card != nil {
@@ -654,19 +655,19 @@ func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 			})
 			limitX = closeX - 1
 		}
-		caret := ""
+		prefix := " ✦ "
 		if card != nil {
-			caret = "▾ "
+			prefix = " ▾ "
 		}
 		if extractedTitle != "" && !loading {
-			hx := drawTextEllipRight(a.screen, cx+2, y, limitX, " "+caret+"✦ "+extractedTitle, accentSt)
+			hx := drawTextEllipRight(a.screen, cx+2, y, limitX, prefix+extractedTitle, accentSt)
 			if limitX-hx > textDisplayWidth(meta)+4 {
 				drawTextEllipRight(a.screen, hx, y, limitX, " · "+meta+" ", bg.Foreground(a.theme.Muted))
 			} else {
 				drawText(a.screen, hx, y, limitX, " ", accentSt)
 			}
 		} else {
-			header := " " + caret + "✦ " + meta + " "
+			header := prefix + meta + " "
 			if loading {
 				header = " ✦ " + meta + " · thinking… "
 			}
@@ -696,20 +697,30 @@ func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 			btns = []btnSpec{{'q', "", " Cancel "}}
 		} else if card != nil {
 			btns = []btnSpec{
-				{'d', "deeper", " Deeper "},
-				{'a', "add", " Add to source "},
+				{'d', "deeper", " Dig deeper "},
+				{'a', "add", " Add comment "},
 				{'y', "copy", " Copy "},
 				{'t', "toggle", " Collapse "},
 			}
 		} else {
 			btns = []btnSpec{
-				{'d', "", " Deeper "},
-				{'a', "", " Add to source "},
+				{'d', "", " Dig deeper "},
+				{'a', "", " Add comment "},
 				{'y', "", " Copy "},
 				{'q', "", " Close "},
 			}
 		}
-		bx := cx + 2
+		totalBtnW := 0
+		for i, b := range btns {
+			if i > 0 {
+				totalBtnW++
+			}
+			totalBtnW += textDisplayWidth(b.label)
+		}
+		bx := cx + cardW - 2 - totalBtnW
+		if bx < cx+2 {
+			bx = cx + 2
+		}
 		cid := ""
 		if card != nil {
 			cid = card.ID
@@ -855,16 +866,26 @@ func (a *App) drawAgentResponseOverlay(w, h int) {
 
 	// Bottom clickable action bar.
 	barY := by + boxH - 2
-	cx := bx + 2
 	btnSt := tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.HeaderFG)
 	btns := []struct {
 		key   rune
 		label string
 	}{
-		{'d', " d Deeper "},
-		{'a', " a Add to source "},
+		{'d', " d Dig deeper "},
+		{'a', " a Add comment "},
 		{'y', " y Copy "},
 		{'q', " Esc Close "},
+	}
+	totalBtnW := 0
+	for i, b := range btns {
+		if i > 0 {
+			totalBtnW += 2
+		}
+		totalBtnW += textDisplayWidth(b.label)
+	}
+	cx := bx + boxW - 2 - totalBtnW
+	if cx < bx+2 {
+		cx = bx + 2
 	}
 	for i, b := range btns {
 		if i > 0 {

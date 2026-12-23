@@ -31,7 +31,7 @@ func TestAgentResponseOverlayRendersMarkdownAndActionButtons(t *testing.T) {
 	if !strings.Contains(frame, "Summary") || strings.Contains(frame, "`renderMarkdownStream`") {
 		t.Fatalf("expected markdown rendered without raw backticks:\n%s", frame)
 	}
-	for _, want := range []string{"d Deeper", "a Add to source", "y Copy", "Esc Close"} {
+	for _, want := range []string{"d Dig deeper", "a Add comment", "y Copy", "Esc Close"} {
 		if !strings.Contains(frame, want) {
 			t.Fatalf("expected action button %q in overlay:\n%s", want, frame)
 		}
@@ -430,7 +430,7 @@ func TestPersistedAgentCardsAlwaysShowAndCollapse(t *testing.T) {
 	app2.togglePersistedAgentCard(id1)
 	app2.render()
 	collapsed := readSimScreen(sim, 110, 26)
-	if strings.Contains(collapsed, "Body one.") || !strings.Contains(collapsed, "▸ ✦ First card") || !strings.Contains(collapsed, "Body two.") {
+	if strings.Contains(collapsed, "Body one.") || !strings.Contains(collapsed, "▸ First card") || strings.Contains(collapsed, "▸ ✦") || !strings.Contains(collapsed, "Body two.") {
 		t.Fatalf("expected first card collapsed and second expanded:\n%s", collapsed)
 	}
 	if !app2.persistedCardByID(id1).Collapsed {
