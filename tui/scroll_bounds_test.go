@@ -126,3 +126,55 @@ func TestScrollBoundsAndClamps(t *testing.T) {
 		t.Fatalf("expected agentRespScroll clamped <= %d, got %d", app.maxAgentRespOverlayScroll(), app.agentRespScroll)
 	}
 }
+
+func TestScrollBoundsPass2(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(100, 24)
+
+	app := New(changeset.Options{Mode: changeset.ModeUnified, ShowSidebar: false, HunkHeaders: true, Theme: "github-dark-default"})
+	app.screen = sim
+	app.width, app.height = 100, 24
+	e := changeset.FileEntry{Index: 0, Path: "a.go", Status: changeset.StatusModified, Added: 4}
+	patch := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1,1 +1,5 @@\n line1\n+line2\n+line3\n+line4\n+target\n"
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, diff.ParseSingleFile([]byte(patch), e))
+	app.slots[0].inlineBlocks = []inlineAgentBlock{
+		{active: true, hunkIdx: 0, lineIdx: 1, height: 5, cardID: "c1"},
+	}
+	app.layout.rebuild(app.slots, false, true)
+
+	// 1. resolveHunkAndOffsetForLine includes the 5-row inline card sitting above line 5 ("target").
+	hi, off, ok := app.resolveHunkAndOffsetForLine(&app.slots[0], "new", 5)
+	if !ok || hi != 0 {
+		t.Fatalf("expected line 5 found in hunk 0, got hi=%d ok=%v", hi, ok)
+	}
+	// base = hunkOffset(1) + hunkHeader(1) + lineIdx(4) + inlineCardHeight(5) = 11.
+	wantOff := app.slots[0].hunkOffsets[0] + 1 + 4 + 5
+	if off != wantOff {
+		t.Fatalf("expected offset %d including inline card height, got %d", wantOff, off)
+	}
+
+	// 2. jumpSearch stops in-flight momentum (zeroes velocity & snaps scrollTarget) without pulling away.
+	app.scrollVel = 24
+	app.scrollTarget = 999
+	app.searchQuery = "target"
+	app.jumpSearch(1)
+	if app.scrollVel != 0 || app.scrollTarget != float64(app.scrollY) {
+		t.Fatalf("expected jumpSearch to stop momentum, got vel=%v target=%v scrollY=%d", app.scrollVel, app.scrollTarget, app.scrollY)
+	}
+
+	// 3. peekScrollX clamps against longest line in peekLines.
+	app.peekOpen = true
+	app.peekLines = []string{"short line"}
+	app.peekScrollX = 0
+	for i := 0; i < 40; i++ {
+		app.handlePeekKey(tcell.NewEventKey(tcell.KeyRune, 'l', tcell.ModNone))
+	}
+	if app.peekScrollX > 10 {
+		t.Fatalf("expected peekScrollX clamped on short line, got %d", app.peekScrollX)
+	}
+}

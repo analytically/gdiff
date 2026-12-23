@@ -266,6 +266,7 @@ func (a *App) jumpToSearchMatch() {
 			}
 		}
 		a.scrollY = targetRow
+		a.stopMomentum()
 		a.syncSidebarToActive()
 		a.statusMsg = fmt.Sprintf("%s:%d", m.File, m.Line)
 		return

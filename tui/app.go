@@ -2731,7 +2731,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 						a.scrollbarLastY = my
 					}
 				} else {
-					_, thumbH, _ := scrollbarMetrics(bodyH, total, a.scrollY)
+					_, thumbH, _ := scrollbarMetricsWithMax(bodyH, total, a.scrollY, maxScr)
 					maxScroll := maxScr
 					travel := max(1, bodyH-thumbH)
 					targetPos := (my - a.diffTopY()) - a.scrollbarGrabOffset
@@ -2814,8 +2814,8 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	if btns&tcell.Button1 != 0 && mx == sbX && my >= diffTop && my < diffEnd && maxScr > 0 && bodyH > 2 {
 		a.commitPromptFocused = false
 		a.stopMomentum()
-		_, thumbH, _ := scrollbarMetrics(bodyH, total, a.scrollY)
-		maxScroll := a.maxDiffScroll(bodyH)
+		_, thumbH, _ := scrollbarMetricsWithMax(bodyH, total, a.scrollY, maxScr)
+		maxScroll := maxScr
 		clampedY := min(max(0, a.scrollY), maxScroll)
 		thumbPos := 0
 		if maxScroll > 0 && bodyH > thumbH {
@@ -3361,6 +3361,11 @@ func (a *App) resolveHunkAndOffsetForLine(slot *fileSlot, side string, line int)
 					if a.opts.HunkHeaders && !hunkHasInlineGap(slot, hi) {
 						base++
 					}
+					for _, b := range slot.effectiveInlineBlocks() {
+						if b.active && b.hunkIdx == hi && b.height > 0 && b.lineIdx < li {
+							base += b.height
+						}
+					}
 					return hi, base, true
 				}
 			}
@@ -3416,22 +3421,26 @@ func (a *App) jumpNote(delta int) {
 		for _, t := range targets {
 			if t > curRow {
 				a.scrollY = hdrH + t
+				a.stopMomentum()
 				a.syncSidebarToActive()
 				return
 			}
 		}
 		a.scrollY = hdrH + targets[0]
+		a.stopMomentum()
 		a.syncSidebarToActive()
 		return
 	}
 	for i := len(targets) - 1; i >= 0; i-- {
 		if targets[i] < curRow {
 			a.scrollY = hdrH + targets[i]
+			a.stopMomentum()
 			a.syncSidebarToActive()
 			return
 		}
 	}
 	a.scrollY = hdrH + targets[len(targets)-1]
+	a.stopMomentum()
 	a.syncSidebarToActive()
 }
 
@@ -3468,6 +3477,7 @@ func (a *App) jumpSearch(dir int) {
 		}
 		if matched {
 			a.scrollY = hdrH + row
+			a.stopMomentum()
 			a.syncSidebarToActive()
 			a.statusMsg = fmt.Sprintf("match: %s", a.searchQuery)
 			return

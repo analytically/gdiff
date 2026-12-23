@@ -181,9 +181,23 @@ func (a *App) openPeekInEditor() {
 	}
 }
 
+func (a *App) maxPeekScrollX() int {
+	longest := 0
+	for _, ln := range a.peekLines {
+		if lw := textDisplayWidth(ln); lw > longest {
+			longest = lw
+		}
+	}
+	if longest <= 4 {
+		return 0
+	}
+	return longest - 4
+}
+
 func (a *App) handlePeekKey(ev *tcell.EventKey) bool {
 	vis := max(5, a.height-8)
 	maxScr := max(0, len(a.peekLines)-vis)
+	maxScrX := a.maxPeekScrollX()
 	switch ev.Key() {
 	case tcell.KeyEscape, tcell.KeyCtrlC:
 		a.closeFilePeek()
@@ -232,6 +246,12 @@ func (a *App) handlePeekKey(ev *tcell.EventKey) bool {
 	}
 	if a.peekScroll > maxScr {
 		a.peekScroll = maxScr
+	}
+	if a.peekScrollX < 0 {
+		a.peekScrollX = 0
+	}
+	if a.peekScrollX > maxScrX {
+		a.peekScrollX = maxScrX
 	}
 	return false
 }
