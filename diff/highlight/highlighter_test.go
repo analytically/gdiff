@@ -371,3 +371,50 @@ func TestPythonTripleQuotesAndShebang(t *testing.T) {
 		}
 	}
 }
+
+func TestChromaPaletteRemapAndMoreAliases(t *testing.T) {
+	h := New("github-dark")
+	pal := Palette{
+		FG:      tcell.NewRGBColor(0xf0, 0xf6, 0xfc),
+		Muted:   tcell.NewRGBColor(0x91, 0x98, 0xa1),
+		Accent:  tcell.NewRGBColor(0x44, 0x93, 0xf8),
+		Keyword: tcell.NewRGBColor(0xff, 0x7b, 0x72),
+		Type:    tcell.NewRGBColor(0xff, 0xa6, 0x57),
+		Func:    tcell.NewRGBColor(0xd2, 0xa8, 0xff),
+		String:  tcell.NewRGBColor(0xa5, 0xd6, 0xff),
+		Number:  tcell.NewRGBColor(0x79, 0xc0, 0xff),
+		Warning: tcell.NewRGBColor(0xd2, 0xa8, 0xff),
+		Error:   tcell.NewRGBColor(0xf8, 0x51, 0x49),
+		Comment: tcell.NewRGBColor(0x91, 0x98, 0xa1),
+	}
+	h.SetPalette(pal)
+
+	// Chroma Lua number '0' and comment '-- note' must remap to pal.Number and pal.Comment.
+	luaLine := "local x = 0 -- note"
+	gotNum, gotCmt := false, false
+	for _, sp := range h.Line("init.lua", luaLine) {
+		tok := luaLine[sp.Start:sp.End]
+		if tok == "0" && sp.FG == pal.Number {
+			gotNum = true
+		}
+		if tok == "-- note" && sp.FG == pal.Comment {
+			gotCmt = true
+		}
+	}
+	if !gotNum || !gotCmt {
+		t.Fatalf("expected Lua number->pal.Number (%v) and comment->pal.Comment (%v), got %+v", gotNum, gotCmt, h.Line("init.lua", luaLine))
+	}
+
+	// Extra aliases discovered in jq/fzf/hcl/lazy.nvim/sinatra audit.
+	for _, tc := range []struct{ file, line string }{
+		{"tpl.j2", `<div class="a">hi</div>`},
+		{"config.ru", `run MyApp`},
+		{".gitmodules", `[submodule "a"]`},
+		{".styluaignore", `# skip vendor`},
+		{"main.wxs", `<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi" />`},
+	} {
+		if spans := h.Line(tc.file, tc.line); len(spans) == 0 {
+			t.Fatalf("expected non-empty spans for %s (%q)", tc.file, tc.line)
+		}
+	}
+}

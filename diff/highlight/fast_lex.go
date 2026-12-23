@@ -45,7 +45,7 @@ func detectFastLang(ext string) fastLang {
 		return langAsm
 	case ".ptx", ".sass":
 		return langPTX
-	case ".gitignore", ".ignore", ".gitattributes", ".dockerignore", ".eslintignore", ".prettierignore", ".hgignore":
+	case ".gitignore", ".ignore", ".gitattributes", ".dockerignore", ".eslintignore", ".prettierignore", ".styluaignore", ".hgignore":
 		return langIgnore
 	default:
 		return langNone

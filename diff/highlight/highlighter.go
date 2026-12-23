@@ -134,6 +134,7 @@ func (h *Highlighter) SetItalicComments(enabled bool) {
 	h.italicComments = enabled
 	h.rebuildCachedPalette()
 	h.cache = make(map[string]*fileCache)
+	h.colorMap = make(map[chroma.TokenType]tcell.Color)
 	h.order = nil
 }
 
@@ -145,6 +146,7 @@ func (h *Highlighter) SetPalette(p Palette) {
 	h.hasPal = true
 	h.rebuildCachedPalette()
 	h.cache = make(map[string]*fileCache)
+	h.colorMap = make(map[chroma.TokenType]tcell.Color)
 	h.order = nil
 }
 
@@ -463,8 +465,14 @@ func chromaMatchAlias(ext string) string {
 		return "file.py"
 	case ".less":
 		return "file.css"
-	case ".jinja2":
+	case ".jinja2", ".j2":
 		return "file.html"
+	case ".ru":
+		return "file.rb"
+	case ".gitmodules":
+		return "file.ini"
+	case ".wxs":
+		return "file.xml"
 	default:
 		return ""
 	}
@@ -482,8 +490,25 @@ func (h *Highlighter) resolveStyle(tt chroma.TokenType) (tcell.Color, bool, bool
 		return c, bold, italic, underline
 	}
 	col := tcell.ColorDefault
-	if entry.Colour.IsSet() {
+	if h.hasPal {
+		switch {
+		case tt.InCategory(chroma.Comment) && h.palette.Comment != 0:
+			col = h.palette.Comment
+		case tt.InCategory(chroma.LiteralNumber) && h.palette.Number != 0:
+			col = h.palette.Number
+		case tt.InCategory(chroma.LiteralString) && h.palette.String != 0:
+			col = h.palette.String
+		case tt.InCategory(chroma.Keyword) && h.palette.Keyword != 0:
+			col = h.palette.Keyword
+		case tt == chroma.Text && h.palette.FG != 0:
+			col = h.palette.FG
+		}
+	}
+	if col == tcell.ColorDefault && entry.Colour.IsSet() {
 		col = tcell.NewRGBColor(int32(entry.Colour.Red()), int32(entry.Colour.Green()), int32(entry.Colour.Blue()))
+		if h.hasPal && col == tcell.NewRGBColor(0xe6, 0xed, 0xf3) && h.palette.FG != 0 {
+			col = h.palette.FG
+		}
 	}
 	h.colorMap[tt] = col
 	return col, bold, italic, underline
