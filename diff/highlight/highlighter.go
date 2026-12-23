@@ -28,7 +28,24 @@ const (
 	StateRawString
 	StatePyTripleDouble
 	StatePyTripleSingle
+	StateElixirRawTripleDouble
+	StateElixirRawTripleSingle
 )
+
+func elixirTripleStateParams(in LexState) (quote byte, raw bool, ok bool) {
+	switch in {
+	case StatePyTripleDouble:
+		return '"', false, true
+	case StatePyTripleSingle:
+		return '\'', false, true
+	case StateElixirRawTripleDouble:
+		return '"', true, true
+	case StateElixirRawTripleSingle:
+		return '\'', true, true
+	default:
+		return 0, false, false
+	}
+}
 
 // DetectLangByShebang maps a '#!' first line to a synthetic filename so
 // extensionless scripts get syntax highlighting (matching GitHub's behavior).
@@ -220,7 +237,7 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 		} else {
 			i = idx + 1
 		}
-	} else if hasTriple && (in == StatePyTripleDouble || in == StatePyTripleSingle) {
+	} else if isPy && (in == StatePyTripleDouble || in == StatePyTripleSingle) {
 		q := byte('"')
 		if in == StatePyTripleSingle {
 			q = '\''
@@ -230,6 +247,14 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 			return in
 		}
 		i = end
+	} else if isElixir {
+		if q, raw, ok := elixirTripleStateParams(in); ok {
+			end, closed := scanTripleQuote(text, 0, q, raw)
+			if !closed {
+				return in
+			}
+			i = end
+		}
 	}
 	out := StateNormal
 	for i < n {
@@ -252,8 +277,15 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 			return StateBlockComment
 		}
 		if hasTriple && (ch == '"' || ch == '\'') && i+2 < n && text[i+1] == ch && text[i+2] == ch && !(isElixir && i > 0 && text[i-1] == '?') {
-			end, closed := scanPyTripleQuote(text, i+3, ch)
+			raw := isElixir && isRawElixirHeredoc(text, i)
+			end, closed := scanTripleQuote(text, i+3, ch, raw)
 			if !closed {
+				if raw {
+					if ch == '"' {
+						return StateElixirRawTripleDouble
+					}
+					return StateElixirRawTripleSingle
+				}
 				if ch == '"' {
 					return StatePyTripleDouble
 				}
@@ -333,28 +365,32 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 			return highlightCLineState(text, h.effectivePalette(), in)
 		case fastL == langJS || fastL == langRust || fastL == langPy:
 			return highlightFastLineState(fastL, text, h.effectivePalette(), in)
-		case isElixir && (in == StatePyTripleDouble || in == StatePyTripleSingle):
-			q := byte('"')
-			if in == StatePyTripleSingle {
-				q = '\''
+		case isElixir:
+			if q, raw, ok := elixirTripleStateParams(in); ok {
+				end, closed := scanTripleQuote(text, 0, q, raw)
+				head := Span{Start: 0, End: end, FG: h.effectivePalette().String}
+				if !closed {
+					return []Span{head}, in
+				}
+				if end >= len(text) {
+					return []Span{head}, StateNormal
+				}
+				restSpans, out := h.chromaLineStateLocked(filePath, ext, text[end:], true)
+				combined := make([]Span, 0, 1+len(restSpans))
+				startIdx := 0
+				if len(restSpans) > 0 && restSpans[0].Start == 0 && restSpans[0].FG == head.FG &&
+					!restSpans[0].Bold && !restSpans[0].Italic && !restSpans[0].Underline {
+					head.End = end + restSpans[0].End
+					startIdx = 1
+				}
+				combined = append(combined, head)
+				for _, sp := range restSpans[startIdx:] {
+					sp.Start += end
+					sp.End += end
+					combined = append(combined, sp)
+				}
+				return combined, out
 			}
-			end, closed := scanPyTripleQuote(text, 0, q)
-			head := Span{Start: 0, End: end, FG: h.effectivePalette().String}
-			if !closed {
-				return []Span{head}, in
-			}
-			if end >= len(text) {
-				return []Span{head}, StateNormal
-			}
-			restSpans, out := h.chromaLineStateLocked(filePath, ext, text[end:], true)
-			combined := make([]Span, 0, 1+len(restSpans))
-			combined = append(combined, head)
-			for _, sp := range restSpans {
-				sp.Start += end
-				sp.End += end
-				combined = append(combined, sp)
-			}
-			return combined, out
 		}
 	}
 	// Fast path for Markdown, Go, and common repo languages: skip Chroma XML/regexp2 completely.
@@ -556,6 +592,8 @@ func (h *Highlighter) resolveStyle(tt chroma.TokenType) (tcell.Color, bool, bool
 			col = h.palette.Number
 		case tt.InSubCategory(chroma.LiteralString) && h.palette.String != 0:
 			col = h.palette.String
+		case tt == chroma.KeywordType && h.palette.Type != 0:
+			col = h.palette.Type
 		case tt.InCategory(chroma.Keyword) && h.palette.Keyword != 0:
 			col = h.palette.Keyword
 		case tt == chroma.NameClass && h.palette.Type != 0:

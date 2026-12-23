@@ -444,6 +444,23 @@ func scanPyTripleQuote(text string, start int, quote byte) (end int, closed bool
 	return n, false
 }
 
+func scanTripleQuote(text string, start int, quote byte, raw bool) (end int, closed bool) {
+	if !raw {
+		return scanPyTripleQuote(text, start, quote)
+	}
+	n := len(text)
+	for j := start; j+2 < n; j++ {
+		if text[j] == quote && text[j+1] == quote && text[j+2] == quote {
+			return j + 3, true
+		}
+	}
+	return n, false
+}
+
+func isRawElixirHeredoc(text string, i int) bool {
+	return i >= 2 && text[i-2] == '~' && text[i-1] >= 'A' && text[i-1] <= 'Z' && (i == 2 || !isFastIdentPart(text[i-3]))
+}
+
 func fastKeywordSet(lang fastLang) map[string]bool {
 	switch lang {
 	case langJS:

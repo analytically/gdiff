@@ -542,4 +542,53 @@ func TestElixirHeredocsAndChromaTypeNamespaceRemap(t *testing.T) {
 			t.Fatalf("%s: token %q not found in spans for %q", tc.file, tc.wantTok, tc.line)
 		}
 	}
+
+	// 4. Raw Elixir sigil heredocs (~S""", ~C''') treat backslashes literally so \""" closes.
+	rawOpen := `  @doc ~S"""`
+	_, rSt1 := h.LineState("lib/raw.ex", rawOpen, StateNormal)
+	if rSt1 == StateNormal {
+		t.Fatalf("expected ~S\"\"\" opener to enter heredoc state")
+	}
+	rawClose := `  path\"""`
+	rSp2, rSt2 := h.LineState("lib/raw.ex", rawClose, rSt1)
+	if rSt2 != StateNormal || len(rSp2) != 1 || rSp2[0].FG != pal.String || rSp2[0].End != len(rawClose) {
+		t.Fatalf("expected ~S\"\"\" heredoc to close after literal \\\"\"\", got st=%v spans=%+v", rSt2, rSp2)
+	}
+	if ns := h.NextLexState("lib/raw.ex", rawClose, rSt1); ns != StateNormal {
+		t.Fatalf("NextLexState mismatch on raw Elixir closer: got %v want StateNormal", ns)
+	}
+	rawCOpen := h.NextLexState("lib/raw.ex", `  @doc ~C'''`, StateNormal)
+	if got := h.NextLexState("lib/raw.ex", `  x\'''`, rawCOpen); got != StateNormal {
+		t.Fatalf("expected ~C''' heredoc to close after literal \\''', got %v", got)
+	}
+	if got := h.NextLexState("lib/raw.ex", `  ~S"""a\"""`, StateNormal); got != StateNormal {
+		t.Fatalf("expected single-line ~S\"\"\"a\\\"\"\" to close and stay StateNormal, got %v", got)
+	}
+	// Lowercase ~s""" still escapes backslash before """.
+	escOpen := h.NextLexState("lib/raw.ex", `  @doc ~s"""`, StateNormal)
+	if got := h.NextLexState("lib/raw.ex", `  escaped\"""`, escOpen); got != escOpen {
+		t.Fatalf("expected lowercase ~s\"\"\" to keep backslash escaping, got %v want %v", got, escOpen)
+	}
+
+	// 5. Elixir closer immediately followed by a pal.String token merges into a single span.
+	adjClose := `""""more"`
+	adjSp, adjSt := h.LineState("lib/plug.ex", adjClose, StatePyTripleDouble)
+	if adjSt != StateNormal || len(adjSp) != 1 || adjSp[0].Start != 0 || adjSp[0].End != len(adjClose) || adjSp[0].FG != pal.String {
+		t.Fatalf("expected adjacent pal.String on Elixir closer line to merge into 1 span, got st=%v spans=%+v", adjSt, adjSp)
+	}
+
+	// 6. Chroma KeywordType maps to pal.Type (#ffa657, not pal.Keyword #ff7b72).
+	protoLine := `message Person { repeated string emails = 1; }`
+	foundProtoType := false
+	for _, sp := range h.Line("msg.proto", protoLine) {
+		if protoLine[sp.Start:sp.End] == "string" {
+			if sp.FG != pal.Type {
+				t.Fatalf("msg.proto: expected KeywordType 'string' colored pal.Type (#%06x), got #%06x", pal.Type.Hex(), sp.FG.Hex())
+			}
+			foundProtoType = true
+		}
+	}
+	if !foundProtoType {
+		t.Fatalf("msg.proto: token 'string' not found in spans")
+	}
 }
