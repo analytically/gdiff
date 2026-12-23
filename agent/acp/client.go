@@ -567,22 +567,61 @@ func (c *Client) SetConfigOption(ctx context.Context, sessionID, configID, value
 	return nil
 }
 
-// ApplyConfigByHint matches a config option by category or ID keyword (e.g., "effort", "model", "mode")
-// and sets its value. Returns true if a matching option was found and updated.
+// resolveConfigOptionValue maps a user-facing value or display name (e.g.
+// "Gemini Helium (High)") to the exact option Value advertised by the server.
+func resolveConfigOptionValue(opt SessionConfigOption, raw string) string {
+	want := strings.TrimSpace(raw)
+	if want == "" || len(opt.Options) == 0 {
+		return want
+	}
+	wantLow := strings.ToLower(want)
+	stripped := wantLow
+	if lp := strings.LastIndex(stripped, "("); lp > 0 && strings.HasSuffix(stripped, ")") {
+		stripped = strings.TrimSpace(stripped[:lp])
+	}
+	for _, o := range opt.Options {
+		if strings.EqualFold(o.Value, wantLow) {
+			return o.Value
+		}
+	}
+	for _, o := range opt.Options {
+		if strings.EqualFold(o.Name, wantLow) || strings.EqualFold(o.Name, stripped) {
+			return o.Value
+		}
+	}
+	return want
+}
+
+// ApplyConfigByHint matches a config option by category or ID (exact match first,
+// then substring fallback so "mode" never matches "model") and sets its value.
+// Returns true if a matching option was found.
 func (c *Client) ApplyConfigByHint(ctx context.Context, sessionID, hint, value string) (bool, error) {
 	if strings.TrimSpace(value) == "" || sessionID == "" {
 		return false, nil
 	}
 	opts := c.ConfigOptions()
 	want := strings.ToLower(strings.TrimSpace(hint))
-	for _, opt := range opts {
-		cat := strings.ToLower(opt.Category)
-		id := strings.ToLower(opt.ID)
-		if cat == want || id == want || strings.Contains(id, want) {
-			return true, c.SetConfigOption(ctx, sessionID, opt.ID, value)
+	matchIdx := -1
+	for i, opt := range opts {
+		if strings.EqualFold(opt.Category, want) || strings.EqualFold(opt.ID, want) {
+			matchIdx = i
+			break
 		}
 	}
-	return false, nil
+	if matchIdx < 0 {
+		for i, opt := range opts {
+			if strings.Contains(strings.ToLower(opt.ID), want) || strings.Contains(strings.ToLower(opt.Category), want) {
+				matchIdx = i
+				break
+			}
+		}
+	}
+	if matchIdx < 0 {
+		return false, nil
+	}
+	opt := opts[matchIdx]
+	val := resolveConfigOptionValue(opt, value)
+	return true, c.SetConfigOption(ctx, sessionID, opt.ID, val)
 }
 
 // Prompt sends a user turn and blocks until completion while streaming `session/update` events.

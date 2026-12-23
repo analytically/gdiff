@@ -536,7 +536,21 @@ func BuildSendCommandWithOptions(target Session, payload string, opts SendOption
 }
 
 // SendCapturing runs target with opts and returns its combined stdout/stderr output.
+// Large AGY payloads (>64 KiB) are spilled to a temp file to avoid Linux MAX_ARG_STRLEN (E2BIG).
 func SendCapturing(ctx context.Context, target Session, payload string, opts SendOptions) (string, error) {
+	if target.Provider == ProviderAGY && len(payload) > 64*1024 {
+		f, err := os.CreateTemp("", "gdiff-agy-prompt-*.md")
+		if err == nil {
+			tmpPath := f.Name()
+			defer func() { _ = os.Remove(tmpPath) }()
+			if _, werr := f.WriteString(payload); werr == nil {
+				_ = f.Close()
+				payload = fmt.Sprintf("Read the complete prompt and diff context from %s and respond directly to the request inside it.", tmpPath)
+			} else {
+				_ = f.Close()
+			}
+		}
+	}
 	argv, _, err := BuildSendCommandWithOptions(target, payload, opts)
 	if err != nil {
 		return "", err

@@ -355,6 +355,54 @@ func TestFormatAgentSendStatusChecksProviderNotSubstring(t *testing.T) {
 	}
 }
 
+func TestDispatchRoutesOmarchyAGYToACPInsteadOfArgv(t *testing.T) {
+	cfgHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	agentDir := filepath.Join(cfgHome, "omarchy", "defaults")
+	if err := os.MkdirAll(agentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentDir, "agent"), []byte("agy\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Reset cached defaultOmarchyAgentAndModel value.
+	agentHintCacheMu.Lock()
+	agentHintCacheAt = time.Time{}
+	agentHintCacheMu.Unlock()
+	t.Cleanup(func() {
+		agentHintCacheMu.Lock()
+		agentHintCacheAt = time.Time{}
+		agentHintCacheMu.Unlock()
+	})
+
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	app := New(changeset.Options{Mode: changeset.ModeUnified, Theme: "github-dark-default", RepoDir: t.TempDir()})
+	app.screen = sim
+	app.runCtx = t.Context()
+	app.acpCommand = os.Args[0]
+	app.acpArgs = []string{"-test.run=^TestHelperTUIACPServer$"}
+	app.acpDisableFallback = true
+	t.Setenv("GDIFF_TEST_TUI_ACP", "1")
+	defer app.closeACP()
+
+	// Even when the selected session is ProviderOmarchy, default=agy redirects straight to ACP.
+	app.agentSessions = []agents.Session{{Provider: agents.ProviderOmarchy, ID: "default", SameRepo: true}}
+	app.agentCursor = 0
+	app.agentKind = sendKindMessage
+	app.agentMessage = "review this huge diff"
+	app.dispatchToSelectedAgent(t.Context())
+	if !app.agentRespOpen || !app.agentRespLoading || app.agentRespCtx.target.Provider != agents.ProviderAGY {
+		t.Fatalf("expected ProviderOmarchy with default=agy redirected to ProviderAGY/ACP, open=%v loading=%v prov=%q",
+			app.agentRespOpen, app.agentRespLoading, app.agentRespCtx.target.Provider)
+	}
+	app.cancelAgentResponse()
+	app.wg.Wait()
+}
+
 func TestDetectTermLightBGPrefersOmarchyOverStaleCOLORFGBG(t *testing.T) {
 	// Light Omarchy overrides stale dark COLORFGBG.
 	setupFakeOmarchyStateMode(t, "light-demo", "light", "1", "#fdf6e3", "#2b3339")

@@ -298,7 +298,11 @@ func (a *App) sendAGYAsync(reqCtx context.Context, gen uint64, target agents.Ses
 			if reqCtx.Err() != nil {
 				return
 			}
+			acpErr := err
 			body, err = agents.SendCapturing(reqCtx, target, payload, sendOpts)
+			if err != nil && acpErr != nil {
+				err = fmt.Errorf("acp: %v; fallback: %w", acpErr, err)
+			}
 		}
 		if reqCtx.Err() != nil {
 			return

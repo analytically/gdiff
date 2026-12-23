@@ -326,3 +326,97 @@ func TestACPLoadSessionUnsupported(t *testing.T) {
 		t.Fatalf("expected ErrLoadUnsupported, got %v", err)
 	}
 }
+
+func TestACPResolveConfigOptionValueAndExactModeMatch(t *testing.T) {
+	modelOpt := SessionConfigOption{
+		ID:       "model",
+		Category: "model",
+		Options: []ConfigSelectOption{
+			{Value: "gemini-helium", Name: "Gemini Helium"},
+			{Value: "gemini-4-neon", Name: "Gemini Neon"},
+		},
+	}
+	if got := resolveConfigOptionValue(modelOpt, "Gemini Helium (High)"); got != "gemini-helium" {
+		t.Fatalf("expected 'gemini-helium', got %q", got)
+	}
+	if got := resolveConfigOptionValue(modelOpt, "gemini-4-neon"); got != "gemini-4-neon" {
+		t.Fatalf("expected 'gemini-4-neon', got %q", got)
+	}
+
+	// Ensure ApplyConfigByHint("mode", ...) picks "mode" (exact) rather than "model" (substring).
+	t.Setenv("GDIFF_TEST_ACP_SERVER", "1")
+	c := startMockClient(t, nil, nil)
+	c.stateMu.Lock()
+	c.configs = []SessionConfigOption{
+		modelOpt,
+		{ID: "thought_level", Category: "thought_level", CurrentValue: "high"},
+		{ID: "mode", Category: "mode", CurrentValue: "default"},
+	}
+	c.stateMu.Unlock()
+	applied, err := c.ApplyConfigByHint(t.Context(), "sess-1", "mode", "auto")
+	if err != nil || !applied {
+		t.Fatalf("ApplyConfigByHint mode failed: applied=%v err=%v", applied, err)
+	}
+	if cfgs := c.ConfigOptions(); len(cfgs) == 0 || cfgs[0].ID != "mode" || cfgs[0].CurrentValue != "auto" {
+		t.Fatalf("expected configID 'mode' updated to 'auto' (not 'model'), got %+v", cfgs)
+	}
+}
+
+// TestRealAGYACPIntegration exercises the real `agy acp --stdio` server end-to-end
+// (including a >160 KiB prompt that would fail with E2BIG on argv).
+// Run with: GDIFF_INTEGRATION_AGY=1 go test -v -run TestRealAGYACPIntegration ./agent/acp
+func TestRealAGYACPIntegration(t *testing.T) {
+	if os.Getenv("GDIFF_INTEGRATION_AGY") != "1" {
+		t.Skip("set GDIFF_INTEGRATION_AGY=1 to run against live agy acp --stdio")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	var mu sync.Mutex
+	var gotText strings.Builder
+	var gotCmds int
+	c, err := Start(ctx, Options{
+		CWD: t.TempDir(),
+		OnUpdate: func(ev UpdateEvent) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch ev.Kind {
+			case UpdateText:
+				gotText.WriteString(ev.Text)
+			case UpdateCommands:
+				gotCmds = len(ev.Commands)
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("Start real agy acp: %v", err)
+	}
+	defer c.Close()
+	sess, err := c.NewSession(ctx, t.TempDir())
+	if err != nil || sess.SessionID == "" {
+		t.Fatalf("NewSession: sess=%+v err=%v", sess, err)
+	}
+	if ok, err := c.ApplyConfigByHint(ctx, sess.SessionID, "mode", "auto"); err != nil || !ok {
+		t.Fatalf("ApplyConfigByHint mode=auto: ok=%v err=%v", ok, err)
+	}
+	if ok, err := c.ApplyConfigByHint(ctx, sess.SessionID, "thought", "low"); err != nil || !ok {
+		t.Fatalf("ApplyConfigByHint thought=low: ok=%v err=%v", ok, err)
+	}
+	if ok, err := c.ApplyConfigByHint(ctx, sess.SessionID, "model", "Gemini Helium (High)"); err != nil || !ok {
+		t.Fatalf("ApplyConfigByHint model: ok=%v err=%v", ok, err)
+	}
+	big := "Reply with only the single word OK.\n\n" + strings.Repeat("diff line +hello world\n", 7500)
+	if len(big) < 150000 {
+		t.Fatalf("expected >150KB test prompt, got %d bytes", len(big))
+	}
+	res, err := c.Prompt(ctx, sess.SessionID, big)
+	if err != nil || res.StopReason != "end_turn" {
+		t.Fatalf("Prompt 160KB: res=%+v err=%v", res, err)
+	}
+	mu.Lock()
+	text := strings.TrimSpace(gotText.String())
+	cmds := gotCmds
+	mu.Unlock()
+	if !strings.Contains(text, "OK") {
+		t.Fatalf("expected OK response from live agy acp, got %q (cmds=%d)", text, cmds)
+	}
+}

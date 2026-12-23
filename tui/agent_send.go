@@ -229,6 +229,17 @@ func (a *App) sendDirectOrPick(ctx context.Context, kind sendPayloadKind, msg st
 				}
 			}
 		}
+		// Never fall through to `omarchy agent prompt <argv>` when AGY is the default agent;
+		// route straight to a fresh warm `agy acp --stdio` session (no argv size limit).
+		if pick < 0 && defLow == string(agents.ProviderAGY) {
+			sessions = append([]agents.Session{{
+				Provider: agents.ProviderAGY,
+				Title:    "AGY (ACP session)",
+				CWD:      a.opts.RepoDir,
+				SameRepo: true,
+			}}, sessions...)
+			pick = 0
+		}
 	}
 	if pick < 0 {
 		for i, s := range sessions {
@@ -276,6 +287,16 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 	a.agentSendOpts = agents.SendOptions{}
 	if sendOpts == (agents.SendOptions{}) {
 		sendOpts = a.promptAGYOpts
+	}
+	if target.Provider == agents.ProviderOmarchy {
+		if defName, _ := defaultOmarchyAgentAndModel(); strings.EqualFold(strings.TrimSpace(defName), string(agents.ProviderAGY)) {
+			target = agents.Session{
+				Provider: agents.ProviderAGY,
+				Title:    "AGY (ACP session)",
+				CWD:      a.opts.RepoDir,
+				SameRepo: true,
+			}
+		}
 	}
 	if target.Provider == agents.ProviderAGY && a.promptAGYFresh {
 		target.ID = ""
