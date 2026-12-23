@@ -1417,11 +1417,11 @@ func (a *App) hunkUnifiedLexState(filePath string, hk *changeset.Hunk, lineIdx i
 		ln := hk.Lines[i]
 		switch ln.Kind {
 		case changeset.LineDelete:
-			_, oldSt = a.hl.LineState(filePath, ln.Text, oldSt)
+			oldSt = a.hl.NextLexState(filePath, ln.Text, oldSt)
 		case changeset.LineAdd:
-			_, newSt = a.hl.LineState(filePath, ln.Text, newSt)
+			newSt = a.hl.NextLexState(filePath, ln.Text, newSt)
 		default:
-			_, out := a.hl.LineState(filePath, ln.Text, oldSt)
+			out := a.hl.NextLexState(filePath, ln.Text, oldSt)
 			oldSt, newSt = out, out
 		}
 	}
@@ -1441,10 +1441,10 @@ func (a *App) hunkSplitLexState(filePath string, hk *changeset.Hunk, rowIdx int)
 	for i := 0; i < rowIdx; i++ {
 		row := hk.SplitRows[i]
 		if row.HasOld {
-			_, oldSt = a.hl.LineState(filePath, row.OldText, oldSt)
+			oldSt = a.hl.NextLexState(filePath, row.OldText, oldSt)
 		}
 		if row.HasNew {
-			_, newSt = a.hl.LineState(filePath, row.NewText, newSt)
+			newSt = a.hl.NextLexState(filePath, row.NewText, newSt)
 		}
 	}
 	return oldSt, newSt

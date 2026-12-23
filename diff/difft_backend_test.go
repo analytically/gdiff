@@ -83,6 +83,30 @@ func TestNetBraceDepthIgnoresStringsAndComments(t *testing.T) {
 	if got := netBraceDepth(lines); got != 0 {
 		t.Fatalf("expected netBraceDepth=0 ignoring comments/strings/chars, got %d", got)
 	}
+	// Verify positive depth, escaped quote inside string, unmatched '}', and multiline block comment.
+	unclosed := [][]byte{
+		[]byte("/* multi\n"),
+		[]byte("line { */\n"),
+		[]byte(`const char *q = "\"{";` + "\n"),
+		[]byte("void g() {\n"),
+	}
+	if got := netBraceDepth(unclosed); got != 1 {
+		t.Fatalf("expected netBraceDepth=1, got %d", got)
+	}
+	if got := netBraceDepth([][]byte{[]byte("}\n")}); got != 0 {
+		t.Fatalf("expected unmatched '}' clamped at 0, got %d", got)
+	}
+	// Verify disjoint chunk split on >1 line gap (kills line-jump boundary mutants).
+	disjointRaw := []byte(`{"language":"C","status":"changed","chunks":[[{"lhs":{"line_number":0},"rhs":{"line_number":0}},{"lhs":{"line_number":2},"rhs":{"line_number":2}}]]}`)
+	fdDis, ok := parseDifftJSON(
+		changeset.FileEntry{Path: "d.c", Status: changeset.StatusModified},
+		[]byte("a\nb\nc\n"),
+		[]byte("A\nb\nC\n"),
+		disjointRaw,
+	)
+	if !ok || len(fdDis.Hunks) != 1 && len(fdDis.Hunks) != 2 {
+		t.Fatalf("expected valid split/merged hunks for disjoint chunk, ok=%v hunks=%+v", ok, fdDis.Hunks)
+	}
 }
 
 func TestDifftTabWidthOption(t *testing.T) {

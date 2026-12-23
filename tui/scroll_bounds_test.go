@@ -178,3 +178,36 @@ func TestScrollBoundsPass2(t *testing.T) {
 		t.Fatalf("expected peekScrollX clamped on short line, got %d", app.peekScrollX)
 	}
 }
+
+func TestOnIndexRefreshedTreeCursorClamp(t *testing.T) {
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		Theme:       "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(120, 20)
+	app.screen = sim
+	app.width, app.height = 120, 20
+
+	entries := []changeset.FileEntry{
+		{Index: 0, Path: "dirA/a.go", Status: changeset.StatusModified},
+		{Index: 1, Path: "dirB/b.go", Status: changeset.StatusModified},
+	}
+	app.applyEntries(entries)
+	rows := app.sidebarRows(app.sidebarWidth())
+	if len(rows) <= len(entries) {
+		t.Fatalf("expected tree sidebar rows (%d) > len(entries) (%d)", len(rows), len(entries))
+	}
+	// Manual cursor on the very last tree row (index len(rows)-1, which is > len(slots)-1).
+	app.sidebarCursor = len(rows) - 1
+	app.sidebarManualScroll = true
+	app.onIndexRefreshed(entries)
+	if app.sidebarCursor != len(rows)-1 {
+		t.Fatalf("expected tree sidebarCursor=%d preserved on refresh, got %d", len(rows)-1, app.sidebarCursor)
+	}
+}

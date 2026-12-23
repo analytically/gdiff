@@ -288,7 +288,7 @@ func (a *App) drawPeekCodeSlice(x, y, w, h int, filePath string, lines []string,
 	numW := 5
 	lexState := highlight.StateNormal
 	for li := 0; li < startIdx && li < len(lines); li++ {
-		_, lexState = a.hl.LineState(filePath, lines[li], lexState)
+		lexState = a.hl.NextLexState(filePath, lines[li], lexState)
 	}
 	for r := 0; r < h; r++ {
 		li := startIdx + r

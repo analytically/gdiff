@@ -3,6 +3,7 @@ package highlight
 
 import (
 	"path/filepath"
+	"strings"
 	"sync"
 	"unicode/utf8"
 
@@ -142,11 +143,90 @@ func (h *Highlighter) Line(filePath, text string) []Span {
 	return spans
 }
 
+// NextLexState advances the cross-line lexical state over text without allocating
+// syntax spans or acquiring the highlighter cache lock.
+func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState {
+	if len(text) == 0 {
+		return in
+	}
+	ext := fastExtLower(filePath)
+	isGo := ext == ".go"
+	isC := detectFastLang(ext) == langC
+	if !isGo && !isC {
+		return StateNormal
+	}
+	n := len(text)
+	i := 0
+	if in == StateBlockComment {
+		if idx := strings.Index(text, "*/"); idx < 0 {
+			return StateBlockComment
+		} else {
+			i = idx + 2
+		}
+	} else if in == StateRawString && isGo {
+		if idx := strings.IndexByte(text, '`'); idx < 0 {
+			return StateRawString
+		} else {
+			i = idx + 1
+		}
+	}
+	out := StateNormal
+	for i < n {
+		ch := text[i]
+		if ch == '/' && i+1 < n && text[i+1] == '/' {
+			break
+		}
+		if ch == '/' && i+1 < n && text[i+1] == '*' {
+			j := i + 2
+			for j+1 < n && (text[j] != '*' || text[j+1] != '/') {
+				j++
+			}
+			if j+1 < n {
+				i = j + 2
+				continue
+			}
+			return StateBlockComment
+		}
+		if ch == '"' || ch == '\'' {
+			q := ch
+			i++
+			for i < n {
+				if text[i] == '\\' && i+1 < n {
+					i += 2
+					continue
+				}
+				if text[i] == q {
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		}
+		if isGo && ch == '`' {
+			j := i + 1
+			for j < n && text[j] != '`' {
+				j++
+			}
+			if j < n {
+				i = j + 1
+				continue
+			}
+			return StateRawString
+		}
+		i++
+	}
+	return out
+}
+
 // LineState highlights a single line starting from lexical state in and returns
 // the resulting spans and ending lexical state for multiline constructs.
 func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, LexState) {
-	if len(text) == 0 || len(text) > maxLineBytes {
+	if len(text) == 0 {
 		return nil, in
+	}
+	if len(text) > maxLineBytes {
+		return nil, h.NextLexState(filePath, text, in)
 	}
 
 	h.mu.Lock()

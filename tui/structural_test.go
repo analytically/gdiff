@@ -118,6 +118,27 @@ func TestASTSuppressedSkipsWordDiffAndShowsFallbackBadge(t *testing.T) {
 	if len(wp.oldSpans) != 0 || len(wp.newSpans) != 0 {
 		t.Fatalf("expected split ASTSuppressed row to skip ComputeWordDiff, got %+v", wp)
 	}
+	// Non-empty OldASTSpans takes precedence over ComputeWordDiff without overwriting.
+	astSpan := []changeset.Span{{Start: 10, End: 11}}
+	rowWithAST := changeset.SplitRow{
+		HasOld: true, OldKind: changeset.LineDelete, OldNum: 1, OldText: lines[0].Text, OldASTSpans: astSpan,
+		HasNew: true, NewKind: changeset.LineAdd, NewNum: 1, NewText: lines[1].Text,
+		Paired: true,
+	}
+	wpAST := slot.getWordDiff(0, 1, rowWithAST, lines, false, paletteFromTheme(app.theme))
+	if len(wpAST.oldSpans) != 1 || wpAST.oldSpans[0] != astSpan[0] || len(wpAST.newSpans) != 0 {
+		t.Fatalf("expected exact AST spans preserved in split row, got %+v", wpAST)
+	}
+	// Single-side suppression still skips ComputeWordDiff fallback.
+	rowOneSup := changeset.SplitRow{
+		HasOld: true, OldKind: changeset.LineDelete, OldNum: 1, OldText: lines[0].Text, OldASTSuppressed: true,
+		HasNew: true, NewKind: changeset.LineAdd, NewNum: 1, NewText: lines[1].Text,
+		Paired: true,
+	}
+	wpOne := slot.getWordDiff(0, 2, rowOneSup, lines, false, paletteFromTheme(app.theme))
+	if len(wpOne.oldSpans) != 0 || len(wpOne.newSpans) != 0 {
+		t.Fatalf("expected single-side suppressed row to skip ComputeWordDiff, got %+v", wpOne)
+	}
 
 	// 2. When Structural is on and a supported file fell back (ready=true, diff=nil), show a 'line' badge.
 	e := changeset.FileEntry{Index: 0, Path: "fallback.go", Status: changeset.StatusModified, Added: 1, Deleted: 1}

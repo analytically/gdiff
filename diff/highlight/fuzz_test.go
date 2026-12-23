@@ -1,7 +1,9 @@
 package highlight
 
 import (
+	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func FuzzHighlightMarkdownAndGo(f *testing.F) {
@@ -56,6 +58,56 @@ func FuzzFastLexAllLanguages(f *testing.F) {
 			for _, sp := range spans {
 				if sp.Start < 0 || sp.End < sp.Start || sp.End > len(line) {
 					t.Fatalf("%s: invalid span %+v for len=%d (%q)", file, sp, len(line), line)
+				}
+			}
+		}
+	})
+}
+
+func FuzzHighlightLineState(f *testing.F) {
+	f.Add("/* open\nstill open\nend */ return x\n")
+	f.Add("const s = `line1\nline2\nline3`; return s\n")
+	f.Add("/* a */ /* b\nc */ `d\ne` // tail\n")
+	f.Add("/* '\"\n\"\\*/ int x = 1;\n")
+	f.Add("	kFoo unsafe.Pointer\n	if c.bar, err = fn(\"x\"); err != nil {\n")
+	f.Add("items[0].Name = pkg.Fn(a, b)\n")
+	f.Add("func OneLine() { return c.Bar }\n")
+	f.Add("\xff\xc0/*\n`\n*/")
+	f.Add("")
+
+	h := New("github-dark-default")
+	pal := defaultPalette()
+	h.SetPalette(pal)
+	files := []string{"main.go", "kernel.cl", "engine.cpp", "mod.c"}
+
+	f.Fuzz(func(t *testing.T, body string) {
+		if len(body) > 8192 {
+			body = body[:8192]
+		}
+		lines := strings.Split(body, "\n")
+		for _, file := range files {
+			for _, initSt := range []LexState{StateNormal, StateBlockComment, StateRawString} {
+				if initSt == StateRawString && file != "main.go" {
+					continue
+				}
+				st := initSt
+				for _, ln := range lines {
+					spans, next := h.LineState(file, ln, st)
+					prevEnd := 0
+					valid := utf8.ValidString(ln)
+					for _, sp := range spans {
+						if sp.Start < 0 || sp.End <= sp.Start || sp.End > len(ln) {
+							t.Fatalf("%s st=%d invalid span %+v for len=%d (%q)", file, st, sp, len(ln), ln)
+						}
+						if sp.Start < prevEnd {
+							t.Fatalf("%s st=%d overlapping span %+v prevEnd=%d (%q)", file, st, sp, prevEnd, ln)
+						}
+						if valid && !utf8.ValidString(ln[sp.Start:sp.End]) {
+							t.Fatalf("%s st=%d span splits UTF-8: %q in %q", file, st, ln[sp.Start:sp.End], ln)
+						}
+						prevEnd = sp.End
+					}
+					st = next
 				}
 			}
 		}

@@ -371,3 +371,67 @@ func FuzzSmoothScrollMath(f *testing.F) {
 		}
 	})
 }
+
+func FuzzHeaderCommitIDAndHunkLexState(f *testing.F) {
+	f.Add(120, 20, "abcdef1", "/* open\nline\n*/ return x", 1)
+	f.Add(60, 12, "1234567", "const q = `a\nb\nc`", 2)
+	f.Add(40, 8, "", "int x = 1; /* c", 0)
+	f.Add(90, 16, "deadbeef", "a := b + c", 3)
+
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		f.Fatal(err)
+	}
+	defer sim.Fini()
+
+	f.Fuzz(func(t *testing.T, w, h int, shortHash, body string, lineIdx int) {
+		if w < 10 {
+			w = 10
+		}
+		if w > 160 {
+			w = 160
+		}
+		if h < 5 {
+			h = 5
+		}
+		if h > 40 {
+			h = 40
+		}
+		if len(shortHash) > 16 {
+			shortHash = shortHash[:16]
+		}
+		if len(body) > 512 {
+			body = body[:512]
+		}
+		sim.SetSize(w, h)
+		app := New(changeset.Options{Mode: changeset.ModeUnified, Theme: "github-dark-default", Breadcrumbs: "top"})
+		app.screen = sim
+		app.width, app.height = w, h
+		app.commitShort = shortHash
+		if shortHash != "" {
+			app.commitHash = shortHash + "0000000000"
+		}
+		entry := changeset.FileEntry{Index: 0, Path: "a.go", Status: changeset.StatusModified}
+		app.applyEntries([]changeset.FileEntry{entry})
+		rawLines := strings.Split(body, "\n")
+		dlines := make([]changeset.DiffLine, len(rawLines))
+		for i, ln := range rawLines {
+			kind := changeset.LineContext
+			if i%3 == 1 {
+				kind = changeset.LineDelete
+			} else if i%3 == 2 {
+				kind = changeset.LineAdd
+			}
+			dlines[i] = changeset.DiffLine{Kind: kind, OldNum: i + 1, NewNum: i + 1, Text: ln}
+		}
+		hk := &changeset.Hunk{Lines: dlines, SplitRows: diff.BuildSplitRows(dlines)}
+		_ = app.hunkUnifiedLexState("a.go", hk, lineIdx)
+		_, _ = app.hunkSplitLexState("a.go", hk, lineIdx)
+		app.render()
+		if app.commitIDHit[1] > app.commitIDHit[0] && app.commitCopyHit[1] > app.commitCopyHit[0] {
+			if app.commitIDHit[1] > app.commitCopyHit[0] {
+				t.Fatalf("commitIDHit %v overlaps commitCopyHit %v", app.commitIDHit, app.commitCopyHit)
+			}
+		}
+	})
+}

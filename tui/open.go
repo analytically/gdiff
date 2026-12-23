@@ -200,7 +200,7 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 			}
 			lexState := highlight.StateNormal
 			for li := 0; li < scrollY && li < len(lines); li++ {
-				_, lexState = hl.LineState(curPath, lines[li], lexState)
+				lexState = hl.NextLexState(curPath, lines[li], lexState)
 			}
 			for r := 0; r < bodyH; r++ {
 				li := scrollY + r

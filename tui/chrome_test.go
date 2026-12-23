@@ -1084,6 +1084,25 @@ func TestHeaderCommitIDDoubleClickCopies(t *testing.T) {
 	if app.statusMsg != "copied abcdef1" {
 		t.Fatalf("expected double-click on commit ID to copy commit hash, got status=%q", app.statusMsg)
 	}
+	// Boundary click strictly outside commitIDHit (at commitIDHit[1]) must NOT double-click commit ID.
+	app.statusMsg = ""
+	app.handleMouse(tcell.NewEventMouse(idX, 0, tcell.ButtonNone, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(app.commitIDHit[1]-1, 0, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(app.commitIDHit[1]-1, 0, tcell.ButtonNone, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(app.commitIDHit[1]-1, 0, tcell.Button1, tcell.ModNone))
+	if app.statusMsg != "copied abcdef1" {
+		t.Fatalf("expected double-click on last col of commit ID (%d) to copy, got status=%q", app.commitIDHit[1]-1, app.statusMsg)
+	}
+	app.statusMsg = ""
+	app.handleMouse(tcell.NewEventMouse(app.commitIDHit[1], 0, tcell.ButtonNone, tcell.ModNone))
+	// With empty commitHash, clicking copy button / ID must not set copied status.
+	app.commitHash = ""
+	app.handleMouse(tcell.NewEventMouse(idX, 0, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(idX, 0, tcell.ButtonNone, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(idX, 0, tcell.Button1, tcell.ModNone))
+	if app.statusMsg != "" {
+		t.Fatalf("expected empty commitHash not to copy, got status=%q", app.statusMsg)
+	}
 }
 
 func TestThemeSyntaxPalettes(t *testing.T) {

@@ -159,6 +159,11 @@ func TestMultilineLexStateAndLineLimit(t *testing.T) {
 	if st3 != StateNormal || len(sp3) < 2 || sp3[0].FG != pal.Comment || sp3[1].FG != pal.Keyword {
 		t.Fatalf("expected Go closer to return to StateNormal and highlight return, got st=%v spans=%+v", st3, sp3)
 	}
+	// Stray '*' and '/' inside block comment closer line must not close early.
+	spStar, stStar := h.LineState("main.go", "a * b / c */ return y", StateBlockComment)
+	if stStar != StateNormal || len(spStar) < 2 || spStar[0].End != len("a * b / c */") || spStar[1].FG != pal.Keyword {
+		t.Fatalf("expected Go closer with stray */ chars to close at exact '*/', got st=%v spans=%+v", stStar, spStar)
+	}
 
 	// Go multiline raw string carries StateRawString across lines.
 	rp1, rt1 := h.LineState("main.go", "const q = `SELECT *", StateNormal)
@@ -182,5 +187,15 @@ func TestMultilineLexStateAndLineLimit(t *testing.T) {
 	cp2, ct2 := h.LineState("kernel.cl", "end */ int x = 1;", ct1)
 	if ct2 != StateNormal || len(cp2) < 2 || cp2[0].FG != pal.Comment || cp2[1].FG != pal.Type {
 		t.Fatalf("expected C closer to return to StateNormal and highlight int, got st=%v spans=%+v", ct2, cp2)
+	}
+
+	// Oversized line (>maxLineBytes) closing a multiline comment or raw string still resets state.
+	bigCommentClose := strings.Repeat("x", maxLineBytes+10) + " */"
+	if _, got := h.LineState("main.go", bigCommentClose, StateBlockComment); got != StateNormal {
+		t.Fatalf("expected oversized block comment closer to reset to StateNormal, got %v", got)
+	}
+	bigRawClose := strings.Repeat("y", maxLineBytes+10) + "`"
+	if _, got := h.LineState("main.go", bigRawClose, StateRawString); got != StateNormal {
+		t.Fatalf("expected oversized raw string closer to reset to StateNormal, got %v", got)
 	}
 }

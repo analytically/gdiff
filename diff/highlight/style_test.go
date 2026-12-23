@@ -158,4 +158,40 @@ func TestGoSemanticHighlighting(t *testing.T) {
 			t.Fatalf("expected %q highlighted in Number color in %q, got %+v", tok, stmtLine, stmtSpans)
 		}
 	}
+
+	// Indexing before selector (items[i].Name) keeps field highlight; []pkg.Type does not.
+	idxLine := "\tx := items[i].Name"
+	idxSpans := h.Line("app.go", idxLine)
+	hasIdxField := false
+	for _, sp := range idxSpans {
+		if idxLine[sp.Start:sp.End] == "Name" && sp.FG == pal.Number {
+			hasIdxField = true
+		}
+	}
+	if !hasIdxField {
+		t.Fatalf("expected items[i].Name field highlighted in Number color, got %+v", idxSpans)
+	}
+	sliceTypeLine := "\tlist []pkg.Type"
+	for _, sp := range h.Line("app.go", sliceTypeLine) {
+		if sliceTypeLine[sp.Start:sp.End] == "Type" {
+			t.Fatalf("expected []pkg.Type not highlighted as field selector, got %+v", h.Line("app.go", sliceTypeLine))
+		}
+	}
+
+	// Single-line func body still highlights selectors after '{', while params stay plain FG.
+	oneLine := "func OneLine(ctx context.Context) int { return c.Bar }"
+	oneSpans := h.Line("app.go", oneLine)
+	hasBodySel := false
+	for _, sp := range oneSpans {
+		tok := oneLine[sp.Start:sp.End]
+		if tok == "Context" && sp.FG == pal.Number {
+			t.Fatalf("expected param type context.Context not highlighted as field, got %+v", oneSpans)
+		}
+		if tok == "Bar" && sp.FG == pal.Number {
+			hasBodySel = true
+		}
+	}
+	if !hasBodySel {
+		t.Fatalf("expected selector Bar in single-line func body highlighted in Number color, got %+v", oneSpans)
+	}
 }

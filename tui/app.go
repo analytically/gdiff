@@ -1052,18 +1052,20 @@ func (a *App) onIndexRefreshed(entries []changeset.FileEntry) {
 	a.sidebarCursor = prevSidebarCursor
 	a.sidebarScroll = prevSidebarScroll
 	a.sidebarManualScroll = prevSidebarManual
-	if len(a.slots) == 0 {
+	if rows := a.sidebarRows(a.sidebarWidth()); len(rows) == 0 {
 		a.sidebarCursor = 0
 		a.sidebarScroll = 0
 	} else {
-		if a.sidebarCursor >= len(a.slots) {
-			a.sidebarCursor = len(a.slots) - 1
+		if a.sidebarCursor >= len(rows) {
+			a.sidebarCursor = len(rows) - 1
 		}
 		if a.sidebarCursor < 0 {
 			a.sidebarCursor = 0
 		}
-		if a.sidebarScroll >= len(a.slots) {
-			a.sidebarScroll = len(a.slots) - 1
+		if maxScroll := len(rows) - a.sidebarPanelH(); maxScroll >= 0 && a.sidebarScroll > maxScroll {
+			a.sidebarScroll = maxScroll
+		} else if maxScroll < 0 {
+			a.sidebarScroll = 0
 		}
 		if a.sidebarScroll < 0 {
 			a.sidebarScroll = 0

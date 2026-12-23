@@ -70,6 +70,12 @@ func enhanceGoLineState(text string, base []Span, pal Palette, in LexState) ([]S
 	}
 	trimmed := strings.TrimLeft(text, " \t")
 	isFuncSig := strings.HasPrefix(trimmed, "func ")
+	funcSigEnd := n
+	if isFuncSig {
+		if brace := strings.IndexByte(text, '{'); brace >= 0 {
+			funcSigEnd = brace
+		}
+	}
 	isTypeDecl := strings.HasPrefix(trimmed, "type ")
 	fieldStart, fieldEnd, typeZoneStart, isStructField := detectGoStructFieldDef(text)
 	if !isStructField {
@@ -202,7 +208,7 @@ func enhanceGoLineState(text string, base []Span, pal Palette, in LexState) ([]S
 			case isCall && isFuncDeclName(text, i):
 				// Match GitHub Dark Default: function declarations are purple, call sites stay default FG.
 				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Func})
-			case isSelector && !isCall && i < typeZoneStart && !isTypeDecl && !isFuncSig && !isTypeQualifiedSelector(text, i):
+			case isSelector && !isCall && i < typeZoneStart && !isTypeDecl && !(isFuncSig && i < funcSigEnd) && !isTypeQualifiedSelector(text, i):
 				// Field/member selector after dot (e.g. c.kMHAF32..., t.VerifiedAt, http.StatusOK).
 				// Skip type positions (e.g. unsafe.Pointer in struct field defs, *sync.Mutex, []pkg.Type, func sigs).
 				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Number})
@@ -258,7 +264,14 @@ func isTypeQualifiedSelector(text string, dotIdentStart int) bool {
 	if k < 0 {
 		return false
 	}
-	return text[k] == '*' || text[k] == ']'
+	if text[k] == '*' {
+		return true
+	}
+	if text[k] == ']' {
+		// Empty slice type "[]pkg.Type" is a type prefix; indexed expression "items[i].Field" is not.
+		return k > 0 && text[k-1] == '['
+	}
+	return false
 }
 
 // detectGoStructFieldDef detects single-line Go struct field declarations such as
