@@ -632,36 +632,43 @@ func (a *App) drawMenuBar(w int) {
 			}
 			x = drawText(a.screen, x, 0, w-1, " ", mst)
 		}
-		// Compact clickable segmented mode switcher (Diff | Commits | AST).
-		if w >= 96 {
+		// Compact clickable segmented mode switcher (Diff | Commits).
+		// Keep mode switching accessible on narrow splits by compacting padding before hiding.
+		if w >= 60 {
 			x = drawText(a.screen, x, 0, w-1, " │ ", st.Foreground(a.theme.Border))
-			pills := [3]struct {
+			pills := [2]struct {
 				id     string
 				label  string
 				active bool
 			}{
 				{"diff", " Diff ", !a.showCommitsSidebar},
 				{"commits", " Commits ", a.showCommitsSidebar},
-				{"ast", " AST ", a.opts.Structural},
+			}
+			if w < 72 {
+				pills[0].label = "Diff"
+				pills[1].label = "Commits"
+			}
+			sep := " "
+			if w < 66 {
+				sep = ""
 			}
 			for i, p := range pills {
-				if i > 0 {
-					x = drawText(a.screen, x, 0, w-1, " ", st)
+				if i > 0 && sep != "" {
+					x = drawText(a.screen, x, 0, w-1, sep, st)
 				}
 				pst := tcell.StyleDefault.Background(bg).Foreground(a.theme.Muted)
 				if p.active {
 					pst = tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.HeaderFG).Bold(true)
-					if p.id == "ast" {
-						pst = pst.Foreground(a.theme.Accent)
-					}
 				}
 				startX := x
 				x = drawText(a.screen, x, 0, w-1, p.label, pst)
-				a.modePillHits = append(a.modePillHits, modePillHit{
-					id:     p.id,
-					startX: startX,
-					endX:   x,
-				})
+				if x > startX {
+					a.modePillHits = append(a.modePillHits, modePillHit{
+						id:     p.id,
+						startX: startX,
+						endX:   x,
+					})
+				}
 			}
 		}
 	} else {
@@ -670,7 +677,7 @@ func (a *App) drawMenuBar(w int) {
 
 	// Right-aligned changeset label, short commit ID + copy button, and "N files changed" summary.
 	a.commitCopyHit = [2]int{}
-	if len(a.slots) > 0 {
+	if len(a.slots) > 0 && w-x > 14 {
 		x = drawText(a.screen, x, 0, w-1, " │ ", st.Foreground(a.theme.Border))
 		label := a.opts.Label
 		if a.showCommitsSidebar && a.commitShort != "" {
@@ -712,8 +719,10 @@ func (a *App) drawMenuBar(w int) {
 		}
 		if label != "" {
 			maxW := w - x - sumW - commitW - 3
-			if maxW > 4 {
+			if maxW >= 8 {
 				x = drawEllipsizedLeft(a.screen, x, 0, x+maxW, label, maxW, st.Bold(true))
+			} else {
+				label = ""
 			}
 		}
 		if commitW > 0 {

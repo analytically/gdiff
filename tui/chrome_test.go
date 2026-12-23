@@ -2097,20 +2097,28 @@ func TestMenuBarModePillsHoverAndRadioIndicators(t *testing.T) {
 	})
 	app.screen = sim
 
-	// Narrow width (< 96): mode pills are hidden.
+	// Very narrow width (< 60): mode pills are hidden behind compact menu button.
+	sim.SetSize(55, 20)
+	app.width, app.height = 55, 20
+	app.render()
+	if len(app.modePillHits) != 0 {
+		t.Fatalf("expected no mode pills at width 55, got %+v", app.modePillHits)
+	}
+
+	// Compact split width (80): Diff | Commits pills stay visible and clickable.
 	sim.SetSize(80, 20)
 	app.width, app.height = 80, 20
 	app.render()
-	if len(app.modePillHits) != 0 {
-		t.Fatalf("expected no mode pills at width 80, got %+v", app.modePillHits)
+	if len(app.modePillHits) != 2 {
+		t.Fatalf("expected 2 mode pills at width 80, got %+v", app.modePillHits)
 	}
 
-	// Wide width (>= 96): Diff | Commits | AST pills are rendered and clickable.
+	// Wide width (>= 96): Diff | Commits pills are rendered and clickable.
 	sim.SetSize(120, 20)
 	app.width, app.height = 120, 20
 	app.render()
-	if len(app.modePillHits) != 3 {
-		t.Fatalf("expected 3 mode pills at width 120, got %+v", app.modePillHits)
+	if len(app.modePillHits) != 2 {
+		t.Fatalf("expected 2 mode pills at width 120, got %+v", app.modePillHits)
 	}
 	pillByID := func(id string) modePillHit {
 		for _, mp := range app.modePillHits {
@@ -2157,12 +2165,17 @@ func TestMenuBarModePillsHoverAndRadioIndicators(t *testing.T) {
 		t.Fatalf("expected Diff click to close commits sidebar")
 	}
 
-	// Clicking AST toggles structural mode.
+	// Clicking AST pill in the dynamic footer toggles structural mode.
 	app.render()
-	ap := pillByID("ast")
-	app.handleMouse(tcell.NewEventMouse(ap.startX+1, 0, tcell.Button1, tcell.ModNone))
+	if app.astBtnHit[1] <= app.astBtnHit[0] {
+		t.Fatalf("expected AST button hit region in footer, got %+v", app.astBtnHit)
+	}
+	if got := app.cursorShapeAt(app.astBtnHit[0]+1, app.height-1, tcell.ButtonNone); got != mouseCursorPointer {
+		t.Fatalf("expected pointer cursor on footer AST pill, got %q", got)
+	}
+	app.handleMouse(tcell.NewEventMouse(app.astBtnHit[0]+1, app.height-1, tcell.Button1, tcell.ModNone))
 	if !app.opts.Structural {
-		t.Fatalf("expected AST click to enable structural mode")
+		t.Fatalf("expected footer AST click to enable structural mode")
 	}
 
 	// View dropdown renders ● (Accent) for selected radio item and ○ (Muted) for unselected.

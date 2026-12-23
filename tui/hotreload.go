@@ -32,6 +32,7 @@ type reloadState struct {
 	ScrollY             int      `json:"scroll_y,omitempty"`
 	ScrollX             int      `json:"scroll_x,omitempty"`
 	SidebarFilter       string   `json:"sidebar_filter,omitempty"`
+	Structural          bool     `json:"structural,omitempty"`
 	UnreadCommits       []string `json:"unread_commits,omitempty"`
 }
 
@@ -49,6 +50,7 @@ func (a *App) captureReloadState() reloadState {
 		ScrollY:             a.scrollY,
 		ScrollX:             a.scrollX,
 		SidebarFilter:       a.sidebarFilter,
+		Structural:          a.opts.Structural,
 	}
 	if len(a.unreadCommits) > 0 {
 		st.UnreadCommits = make([]string, 0, len(a.unreadCommits))
@@ -142,6 +144,7 @@ func (a *App) applyReloadState(st *reloadState) {
 	a.sidebarCustomW = st.SidebarCustomW
 	a.scrollY = st.ScrollY
 	a.scrollX = st.ScrollX
+	a.opts.Structural = st.Structural
 	if len(st.UnreadCommits) > 0 {
 		a.unreadCommits = make(map[string]bool, len(st.UnreadCommits))
 		for _, h := range st.UnreadCommits {

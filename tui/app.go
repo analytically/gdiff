@@ -217,6 +217,7 @@ type App struct {
 	themeSubScroll        int
 	themeSubFollowCursor  bool
 	modePillHits          []modePillHit
+	astBtnHit             [2]int
 	presetEffortOverrides map[string]string
 	agentSendOpts         agents.SendOptions
 	agentRespOpen         bool
@@ -2457,8 +2458,6 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 					if !a.showCommitsSidebar {
 						a.toggleCommitsSidebar()
 					}
-				case "ast":
-					a.toggleStructural()
 				}
 				return
 			}
@@ -2805,9 +2804,13 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			a.commitPromptFocused = false
 		}
 	}
-	// Click footer [filter: <q> ×] chip to clear active filter immediately.
-	if btns&tcell.Button1 != 0 && my == a.height-1 && a.filterClearHit[1] > a.filterClearHit[0] {
-		if mx >= a.filterClearHit[0] && mx < a.filterClearHit[1] {
+	// Click footer [filter: <q> ×] chip or [AST] toggle pill immediately.
+	if btns&tcell.Button1 != 0 && my == a.height-1 {
+		if a.astBtnHit[1] > a.astBtnHit[0] && mx >= a.astBtnHit[0] && mx < a.astBtnHit[1] {
+			a.toggleStructural()
+			return
+		}
+		if a.filterClearHit[1] > a.filterClearHit[0] && mx >= a.filterClearHit[0] && mx < a.filterClearHit[1] {
 			a.clearSidebarFilter(false)
 			a.statusMsg = "filter cleared"
 			return

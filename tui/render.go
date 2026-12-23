@@ -1964,12 +1964,14 @@ func (a *App) drawBreadcrumbGoContext(x, y, maxX int, ctx string, base tcell.Sty
 func (a *App) drawFooter(w, y int) {
 	st := tcell.StyleDefault.Background(a.surface(a.theme.FooterBG)).Foreground(a.theme.FooterFG)
 	fillRow(a.screen, 0, y, w, st)
+	a.astBtnHit = [2]int{}
 
 	cur := a.activeFileIdx()
 	lx := 1
 	posSt := st.Foreground(a.theme.FG).Bold(true)
 	addSt := st.Foreground(a.theme.AddFG).Bold(true)
 	delSt := st.Foreground(a.theme.DelFG).Bold(true)
+	hints := diffFooterHints[:]
 	if len(a.slots) > 0 {
 		lx = drawUint(a.screen, lx, y, w-1, cur+1, posSt)
 		lx = drawText(a.screen, lx, y, w-1, "/", st.Foreground(a.theme.Muted))
@@ -1984,6 +1986,11 @@ func (a *App) drawFooter(w, y int) {
 		lx = drawText(a.screen, lx, y, w-1, " ", st)
 		lx = drawText(a.screen, lx, y, w-1, "-", delSt)
 		lx = drawUint(a.screen, lx, y, w-1, a.totalDeleted, delSt)
+	} else {
+		hints = commitsFooterHints[:]
+		if a.commitShort != "" {
+			lx = drawText(a.screen, lx, y, w-1, "  "+a.commitShort, st.Foreground(a.theme.Accent))
+		}
 	}
 
 	modeLabel := a.opts.Mode.String()
@@ -2018,8 +2025,17 @@ func (a *App) drawFooter(w, y int) {
 	if a.opts.Blame {
 		lx = drawText(a.screen, lx, y, w-1, "  blame", st)
 	}
-	if a.opts.Structural {
-		lx = drawText(a.screen, lx, y, w-1, "  ast", st.Foreground(a.theme.Accent).Bold(true))
+	// Clickable AST toggle pill moved from the top bar into the dynamic footer.
+	astLabel := " AST "
+	astStart := lx + 2
+	if astStart+textDisplayWidth(astLabel) < w-1 {
+		astSt := tcell.StyleDefault.Background(a.surface(a.theme.FooterBG)).Foreground(a.theme.Muted)
+		if a.opts.Structural {
+			astSt = tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.Accent).Bold(true)
+		}
+		astEnd := drawText(a.screen, astStart, y, w-1, astLabel, astSt)
+		a.astBtnHit = [2]int{astStart, astEnd}
+		lx = astEnd
 	}
 	if a.cov != nil {
 		if c, tot := a.totalDiffCoverage(); tot > 0 {
@@ -2074,7 +2090,7 @@ func (a *App) drawFooter(w, y int) {
 		// Fit as many hints from the left as possible so trailing hints yield cleanly to telemetry.
 		fitCount := 0
 		usedW := 0
-		for i, h := range footerHints {
+		for i, h := range hints {
 			hw := len(h.key) + len(h.label)
 			if i > 0 {
 				hw += 2
@@ -2088,7 +2104,7 @@ func (a *App) drawFooter(w, y int) {
 		if fitCount > 0 {
 			hx := rightLimit - usedW
 			for i := 0; i < fitCount; i++ {
-				h := footerHints[i]
+				h := hints[i]
 				if i > 0 {
 					hx += 2
 				}
@@ -2099,12 +2115,22 @@ func (a *App) drawFooter(w, y int) {
 	}
 }
 
-var footerHints = [5]struct {
+type footerHint struct {
 	key   string
 	label string
-}{
+}
+
+var diffFooterHints = [5]footerHint{
 	{"j k", " scroll"},
 	{"[ ]", " chunk"},
+	{"/", " search"},
+	{"?", " help"},
+	{"q", " quit"},
+}
+
+var commitsFooterHints = [5]footerHint{
+	{"j k", " commit"},
+	{"Enter", " diff"},
 	{"/", " search"},
 	{"?", " help"},
 	{"q", " quit"},

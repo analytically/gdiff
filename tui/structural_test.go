@@ -62,8 +62,8 @@ func TestStructuralASTModeToggleAndRendering(t *testing.T) {
 
 	app.render()
 	frame := readSimScreen(sim, 110, 20)
-	if !strings.Contains(frame, "ast") {
-		t.Fatalf("expected 'ast' footer badge, got:\n%s", frame)
+	if !strings.Contains(frame, "AST") {
+		t.Fatalf("expected 'AST' footer badge, got:\n%s", frame)
 	}
 	if !strings.Contains(frame, "no structural AST changes") {
 		t.Fatalf("expected zero-AST-change banner for fmt.go, got:\n%s", frame)
