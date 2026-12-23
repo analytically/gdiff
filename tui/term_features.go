@@ -208,6 +208,9 @@ func (a *App) cursorShapeAt(mx, my int, btns tcell.ButtonMask) string {
 	if a.draggingCommitHdr && btns&tcell.Button1 != 0 {
 		return mouseCursorNSResize
 	}
+	if a.draggingAgentDrawer && btns&tcell.Button1 != 0 {
+		return mouseCursorNSResize
+	}
 	if a.draggingSidebar && btns&tcell.Button1 != 0 {
 		return mouseCursorEWResize
 	}
@@ -411,6 +414,12 @@ func (a *App) cursorShapeAt(mx, my int, btns tcell.ButtonMask) string {
 	for _, lh := range a.linkHits {
 		if lh.y == my && mx >= lh.startX && mx < lh.endX {
 			return mouseCursorPointer
+		}
+	}
+	if a.agentRespOpen && !a.agentRespAnchored && a.agentRespBox[2] > 0 && a.agentRespBox[3] > 0 {
+		bx, by, bw := a.agentRespBox[0], a.agentRespBox[1], a.agentRespBox[2]
+		if my == by && mx >= bx && mx < bx+bw {
+			return mouseCursorNSResize
 		}
 	}
 	if a.showCommitsSidebar && a.commitMeta != nil && a.commitHdrBox[2] > 0 && a.commitHdrBox[3] > 0 {

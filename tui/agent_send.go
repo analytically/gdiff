@@ -89,6 +89,7 @@ func (a *App) handleAgentPickerKey(ctx context.Context, ev *tcell.EventKey) bool
 	switch ev.Key() {
 	case tcell.KeyEscape, tcell.KeyCtrlC:
 		a.showAgentPicker = false
+		a.pendingAgentDocked = false
 	case tcell.KeyTab, tcell.KeyRight:
 		a.agentKind = (a.agentKind + 1) % 3
 	case tcell.KeyBacktab, tcell.KeyLeft:
@@ -163,6 +164,7 @@ func (a *App) handleAgentPickerMouse(ctx context.Context, mx, my int, btns tcell
 	bx, by, bw, bh := a.agentBox[0], a.agentBox[1], a.agentBox[2], a.agentBox[3]
 	if bw <= 0 || mx < bx || mx >= bx+bw || my < by || my >= by+bh {
 		a.showAgentPicker = false
+		a.pendingAgentDocked = false
 		return true
 	}
 	// Click mode tabs on header row.
@@ -273,13 +275,16 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 	if a.agentCursor < 0 || a.agentCursor >= len(sessions) {
 		a.statusMsg = "no agent session selected"
 		a.showAgentPicker = false
+		a.pendingAgentDocked = false
 		return
 	}
 	target := sessions[a.agentCursor]
 	payload, err := a.buildAgentPayload(ctx, a.agentKind, a.agentMessage)
 	if err != nil {
+		a.pendingAgentDocked = false
 		a.statusMsg = "agent payload error: " + err.Error()
 		a.showAgentPicker = false
+		a.pendingAgentDocked = false
 		return
 	}
 	a.showAgentPicker = false
@@ -334,7 +339,6 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 		a.agentRespStreamBuf = ""
 		a.agentRespThought = ""
 		a.agentRespThoughtExpanded = false
-		a.agentRespToolStatus = ""
 		a.agentRespToolCalls = nil
 		a.agentRespStartedAt = time.Now()
 		a.agentRespSpinnerFrame = 0
@@ -368,6 +372,7 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 		a.sendAGYAsync(reqCtx, gen, target, payload, sendOpts, title, false)
 		return
 	}
+	a.pendingAgentDocked = false
 	msg, err := agents.Send(ctx, target, payload)
 	if err != nil {
 		// Copy to clipboard so the user never loses the payload if a CLI isn't ready.

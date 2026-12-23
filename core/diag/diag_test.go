@@ -27,7 +27,7 @@ func TestDiagPprofMetricsLogAndProfiles(t *testing.T) {
 	tracePath := filepath.Join(dir, "trace.out")
 
 	s, err := Start(Options{
-		PprofAddr:  "127.0.0.1:0",
+		PprofAddr:  ":0",
 		LogPath:    logPath,
 		CPUProfile: cpuPath,
 		TracePath:  tracePath,

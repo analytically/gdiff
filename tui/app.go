@@ -260,7 +260,6 @@ type App struct {
 	agentRespStreamBuf       string
 	agentRespThought         string
 	agentRespThoughtExpanded bool
-	agentRespToolStatus      string
 	agentRespToolCalls       []agyToolCall
 	agentRespStartedAt       time.Time
 	agentRespSpinnerFrame    int
@@ -271,6 +270,7 @@ type App struct {
 	acpSpawnSandbox          bool
 	acpEffectiveMode         string
 	acpActiveGen             uint64
+	acpTurnGen               uint64
 	acpTurnText              *strings.Builder
 	acpCommands              []acp.CommandInfo
 	acpPermReq               *acpPermEvent
@@ -799,7 +799,6 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 				}
 				a.agentRespCancel = nil
 				a.agentRespLoading = false
-				a.agentRespToolStatus = ""
 				a.agentRespToolCalls = nil
 				a.agentRespThought = ""
 				a.agentRespThoughtExpanded = false
@@ -832,12 +831,14 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 							a.agentRespBody = e.body
 						}
 					}
+					savedNote := ""
 					if a.agentRespAnchored && a.agentRespAnchor.filePath != "" {
 						a.upsertPersistedAgentCard(a.agentRespAnchor, e.title, a.agentRespExtractedTitle, a.agentRespBody)
 						// Card is now persisted and always shown; clear active transient state.
 						a.agentRespOpen = false
+						savedNote = " (saved)"
 					}
-					a.statusMsg = e.title + " replied (saved)"
+					a.statusMsg = e.title + " replied" + savedNote
 				}
 				if a.agentRespAnchored {
 					a.syncInlineAgentLayout(a.diffPaneWidth())
@@ -2466,6 +2467,29 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			return
 		}
 	}
+	// Active drag of the docked agent drawer must run BEFORE handleAgentResponseMouse
+	// so dragging downward or releasing inside the drawer is never swallowed.
+	if a.draggingAgentDrawer {
+		if btns&tcell.Button1 == 0 {
+			a.draggingAgentDrawer = false
+		} else {
+			promptTop := a.height - 1 - a.commitPromptBarHeight()
+			avail := promptTop - topBodyY - a.pinnedCommitHeaderHeight()
+			maxH := max(4, avail-5)
+			desired := promptTop - my
+			if desired <= 2 {
+				a.agentDrawerCollapsed = true
+			} else {
+				if desired > maxH {
+					desired = maxH
+				}
+				a.agentDrawerCollapsed = false
+				a.agentDrawerCustomH = desired
+			}
+			a.clampScroll(a.bodyH())
+		}
+		return
+	}
 	if a.agentRespOpen || len(a.agentRespBtns) > 0 {
 		if a.handleAgentResponseMouse(ev) {
 			return
@@ -2762,28 +2786,6 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 				a.commitHdrCacheW = 0
 				a.rebuildLayoutPreservingActiveFile(nil)
 			}
-		}
-		return
-	}
-	// Handle dragging the top border of the docked bottom agent response drawer.
-	if a.draggingAgentDrawer {
-		if btns&tcell.Button1 == 0 {
-			a.draggingAgentDrawer = false
-		} else {
-			promptTop := a.height - 1 - a.commitPromptBarHeight()
-			avail := promptTop - topBodyY - a.pinnedCommitHeaderHeight()
-			maxH := max(4, avail-5)
-			desired := promptTop - my
-			if desired <= 2 {
-				a.agentDrawerCollapsed = true
-			} else {
-				if desired > maxH {
-					desired = maxH
-				}
-				a.agentDrawerCollapsed = false
-				a.agentDrawerCustomH = desired
-			}
-			a.clampScroll(a.bodyH())
 		}
 		return
 	}

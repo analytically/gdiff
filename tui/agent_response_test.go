@@ -88,15 +88,32 @@ func TestAgentResponseWheelPassthroughAndAnchorTracking(t *testing.T) {
 	if app.handleAgentResponseMouse(tcell.NewEventMouse(bx+2, 2, tcell.WheelDown, tcell.ModNone)) {
 		t.Fatal("expected wheel above docked drawer to pass through")
 	}
-	// Dragging top border resizes drawer height cleanly.
+	// Dragging top border UP resizes taller, then DOWN shrinks cleanly (never swallowed by drawer!).
 	app.handleMouse(tcell.NewEventMouse(bx+20, by, tcell.Button1, tcell.ModNone))
 	if !app.draggingAgentDrawer {
 		t.Fatal("expected mouse down on top border to start draggingAgentDrawer")
 	}
 	app.handleMouse(tcell.NewEventMouse(bx+20, by-3, tcell.Button1, tcell.ModNone))
-	app.handleMouse(tcell.NewEventMouse(bx+20, by-3, tcell.ButtonNone, tcell.ModNone))
-	if app.draggingAgentDrawer || app.agentDrawerCustomH != bh+3 {
-		t.Fatalf("expected drawer resized to %d after drag, got dragging=%v customH=%d", bh+3, app.draggingAgentDrawer, app.agentDrawerCustomH)
+	if app.agentDrawerCustomH != bh+3 {
+		t.Fatalf("expected drawer dragged taller to %d, got %d", bh+3, app.agentDrawerCustomH)
+	}
+	// Dragging downward INTO the drawer interior must still resize (and release inside must stop dragging).
+	app.render()
+	newBy := app.agentRespBox[1]
+	app.handleMouse(tcell.NewEventMouse(bx+20, newBy+2, tcell.Button1, tcell.ModNone))
+	if app.agentDrawerCustomH != bh+1 {
+		t.Fatalf("expected drawer dragged shorter to %d, got %d", bh+1, app.agentDrawerCustomH)
+	}
+	app.handleMouse(tcell.NewEventMouse(bx+20, newBy+2, tcell.ButtonNone, tcell.ModNone))
+	if app.draggingAgentDrawer {
+		t.Fatal("expected mouse release inside drawer to stop draggingAgentDrawer")
+	}
+	// Single-clicking the collapsed drawer header expands it back.
+	app.agentDrawerCollapsed = true
+	app.render()
+	app.handleMouse(tcell.NewEventMouse(bx+4, app.agentRespBox[1]+1, tcell.Button1, tcell.ModNone))
+	if app.agentDrawerCollapsed {
+		t.Fatal("expected clicking collapsed drawer header to expand drawer")
 	}
 	// Diff scrolling leaves the docked drawer anchored above the prompt bar.
 	app.scrollY = 3

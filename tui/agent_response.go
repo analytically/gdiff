@@ -358,7 +358,6 @@ func (a *App) cancelAgentResponse() {
 	}
 	a.agentRespGen++
 	a.agentRespLoading = false
-	a.agentRespToolStatus = ""
 	a.agentRespThought = ""
 }
 
@@ -410,7 +409,6 @@ func (a *App) triggerAgentFollowUp(followUpPrompt string, appendResp bool) {
 	a.agentRespStreamBuf = ""
 	a.agentRespThought = ""
 	a.agentRespThoughtExpanded = false
-	a.agentRespToolStatus = ""
 	a.agentRespToolCalls = nil
 	a.agentRespStartedAt = time.Now()
 	a.agentRespSpinnerFrame = 0
@@ -1261,6 +1259,9 @@ func (a *App) drawAgentResponseOverlay(w, h int) {
 		if limitX-hx > textDisplayWidth(suffix)+1 {
 			drawTextEllipRight(a.screen, hx, headerY, limitX, suffix, mutedSt)
 		}
+		a.agentRespBtns = append(a.agentRespBtns, agentRespBtnHit{
+			y: headerY, startX: bx, endX: limitX, action: "toggle_drawer",
+		})
 		return
 	}
 	if a.agentRespLoading {
@@ -1452,6 +1453,17 @@ func (a *App) handleAgentResponseKey(ev *tcell.EventKey) bool {
 }
 
 func (a *App) handleAgentCardButton(bh agentRespBtnHit) {
+	if bh.action == "toggle_drawer" {
+		if a.agentDrawerCollapsed {
+			a.agentDrawerCollapsed = false
+			a.agentDrawerCustomH = a.prevAgentDrawerH
+		} else {
+			a.prevAgentDrawerH = a.agentDrawerCustomH
+			a.agentDrawerCollapsed = true
+		}
+		a.clampScroll(a.bodyH())
+		return
+	}
 	if bh.action == "toggle_thought" {
 		a.agentRespThoughtExpanded = !a.agentRespThoughtExpanded
 		a.agentRespCacheLines = nil

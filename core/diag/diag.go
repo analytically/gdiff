@@ -298,6 +298,9 @@ func Start(opts Options) (*Session, error) {
 		addr := opts.PprofAddr
 		if addr == "1" || strings.EqualFold(addr, "true") {
 			addr = "127.0.0.1:6060"
+		} else if strings.HasPrefix(addr, ":") {
+			// Default bare ":port" to loopback so local profiling isn't exposed on all interfaces.
+			addr = "127.0.0.1" + addr
 		}
 		ln, err := net.Listen("tcp", addr)
 		if err != nil {

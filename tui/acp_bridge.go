@@ -140,6 +140,8 @@ func (a *App) cancelACPTurn() {
 	a.acpMu.Lock()
 	c := a.acpClient
 	sid := a.acpSessionID
+	a.acpTurnText = nil
+	a.acpTurnGen = 0
 	a.acpMu.Unlock()
 	if c != nil && sid != "" {
 		go func() { _ = c.Cancel(sid) }()
@@ -198,7 +200,7 @@ func (a *App) ensureACPClient(ctx context.Context, opts agents.SendOptions) (*ac
 		OnUpdate: func(ev acp.UpdateEvent) {
 			a.acpMu.Lock()
 			gen := a.acpActiveGen
-			if ev.Kind == acp.UpdateText && a.acpTurnText != nil {
+			if ev.Kind == acp.UpdateText && a.acpTurnText != nil && a.acpTurnGen == gen {
 				a.acpTurnText.WriteString(ev.Text)
 			}
 			a.acpMu.Unlock()
@@ -385,6 +387,7 @@ func (a *App) runAGYTurnACP(ctx context.Context, gen uint64, target agents.Sessi
 		if res, lerr := c.LoadSession(ctx, target.ID, repoDir); lerr == nil {
 			sid = res.SessionID
 		} else {
+			diag.Log("acp_load_fallback", map[string]any{"sessionId": target.ID, "err": lerr.Error()})
 			res, nerr := c.NewSession(ctx, repoDir)
 			if nerr != nil {
 				return "", nerr, false
@@ -406,11 +409,13 @@ func (a *App) runAGYTurnACP(ctx context.Context, gen uint64, target agents.Sessi
 	var streamed strings.Builder
 	a.acpMu.Lock()
 	a.acpTurnText = &streamed
+	a.acpTurnGen = gen
 	a.acpMu.Unlock()
 	defer func() {
 		a.acpMu.Lock()
 		if a.acpTurnText == &streamed {
 			a.acpTurnText = nil
+			a.acpTurnGen = 0
 		}
 		a.acpMu.Unlock()
 	}()
@@ -450,14 +455,6 @@ func (a *App) handleACPStreamEvent(e *acpStreamEvent) {
 	case acp.UpdateToolCall:
 		diag.RecordACPToolCall()
 		a.upsertToolCall(ev.ToolCallID, ev.ToolTitle, ev.ToolStatus)
-		label := strings.TrimSpace(ev.ToolTitle)
-		if label != "" {
-			if ev.ToolStatus != "" && ev.ToolStatus != "completed" {
-				a.agentRespToolStatus = label + " (" + ev.ToolStatus + ")"
-			} else {
-				a.agentRespToolStatus = label
-			}
-		}
 		a.agentRespCacheLines = nil
 		if a.agentRespAnchored {
 			a.syncInlineAgentLayout(a.diffPaneWidth())
