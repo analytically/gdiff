@@ -205,9 +205,11 @@ type SessionUpdateParams struct {
 }
 
 // SessionUpdate holds the union fields of an ACP session update.
+// Content is RawMessage because message/thought chunks send an object while
+// tool_call_update sends an array of content items.
 type SessionUpdate struct {
 	SessionUpdate     string                `json:"sessionUpdate"`
-	Content           *ContentBlock         `json:"content,omitempty"`
+	Content           json.RawMessage       `json:"content,omitempty"`
 	ToolCallID        string                `json:"toolCallId,omitempty"`
 	Title             string                `json:"title,omitempty"`
 	Kind              string                `json:"kind,omitempty"`

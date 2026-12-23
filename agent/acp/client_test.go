@@ -156,7 +156,7 @@ func TestHelperACPServer(t *testing.T) {
 						"method":  "session/update",
 						"params": SessionUpdateParams{
 							SessionID: p.SessionID,
-							Update:    SessionUpdate{SessionUpdate: "agent_message_chunk", Content: &ContentBlock{Type: "text", Text: "perm=" + res.Outcome.Outcome + ":" + res.Outcome.OptionID}},
+							Update:    SessionUpdate{SessionUpdate: "agent_message_chunk", Content: json.RawMessage(`{"type":"text","text":"` + "perm=" + res.Outcome.Outcome + ":" + res.Outcome.OptionID + `"}`)},
 						},
 					})
 				}
@@ -168,7 +168,7 @@ func TestHelperACPServer(t *testing.T) {
 				"method":  "session/update",
 				"params": SessionUpdateParams{
 					SessionID: p.SessionID,
-					Update:    SessionUpdate{SessionUpdate: "agent_thought_chunk", Content: &ContentBlock{Type: "text", Text: "thinking..."}},
+					Update:    SessionUpdate{SessionUpdate: "agent_thought_chunk", Content: json.RawMessage(`{"type":"text","text":"thinking..."}`)},
 				},
 			})
 			send(map[string]any{
@@ -179,12 +179,19 @@ func TestHelperACPServer(t *testing.T) {
 					Update:    SessionUpdate{SessionUpdate: "tool_call", ToolCallID: "tc-1", Title: "Read foo.go", Status: "in_progress"},
 				},
 			})
+			// Real agy acp sends content as an array on tool_call_update; verify it parses cleanly.
 			send(map[string]any{
 				"jsonrpc": "2.0",
 				"method":  "session/update",
-				"params": SessionUpdateParams{
-					SessionID: p.SessionID,
-					Update:    SessionUpdate{SessionUpdate: "agent_message_chunk", Content: &ContentBlock{Type: "text", Text: "Hello "}},
+				"params": map[string]any{
+					"sessionId": p.SessionID,
+					"update": map[string]any{
+						"sessionUpdate": "tool_call_update",
+						"toolCallId":    "tc-1",
+						"title":         "Read foo.go",
+						"status":        "completed",
+						"content":       []map[string]any{{"type": "content", "content": map[string]any{"type": "text", "text": "ok"}}},
+					},
 				},
 			})
 			send(map[string]any{
@@ -192,7 +199,15 @@ func TestHelperACPServer(t *testing.T) {
 				"method":  "session/update",
 				"params": SessionUpdateParams{
 					SessionID: p.SessionID,
-					Update:    SessionUpdate{SessionUpdate: "agent_message_chunk", Content: &ContentBlock{Type: "text", Text: promptText}},
+					Update:    SessionUpdate{SessionUpdate: "agent_message_chunk", Content: json.RawMessage(`{"type":"text","text":"Hello "}`)},
+				},
+			})
+			send(map[string]any{
+				"jsonrpc": "2.0",
+				"method":  "session/update",
+				"params": SessionUpdateParams{
+					SessionID: p.SessionID,
+					Update:    SessionUpdate{SessionUpdate: "agent_message_chunk", Content: json.RawMessage(`{"type":"text","text":` + `"` + promptText + `"` + `}`)},
 				},
 			})
 			send(map[string]any{"jsonrpc": "2.0", "id": env.ID, "result": SessionPromptResult{StopReason: "end_turn"}})
@@ -254,7 +269,7 @@ func TestACPClientStreamingConfigCancelAndPermission(t *testing.T) {
 		t.Fatalf("Prompt got %+v err=%v", res, err)
 	}
 	mu.Lock()
-	var textBuf, thoughtBuf, toolTitle string
+	var textBuf, thoughtBuf, toolTitle, toolStatus string
 	var gotCmds bool
 	for _, ev := range events {
 		switch ev.Kind {
@@ -264,13 +279,14 @@ func TestACPClientStreamingConfigCancelAndPermission(t *testing.T) {
 			thoughtBuf += ev.Text
 		case UpdateToolCall:
 			toolTitle = ev.ToolTitle
+			toolStatus = ev.ToolStatus
 		case UpdateCommands:
 			gotCmds = len(ev.Commands) == 2
 		}
 	}
 	mu.Unlock()
-	if textBuf != "Hello world" || thoughtBuf != "thinking..." || toolTitle != "Read foo.go" || !gotCmds {
-		t.Fatalf("unexpected streamed events: text=%q thought=%q tool=%q cmds=%v", textBuf, thoughtBuf, toolTitle, gotCmds)
+	if textBuf != "Hello world" || thoughtBuf != "thinking..." || toolTitle != "Read foo.go" || toolStatus != "completed" || !gotCmds {
+		t.Fatalf("unexpected streamed events: text=%q thought=%q tool=%q status=%q cmds=%v", textBuf, thoughtBuf, toolTitle, toolStatus, gotCmds)
 	}
 
 	// Permission request callback round-trip.

@@ -67,7 +67,7 @@ func TestHelperTUIACPServer(t *testing.T) {
 				"method":  "session/update",
 				"params": acp.SessionUpdateParams{
 					SessionID: "tui-sess-1",
-					Update:    acp.SessionUpdate{SessionUpdate: "agent_thought_chunk", Content: &acp.ContentBlock{Type: "text", Text: "Checking diff"}},
+					Update:    acp.SessionUpdate{SessionUpdate: "agent_thought_chunk", Content: json.RawMessage(`{"type":"text","text":"Checking diff"}`)},
 				},
 			})
 			_ = enc.Encode(map[string]any{
@@ -83,7 +83,7 @@ func TestHelperTUIACPServer(t *testing.T) {
 				"method":  "session/update",
 				"params": acp.SessionUpdateParams{
 					SessionID: "tui-sess-1",
-					Update:    acp.SessionUpdate{SessionUpdate: "agent_message_chunk", Content: &acp.ContentBlock{Type: "text", Text: "Title: AST summary\n\n"}},
+					Update:    acp.SessionUpdate{SessionUpdate: "agent_message_chunk", Content: json.RawMessage(`{"type":"text","text":"Title: AST summary\n\n"}`)},
 				},
 			})
 			_ = enc.Encode(map[string]any{
@@ -91,7 +91,7 @@ func TestHelperTUIACPServer(t *testing.T) {
 				"method":  "session/update",
 				"params": acp.SessionUpdateParams{
 					SessionID: "tui-sess-1",
-					Update:    acp.SessionUpdate{SessionUpdate: "agent_message_chunk", Content: &acp.ContentBlock{Type: "text", Text: "Looks clean."}},
+					Update:    acp.SessionUpdate{SessionUpdate: "agent_message_chunk", Content: json.RawMessage(`{"type":"text","text":"Looks clean."}`)},
 				},
 			})
 			_ = enc.Encode(map[string]any{
@@ -162,11 +162,16 @@ func TestACPBridgeStreamingCommandsAndPermissionBar(t *testing.T) {
 		t.Fatalf("expected expanded thought block, got %+v", lines)
 	}
 	app.handleACPStreamEvent(&acpStreamEvent{when: time.Now(), gen: 1, ev: acp.UpdateEvent{Kind: acp.UpdateToolCall, ToolCallID: "t1", ToolTitle: "Read main.go", ToolStatus: "in_progress"}})
+	// Repeated read of the same file deduplicates to a single row with ×2.
+	app.handleACPStreamEvent(&acpStreamEvent{when: time.Now(), gen: 1, ev: acp.UpdateEvent{Kind: acp.UpdateToolCall, ToolCallID: "t1b", ToolTitle: "Read main.go", ToolStatus: "in_progress"}})
+	// Internal AGY MCP schema / step output plumbing is hidden.
+	app.handleACPStreamEvent(&acpStreamEvent{when: time.Now(), gen: 1, ev: acp.UpdateEvent{Kind: acp.UpdateToolCall, ToolCallID: "t-int1", ToolTitle: "File ../../../.gemini/antigravity-cli/mcp/spannercg/spannercg_explore.json", ToolStatus: "in_progress"}})
+	app.handleACPStreamEvent(&acpStreamEvent{when: time.Now(), gen: 1, ev: acp.UpdateEvent{Kind: acp.UpdateToolCall, ToolCallID: "t-int2", ToolTitle: "File ../../../.gemini/antigravity-cli/brain/abc/.system_generated/steps/5/output.txt", ToolStatus: "in_progress"}})
 	app.handleACPStreamEvent(&acpStreamEvent{when: time.Now(), gen: 1, ev: acp.UpdateEvent{Kind: acp.UpdateToolCall, ToolCallID: "t2", ToolTitle: "Run go test", ToolStatus: "completed"}})
 	app.handleACPStreamEvent(&acpStreamEvent{when: time.Now(), gen: 1, ev: acp.UpdateEvent{Kind: acp.UpdateToolCall, ToolCallID: "t3", ToolTitle: "Lint check", ToolStatus: "failed"}})
-	var sawRunning, sawDone, sawFailed bool
+	var sawRunning, sawDone, sawFailed, sawInternal bool
 	for _, ln := range app.agentResponseStyledLines(80) {
-		if strings.HasPrefix(ln.text, "● Read main.go") {
+		if strings.HasPrefix(ln.text, "● Read main.go ×2") {
 			sawRunning = true
 		}
 		if strings.HasPrefix(ln.text, "✓ Run go test") {
@@ -175,10 +180,13 @@ func TestACPBridgeStreamingCommandsAndPermissionBar(t *testing.T) {
 		if strings.HasPrefix(ln.text, "✗ Lint check") {
 			sawFailed = true
 		}
+		if strings.Contains(ln.text, ".gemini/antigravity-cli") {
+			sawInternal = true
+		}
 	}
-	if !sawRunning || !sawDone || !sawFailed {
-		t.Fatalf("expected stacked ●/✓/✗ tool timeline (run=%v done=%v fail=%v), got %+v",
-			sawRunning, sawDone, sawFailed, app.agentResponseStyledLines(80))
+	if !sawRunning || !sawDone || !sawFailed || sawInternal {
+		t.Fatalf("expected filtered deduped ●/✓/✗ tool timeline (run=%v done=%v fail=%v internal=%v), got %+v",
+			sawRunning, sawDone, sawFailed, sawInternal, app.agentResponseStyledLines(80))
 	}
 	app.handleACPStreamEvent(&acpStreamEvent{when: time.Now(), gen: 1, ev: acp.UpdateEvent{Kind: acp.UpdateText, Text: "Streaming chunk"}})
 	if !strings.Contains(app.agentRespBody, "Streaming chunk") {

@@ -524,12 +524,18 @@ func (a *App) agentResponseStyledLines(innerW int) []styledRespLine {
 				titleFG = a.theme.DelFG
 			}
 			line := glyph + " " + tc.Title
+			spans := []highlight.Span{
+				{Start: 0, End: len(glyph), FG: glyphFG, Bold: true},
+				{Start: len(glyph), End: len(line), FG: titleFG},
+			}
+			if tc.Count > 1 {
+				cntStart := len(line)
+				line += fmt.Sprintf(" ×%d", tc.Count)
+				spans = append(spans, highlight.Span{Start: cntStart, End: len(line), FG: a.theme.Muted})
+			}
 			out = append(out, styledRespLine{
-				text: line,
-				spans: []highlight.Span{
-					{Start: 0, End: len(glyph), FG: glyphFG, Bold: true},
-					{Start: len(glyph), End: len(line), FG: titleFG},
-				},
+				text:  line,
+				spans: spans,
 			})
 		}
 	}

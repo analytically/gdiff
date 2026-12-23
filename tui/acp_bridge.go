@@ -16,6 +16,7 @@ type agyToolCall struct {
 	ID     string
 	Title  string
 	Status string
+	Count  int
 }
 
 type agySpinnerTickEvent struct {
@@ -68,14 +69,29 @@ func (a *App) startAGYSpinner(reqCtx context.Context, gen uint64) {
 	}()
 }
 
+func isInternalAGYToolCall(title string) bool {
+	norm := strings.ReplaceAll(strings.ToLower(title), "\\", "/")
+	if strings.Contains(norm, ".gemini/antigravity-cli/mcp/") {
+		return true
+	}
+	if strings.Contains(norm, ".gemini/antigravity-cli/brain/") && strings.Contains(norm, "/.system_generated/") {
+		return true
+	}
+	return false
+}
+
 func (a *App) upsertToolCall(id, title, status string) {
 	title = strings.TrimSpace(title)
+	if isInternalAGYToolCall(title) {
+		return
+	}
 	if id == "" {
 		id = title
 	}
 	if id == "" {
 		return
 	}
+	// Update existing call with the same ID (e.g. in_progress -> completed).
 	for i := range a.agentRespToolCalls {
 		if a.agentRespToolCalls[i].ID == id {
 			if title != "" {
@@ -90,10 +106,20 @@ func (a *App) upsertToolCall(id, title, status string) {
 	if title == "" {
 		title = id
 	}
+	// Deduplicate repeated tool calls with the same title (e.g. multiple range reads of one file).
+	for i := range a.agentRespToolCalls {
+		if a.agentRespToolCalls[i].Title == title {
+			a.agentRespToolCalls[i].ID = id
+			a.agentRespToolCalls[i].Status = status
+			a.agentRespToolCalls[i].Count++
+			return
+		}
+	}
 	a.agentRespToolCalls = append(a.agentRespToolCalls, agyToolCall{
 		ID:     id,
 		Title:  title,
 		Status: status,
+		Count:  1,
 	})
 }
 
@@ -454,6 +480,7 @@ func (a *App) handleACPStreamEvent(e *acpStreamEvent) {
 		}
 	case acp.UpdateToolCall:
 		diag.RecordACPToolCall()
+		diag.Log("acp_tool_call", map[string]any{"id": ev.ToolCallID, "title": ev.ToolTitle, "status": ev.ToolStatus})
 		a.upsertToolCall(ev.ToolCallID, ev.ToolTitle, ev.ToolStatus)
 		a.agentRespCacheLines = nil
 		if a.agentRespAnchored {

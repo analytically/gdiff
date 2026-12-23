@@ -270,17 +270,19 @@ func (c *Client) handleSessionUpdate(raw json.RawMessage) {
 	ev.SessionID = p.SessionID
 	switch u.SessionUpdate {
 	case "agent_message_chunk":
-		if u.Content == nil || u.Content.Text == "" {
+		var cb ContentBlock
+		if len(u.Content) == 0 || json.Unmarshal(u.Content, &cb) != nil || cb.Text == "" {
 			return
 		}
 		ev.Kind = UpdateText
-		ev.Text = u.Content.Text
+		ev.Text = cb.Text
 	case "agent_thought_chunk":
-		if u.Content == nil || u.Content.Text == "" {
+		var cb ContentBlock
+		if len(u.Content) == 0 || json.Unmarshal(u.Content, &cb) != nil || cb.Text == "" {
 			return
 		}
 		ev.Kind = UpdateThought
-		ev.Text = u.Content.Text
+		ev.Text = cb.Text
 	case "tool_call", "tool_call_update":
 		ev.Kind = UpdateToolCall
 		ev.ToolCallID = u.ToolCallID
