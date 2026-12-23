@@ -13,10 +13,11 @@ import (
 )
 
 type agyToolCall struct {
-	ID     string
-	Title  string
-	Status string
-	Count  int
+	ID       string
+	Title    string
+	Status   string
+	Count    int
+	Statuses map[string]string
 }
 
 type agySpinnerTickEvent struct {
@@ -80,6 +81,23 @@ func isInternalAGYToolCall(title string) bool {
 	return false
 }
 
+func aggregateToolStatus(statuses map[string]string) string {
+	hasFail := false
+	for _, st := range statuses {
+		low := strings.ToLower(st)
+		if low == "" || low == "in_progress" || low == "pending" {
+			return "in_progress"
+		}
+		if low == "failed" || low == "error" || low == "cancelled" {
+			hasFail = true
+		}
+	}
+	if hasFail {
+		return "failed"
+	}
+	return "completed"
+}
+
 func (a *App) upsertToolCall(id, title, status string) {
 	title = strings.TrimSpace(title)
 	if isInternalAGYToolCall(title) {
@@ -91,35 +109,39 @@ func (a *App) upsertToolCall(id, title, status string) {
 	if id == "" {
 		return
 	}
-	// Update existing call with the same ID (e.g. in_progress -> completed).
+	// 1) Update existing row that already tracks this exact toolCallId (never double-counts).
 	for i := range a.agentRespToolCalls {
-		if a.agentRespToolCalls[i].ID == id {
+		tc := &a.agentRespToolCalls[i]
+		if _, ok := tc.Statuses[id]; ok {
 			if title != "" {
-				a.agentRespToolCalls[i].Title = title
+				tc.Title = title
 			}
-			if status != "" {
-				a.agentRespToolCalls[i].Status = status
-			}
+			tc.Statuses[id] = status
+			tc.Status = aggregateToolStatus(tc.Statuses)
+			tc.Count = len(tc.Statuses)
 			return
 		}
 	}
 	if title == "" {
 		title = id
 	}
-	// Deduplicate repeated tool calls with the same title (e.g. multiple range reads of one file).
+	// 2) Deduplicate distinct calls sharing the same title (e.g. multiple range reads of one file).
 	for i := range a.agentRespToolCalls {
-		if a.agentRespToolCalls[i].Title == title {
-			a.agentRespToolCalls[i].ID = id
-			a.agentRespToolCalls[i].Status = status
-			a.agentRespToolCalls[i].Count++
+		tc := &a.agentRespToolCalls[i]
+		if tc.Title == title {
+			tc.ID = id
+			tc.Statuses[id] = status
+			tc.Status = aggregateToolStatus(tc.Statuses)
+			tc.Count = len(tc.Statuses)
 			return
 		}
 	}
 	a.agentRespToolCalls = append(a.agentRespToolCalls, agyToolCall{
-		ID:     id,
-		Title:  title,
-		Status: status,
-		Count:  1,
+		ID:       id,
+		Title:    title,
+		Status:   status,
+		Count:    1,
+		Statuses: map[string]string{id: status},
 	})
 }
 
@@ -242,6 +264,7 @@ func (a *App) ensureACPClient(ctx context.Context, opts agents.SendOptions) (*ac
 		OnPermission: func(pctx context.Context, req acp.PermissionRequestParams) acp.PermissionOutcome {
 			a.acpMu.Lock()
 			mode := a.acpEffectiveMode
+			turnDone := a.acpTurnDone
 			a.acpMu.Unlock()
 			if mode == "" {
 				mode = "auto"
@@ -264,6 +287,8 @@ func (a *App) ensureACPClient(ctx context.Context, opts agents.SendOptions) (*ac
 			select {
 			case out := <-reply:
 				return out
+			case <-turnDone:
+				return acp.PermissionOutcome{Outcome: "cancelled"}
 			case <-pctx.Done():
 				return acp.PermissionOutcome{Outcome: "cancelled"}
 			}
@@ -436,12 +461,14 @@ func (a *App) runAGYTurnACP(ctx context.Context, gen uint64, target agents.Sessi
 	a.acpMu.Lock()
 	a.acpTurnText = &streamed
 	a.acpTurnGen = gen
+	a.acpTurnDone = ctx.Done()
 	a.acpMu.Unlock()
 	defer func() {
 		a.acpMu.Lock()
 		if a.acpTurnText == &streamed {
 			a.acpTurnText = nil
 			a.acpTurnGen = 0
+			a.acpTurnDone = nil
 		}
 		a.acpMu.Unlock()
 	}()

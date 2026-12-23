@@ -216,16 +216,24 @@ func (a *App) agentResponseStyledLinesCached(innerW int) []styledRespLine {
 	if innerW < 10 {
 		innerW = 10
 	}
-	if !a.agentRespLoading && a.agentRespCacheW == innerW && !a.agentRespCacheLoading && a.agentRespCacheBody == a.agentRespBody && a.agentRespCacheLines != nil {
+	sig := ""
+	if a.agentRespLoading {
+		var b strings.Builder
+		fmt.Fprintf(&b, "L:%d:%d:%t:%t", innerW, len(a.agentRespThought), a.agentRespThoughtExpanded, a.acpPermReq != nil)
+		for _, tc := range a.agentRespToolCalls {
+			fmt.Fprintf(&b, "|%s:%s:%d", tc.ID, tc.Status, tc.Count)
+		}
+		sig = b.String()
+	}
+	if a.agentRespCacheW == innerW && a.agentRespCacheLoading == a.agentRespLoading && a.agentRespCacheBody == a.agentRespBody && a.agentRespCacheSig == sig && a.agentRespCacheLines != nil {
 		return a.agentRespCacheLines
 	}
 	lines := a.agentResponseStyledLines(innerW)
-	if !a.agentRespLoading {
-		a.agentRespCacheBody = a.agentRespBody
-		a.agentRespCacheLoading = false
-		a.agentRespCacheW = innerW
-		a.agentRespCacheLines = lines
-	}
+	a.agentRespCacheBody = a.agentRespBody
+	a.agentRespCacheLoading = a.agentRespLoading
+	a.agentRespCacheW = innerW
+	a.agentRespCacheSig = sig
+	a.agentRespCacheLines = lines
 	return lines
 }
 
@@ -413,6 +421,7 @@ func (a *App) triggerAgentFollowUp(followUpPrompt string, appendResp bool) {
 	a.agentRespStartedAt = time.Now()
 	a.agentRespSpinnerFrame = 0
 	a.agentRespScroll = 0
+	a.agentRespAutoFollow = true
 	title := a.agentRespCtx.title
 	if title == "" {
 		title = string(a.agentRespCtx.target.Provider)
@@ -1175,6 +1184,9 @@ func (a *App) drawAgentResponseOverlay(w, h int) {
 	if bodyH > 0 {
 		maxScroll = max(0, len(lines)-bodyH)
 	}
+	if a.agentRespAutoFollow && a.agentRespLoading && bodyH > 0 {
+		a.agentRespScroll = maxScroll
+	}
 	if a.agentRespScroll > maxScroll {
 		a.agentRespScroll = maxScroll
 	}
@@ -1248,7 +1260,7 @@ func (a *App) drawAgentResponseOverlay(w, h int) {
 		limitX = closeX - 1
 	}
 	title := a.agentRespExtractedTitle
-	if title == "" {
+	if title == "" && a.agentRespTitle != "" && a.agentRespTitle != "agy" && !strings.HasPrefix(a.agentRespTitle, "agy (") {
 		title = a.agentRespTitle
 	}
 	if title == "" {
@@ -1452,9 +1464,11 @@ func (a *App) handleAgentResponseKey(ev *tcell.EventKey) bool {
 	if a.agentRespScroll < 0 {
 		a.agentRespScroll = 0
 	}
-	if maxS := a.maxAgentRespOverlayScroll(); a.agentRespScroll > maxS {
+	maxS := a.maxAgentRespOverlayScroll()
+	if a.agentRespScroll > maxS {
 		a.agentRespScroll = maxS
 	}
+	a.agentRespAutoFollow = a.agentRespScroll >= maxS
 	return false
 }
 
@@ -1560,10 +1574,13 @@ func (a *App) handleAgentResponseMouse(ev *tcell.EventMouse) bool {
 			// Let wheel events outside the card scroll the underlying diff pane.
 			return false
 		}
+		maxS := a.maxAgentRespOverlayScroll()
 		if btns&tcell.WheelUp != 0 {
 			a.agentRespScroll = max(0, a.agentRespScroll-3)
+			a.agentRespAutoFollow = false
 		} else {
-			a.agentRespScroll = min(a.maxAgentRespOverlayScroll(), a.agentRespScroll+3)
+			a.agentRespScroll = min(maxS, a.agentRespScroll+3)
+			a.agentRespAutoFollow = a.agentRespScroll >= maxS
 		}
 		return true
 	}

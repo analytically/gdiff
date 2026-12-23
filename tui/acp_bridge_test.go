@@ -162,8 +162,10 @@ func TestACPBridgeStreamingCommandsAndPermissionBar(t *testing.T) {
 		t.Fatalf("expected expanded thought block, got %+v", lines)
 	}
 	app.handleACPStreamEvent(&acpStreamEvent{when: time.Now(), gen: 1, ev: acp.UpdateEvent{Kind: acp.UpdateToolCall, ToolCallID: "t1", ToolTitle: "Read main.go", ToolStatus: "in_progress"}})
-	// Repeated read of the same file deduplicates to a single row with ×2.
+	// Repeated read of the same file deduplicates to a single row with ×2, and finishing t1
+	// does NOT falsely bump Count to ×3 (stays ×2, flips to ✓ only once t1b also completes).
 	app.handleACPStreamEvent(&acpStreamEvent{when: time.Now(), gen: 1, ev: acp.UpdateEvent{Kind: acp.UpdateToolCall, ToolCallID: "t1b", ToolTitle: "Read main.go", ToolStatus: "in_progress"}})
+	app.handleACPStreamEvent(&acpStreamEvent{when: time.Now(), gen: 1, ev: acp.UpdateEvent{Kind: acp.UpdateToolCall, ToolCallID: "t1", ToolTitle: "Read main.go", ToolStatus: "completed"}})
 	// Internal AGY MCP schema / step output plumbing is hidden.
 	app.handleACPStreamEvent(&acpStreamEvent{when: time.Now(), gen: 1, ev: acp.UpdateEvent{Kind: acp.UpdateToolCall, ToolCallID: "t-int1", ToolTitle: "File ../../../.gemini/antigravity-cli/mcp/spannercg/spannercg_explore.json", ToolStatus: "in_progress"}})
 	app.handleACPStreamEvent(&acpStreamEvent{when: time.Now(), gen: 1, ev: acp.UpdateEvent{Kind: acp.UpdateToolCall, ToolCallID: "t-int2", ToolTitle: "File ../../../.gemini/antigravity-cli/brain/abc/.system_generated/steps/5/output.txt", ToolStatus: "in_progress"}})
@@ -187,6 +189,17 @@ func TestACPBridgeStreamingCommandsAndPermissionBar(t *testing.T) {
 	if !sawRunning || !sawDone || !sawFailed || sawInternal {
 		t.Fatalf("expected filtered deduped ●/✓/✗ tool timeline (run=%v done=%v fail=%v internal=%v), got %+v",
 			sawRunning, sawDone, sawFailed, sawInternal, app.agentResponseStyledLines(80))
+	}
+	// Once t1b also completes, the deduped row flips cleanly to ✓ Read main.go ×2.
+	app.handleACPStreamEvent(&acpStreamEvent{when: time.Now(), gen: 1, ev: acp.UpdateEvent{Kind: acp.UpdateToolCall, ToolCallID: "t1b", ToolTitle: "Read main.go", ToolStatus: "completed"}})
+	var sawReadDone bool
+	for _, ln := range app.agentResponseStyledLines(80) {
+		if strings.HasPrefix(ln.text, "✓ Read main.go ×2") {
+			sawReadDone = true
+		}
+	}
+	if !sawReadDone {
+		t.Fatalf("expected deduped row flipped to '✓ Read main.go ×2', got %+v", app.agentResponseStyledLines(80))
 	}
 	app.handleACPStreamEvent(&acpStreamEvent{when: time.Now(), gen: 1, ev: acp.UpdateEvent{Kind: acp.UpdateText, Text: "Streaming chunk"}})
 	if !strings.Contains(app.agentRespBody, "Streaming chunk") {

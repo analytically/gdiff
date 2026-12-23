@@ -240,6 +240,7 @@ type App struct {
 	agentRespExtractedTitle  string
 	agentRespBody            string
 	agentRespScroll          int
+	agentRespAutoFollow      bool
 	agentRespAnchorY         int
 	agentRespLastScrollY     int
 	agentRespBox             [4]int
@@ -256,6 +257,7 @@ type App struct {
 	agentRespCacheBody       string
 	agentRespCacheLoading    bool
 	agentRespCacheW          int
+	agentRespCacheSig        string
 	agentRespStreamBase      string
 	agentRespStreamBuf       string
 	agentRespThought         string
@@ -271,6 +273,7 @@ type App struct {
 	acpEffectiveMode         string
 	acpActiveGen             uint64
 	acpTurnGen               uint64
+	acpTurnDone              <-chan struct{}
 	acpTurnText              *strings.Builder
 	acpCommands              []acp.CommandInfo
 	acpPermReq               *acpPermEvent

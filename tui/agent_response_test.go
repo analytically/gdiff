@@ -115,6 +115,26 @@ func TestAgentResponseWheelPassthroughAndAnchorTracking(t *testing.T) {
 	if app.agentDrawerCollapsed {
 		t.Fatal("expected clicking collapsed drawer header to expand drawer")
 	}
+	// Streaming auto-follow keeps the bottom visible until the user scrolls up manually.
+	app.agentRespLoading = true
+	app.agentRespAutoFollow = true
+	app.agentRespScroll = 0
+	app.agentRespBody = strings.Repeat("stream line\n", 30)
+	app.render()
+	if want := app.maxAgentRespOverlayScroll(); want == 0 || app.agentRespScroll != want {
+		t.Fatalf("expected streaming auto-follow scroll=%d, got %d", want, app.agentRespScroll)
+	}
+	app.handleAgentResponseMouse(tcell.NewEventMouse(bx+2, by+3, tcell.WheelUp, tcell.ModNone))
+	if app.agentRespAutoFollow {
+		t.Fatal("expected WheelUp to disable agentRespAutoFollow")
+	}
+	prevScroll := app.agentRespScroll
+	app.agentRespBody += "one more line\n"
+	app.render()
+	if app.agentRespScroll != prevScroll {
+		t.Fatalf("expected manual scroll=%d preserved after WheelUp, got %d", prevScroll, app.agentRespScroll)
+	}
+	app.agentRespLoading = false
 	// Diff scrolling leaves the docked drawer anchored above the prompt bar.
 	app.scrollY = 3
 	app.render()

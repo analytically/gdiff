@@ -343,6 +343,7 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 		a.agentRespStartedAt = time.Now()
 		a.agentRespSpinnerFrame = 0
 		a.agentRespScroll = 0
+		a.agentRespAutoFollow = true
 		a.agentRespLastScrollY = a.scrollY
 		if a.sel.active {
 			_, _, y1, _ := a.sel.normalized()
