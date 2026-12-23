@@ -321,10 +321,6 @@ func (a *App) menuItems(id menuID) []menuItem {
 		}
 		return []menuItem{
 			// Panes & Layout
-			{label: "Commits mode", hint: "S-Tab", checked: &a.showCommitsSidebar, action: func(a *App) bool {
-				a.toggleCommitsSidebar()
-				return false
-			}},
 			{label: "Files sidebar", hint: "s", checked: &a.showSidebar, action: func(a *App) bool {
 				a.showSidebar = !a.showSidebar
 				if !a.showSidebar || a.sidebarWidth() == 0 {
