@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/vcs/git"
 )
 
 func TestHotReloadStateRoundTripAndCleanup(t *testing.T) {
@@ -106,5 +107,73 @@ func TestHotReloadEnvAndFileIdentity(t *testing.T) {
 	}
 	if !fileIdentityChanged(id1, fileIdentityOf(fi2)) {
 		t.Fatalf("expected replaced binary to report changed")
+	}
+}
+
+func TestHotReloadRestoresScrollAndFocusInCommitsMode(t *testing.T) {
+	app := New(changeset.Options{
+		Source:  changeset.SourceWorkingTree,
+		RepoDir: t.TempDir(),
+	})
+	app.showCommitsSidebar = true
+	app.focusSidebar = false
+	app.commitHash = "deadbeef1234"
+	app.commitsCursor = 4
+	app.commitsScroll = 3
+	app.commitsManualScroll = true
+	app.commitHdrCustomRows = 5
+	app.commitHdrScroll = 2
+	app.scrollY = 27
+	app.scrollX = 6
+	app.sidebarCursor = 2
+	app.sidebarScroll = 1
+	app.slots = []fileSlot{{entry: changeset.FileEntry{Index: 0, Path: "pkg/a.go"}}}
+	app.layout.offsets = []int{0}
+
+	st := app.captureReloadState()
+	path, err := writeReloadState(st)
+	if err != nil {
+		t.Fatalf("writeReloadState: %v", err)
+	}
+	t.Setenv(hotReloadStateEnv, path)
+	loaded := consumeReloadState()
+	if loaded == nil {
+		t.Fatal("expected reloaded state")
+	}
+
+	restored := New(changeset.Options{
+		Source:  changeset.SourceWorkingTree,
+		RepoDir: app.opts.RepoDir,
+	})
+	restored.width, restored.height = 120, 30
+	restored.applyReloadState(loaded)
+
+	if restored.focusSidebar {
+		t.Fatal("expected focusSidebar=false preserved after commits reload")
+	}
+	if !restored.commitRestore.active || restored.commitRestore.scrollY != 27 || restored.commitRestore.hdrScroll != 2 {
+		t.Fatalf("expected active commitRestore with scrollY=27 hdrScroll=2, got %+v", restored.commitRestore)
+	}
+	if restored.commitsCursor != 4 || restored.commitsScroll != 3 || !restored.commitsManualScroll {
+		t.Fatalf("expected commits cursor/scroll preserved, got cursor=%d scroll=%d manual=%v",
+			restored.commitsCursor, restored.commitsScroll, restored.commitsManualScroll)
+	}
+
+	// Simulate async commit load finishing: applyLoadedCommit must restore scrollY, scrollX, commitHdrScroll.
+	lines := make([]changeset.DiffLine, 60)
+	for i := range lines {
+		lines[i] = changeset.DiffLine{Kind: changeset.LineContext, OldNum: i + 1, NewNum: i + 1, Text: "x"}
+	}
+	entry := changeset.FileEntry{Index: 0, Path: "pkg/a.go", Status: changeset.StatusModified}
+	fd := changeset.FileDiff{
+		Entry:  entry,
+		Loaded: true,
+		Hunks:  []changeset.Hunk{{Header: "@@ -1,60 +1,60 @@", OldStart: 1, OldCount: 60, NewStart: 1, NewCount: 60, Lines: lines}},
+	}
+	meta := git.CommitMeta{Hash: "deadbeef1234", Short: "deadbee", Subject: "test"}
+	restored.applyLoadedCommit(meta, []changeset.FileEntry{entry}, []changeset.FileDiff{fd})
+	if restored.scrollY != 27 || restored.scrollX != 6 || restored.commitHdrScroll != 2 {
+		t.Fatalf("expected applyLoadedCommit to restore scrollY=27 scrollX=6 hdrScroll=2, got y=%d x=%d hdr=%d",
+			restored.scrollY, restored.scrollX, restored.commitHdrScroll)
 	}
 }

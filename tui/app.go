@@ -559,6 +559,9 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 
 	if rs := consumeReloadState(); rs != nil {
 		a.applyReloadState(rs)
+		if !a.showCommitsSidebar {
+			a.enqueueVisible()
+		}
 	} else if a.opts.CommitsMode && !a.showCommitsSidebar && a.opts.RepoDir != "" &&
 		a.opts.Source == changeset.SourceWorkingTree && len(a.opts.Pathspecs) == 0 {
 		a.setCommitsSidebar(true, false)

@@ -26,9 +26,17 @@ func (e *hotReloadEvent) When() time.Time { return e.when }
 type reloadState struct {
 	CommitsMode         bool     `json:"commits_mode,omitempty"`
 	CommitHash          string   `json:"commit_hash,omitempty"`
+	CommitsCursor       int      `json:"commits_cursor,omitempty"`
+	CommitsScroll       int      `json:"commits_scroll,omitempty"`
+	CommitsManualScroll bool     `json:"commits_manual_scroll,omitempty"`
 	CommitHdrCustomRows int      `json:"commit_hdr_custom_rows,omitempty"`
 	CommitHdrScroll     int      `json:"commit_hdr_scroll,omitempty"`
 	SidebarCustomW      int      `json:"sidebar_custom_w,omitempty"`
+	SidebarCursor       int      `json:"sidebar_cursor,omitempty"`
+	SidebarScroll       int      `json:"sidebar_scroll,omitempty"`
+	FocusSidebar        *bool    `json:"focus_sidebar,omitempty"`
+	FilePath            string   `json:"file_path,omitempty"`
+	LocalOffset         int      `json:"local_offset,omitempty"`
 	ScrollY             int      `json:"scroll_y,omitempty"`
 	ScrollX             int      `json:"scroll_x,omitempty"`
 	SidebarFilter       string   `json:"sidebar_filter,omitempty"`
@@ -41,16 +49,30 @@ func cleanExecutablePath(path string) string {
 }
 
 func (a *App) captureReloadState() reloadState {
+	focus := a.focusSidebar
 	st := reloadState{
 		CommitsMode:         a.showCommitsSidebar,
 		CommitHash:          a.commitHash,
+		CommitsCursor:       a.commitsCursor,
+		CommitsScroll:       a.commitsScroll,
+		CommitsManualScroll: a.commitsManualScroll,
 		CommitHdrCustomRows: a.commitHdrCustomRows,
 		CommitHdrScroll:     a.commitHdrScroll,
 		SidebarCustomW:      a.sidebarCustomW,
+		SidebarCursor:       a.sidebarCursor,
+		SidebarScroll:       a.sidebarScroll,
+		FocusSidebar:        &focus,
 		ScrollY:             a.scrollY,
 		ScrollX:             a.scrollX,
 		SidebarFilter:       a.sidebarFilter,
 		Structural:          a.opts.Structural,
+	}
+	if len(a.slots) > 0 && len(a.layout.offsets) > 0 {
+		cur := a.activeFileIdx()
+		if cur >= 0 && cur < len(a.slots) && cur < len(a.layout.offsets) {
+			st.FilePath = a.slots[cur].entry.Path
+			st.LocalOffset = a.scrollY - (a.streamCommitHeaderHeight() + a.layout.offsets[cur])
+		}
 	}
 	if len(a.unreadCommits) > 0 {
 		st.UnreadCommits = make([]string, 0, len(a.unreadCommits))
@@ -142,9 +164,14 @@ func (a *App) applyReloadState(st *reloadState) {
 	a.commitHdrCustomRows = st.CommitHdrCustomRows
 	a.commitHdrScroll = st.CommitHdrScroll
 	a.sidebarCustomW = st.SidebarCustomW
+	a.sidebarCursor = st.SidebarCursor
+	a.sidebarScroll = st.SidebarScroll
 	a.scrollY = st.ScrollY
 	a.scrollX = st.ScrollX
 	a.opts.Structural = st.Structural
+	if st.FocusSidebar != nil {
+		a.focusSidebar = *st.FocusSidebar
+	}
 	if len(st.UnreadCommits) > 0 {
 		a.unreadCommits = make(map[string]bool, len(st.UnreadCommits))
 		for _, h := range st.UnreadCommits {
@@ -154,6 +181,27 @@ func (a *App) applyReloadState(st *reloadState) {
 	if st.CommitsMode && a.opts.RepoDir != "" {
 		a.opts.CommitsMode = true
 		a.setCommitsSidebarWithAnchor(true, false, st.CommitHash)
+		// Restore anchor and scroll/focus AFTER setCommitsSidebarWithAnchor, which resets them.
+		a.commitsCursor = st.CommitsCursor
+		a.commitsScroll = st.CommitsScroll
+		a.commitsManualScroll = st.CommitsManualScroll
+		if st.FocusSidebar != nil {
+			a.focusSidebar = *st.FocusSidebar
+		}
+		a.commitRestore = commitViewAnchor{
+			active:        true,
+			hash:          st.CommitHash,
+			prevCursor:    st.CommitsCursor,
+			prevListScrl:  st.CommitsScroll,
+			prevManual:    st.CommitsManualScroll,
+			filePath:      st.FilePath,
+			localOffset:   st.LocalOffset,
+			scrollY:       st.ScrollY,
+			scrollX:       st.ScrollX,
+			hdrScroll:     st.CommitHdrScroll,
+			sidebarCursor: st.SidebarCursor,
+			sidebarScroll: st.SidebarScroll,
+		}
 	}
 	a.statusMsg = "reloaded"
 }
