@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/analytically/gdiff/agent/acp"
 	"github.com/analytically/gdiff/agent/agents"
 	"github.com/analytically/gdiff/agent/session"
 	"github.com/analytically/gdiff/core/changeset"
@@ -248,6 +249,22 @@ type App struct {
 	agentRespCacheBody      string
 	agentRespCacheLoading   bool
 	agentRespCacheW         int
+	agentRespStreamBase     string
+	agentRespStreamBuf      string
+	agentRespThought        string
+	agentRespToolStatus     string
+	acpMu                   sync.Mutex
+	acpClient               *acp.Client
+	acpSessionID            string
+	acpSpawnAgent           string
+	acpSpawnSandbox         bool
+	acpActiveGen            uint64
+	acpTurnText             *strings.Builder
+	acpCommands             []acp.CommandInfo
+	acpPermReq              *acpPermEvent
+	acpCommand              string
+	acpArgs                 []string
+	acpDisableFallback      bool
 	agentRespCacheLines     []styledRespLine
 	modelVerbosity          string
 	lastBlameClickTime      time.Time
@@ -461,6 +478,7 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 	a.cancel = cancel
 	a.runCtx = runCtx
 	defer func() {
+		a.closeACP()
 		cancel()
 		a.wg.Wait()
 	}()
@@ -746,12 +764,28 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 				a.applyAgentRebase(e)
 				dirty = true
 
+			case *acpStreamEvent:
+				a.handleACPStreamEvent(e)
+				dirty = true
+
+			case *acpPermEvent:
+				if a.acpPermReq != nil {
+					a.resolvePendingACPPerm(acp.PermissionOutcome{Outcome: "cancelled"})
+				}
+				a.acpPermReq = e
+				dirty = true
+
 			case *agentResponseEvent:
 				if e.gen != a.agentRespGen {
 					break
 				}
 				a.agentRespCancel = nil
 				a.agentRespLoading = false
+				a.agentRespToolStatus = ""
+				a.agentRespThought = ""
+				streamBase := a.agentRespStreamBase
+				a.agentRespStreamBase = ""
+				a.agentRespStreamBuf = ""
 				a.agentRespTitle = e.title
 				if e.err != nil {
 					if e.body != "" {
@@ -764,7 +798,9 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 					a.agentRespBody = "(empty response)"
 					a.statusMsg = "agent returned empty response"
 				} else {
-					if e.append && strings.TrimSpace(a.agentRespBody) != "" {
+					if e.append && strings.TrimSpace(streamBase) != "" {
+						a.agentRespBody = streamBase + "\n\n---\n\n" + e.body
+					} else if e.append && strings.TrimSpace(a.agentRespBody) != "" {
 						a.agentRespBody += "\n\n---\n\n" + e.body
 					} else {
 						if t, rest := extractAgentTitle(e.body); t != "" {
@@ -1626,6 +1662,9 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 
 	if a.ctxMenuOpen {
 		return a.handleContextMenuKey(ev)
+	}
+	if a.acpPermReq != nil {
+		return a.handleACPPermissionKey(ev)
 	}
 	if a.peekOpen {
 		return a.handlePeekKey(ev)

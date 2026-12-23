@@ -112,7 +112,9 @@ func (a *App) render() {
 	}
 	if promptH > 0 {
 		a.drawCommitPromptBar(w, h-1-promptH)
-		if a.commitPromptFocused {
+		if a.acpPermReq != nil {
+			a.drawACPPermissionBar(w, h-1-promptH)
+		} else if a.commitPromptFocused {
 			a.drawPromptSlashPopup(w, h-1-promptH)
 		}
 	}

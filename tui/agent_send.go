@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/analytically/gdiff/agent/agents"
 	"github.com/analytically/gdiff/core/changeset"
@@ -308,6 +307,10 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 		a.agentRespTitle = title
 		a.agentRespExtractedTitle = ""
 		a.agentRespBody = ""
+		a.agentRespStreamBase = ""
+		a.agentRespStreamBuf = ""
+		a.agentRespThought = ""
+		a.agentRespToolStatus = ""
 		a.agentRespScroll = 0
 		a.agentRespLastScrollY = a.scrollY
 		if a.sel.active {
@@ -335,23 +338,7 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 		a.agentRespCancel = cancel
 		gen := a.agentRespGen
 		a.agentRespLoading = true
-		screen := a.screen
-		a.wg.Add(1)
-		go func() {
-			defer a.wg.Done()
-			defer cancel()
-			out, sendErr := agents.SendCapturing(reqCtx, target, payload, sendOpts)
-			if reqCtx.Err() != nil {
-				return
-			}
-			_ = screen.PostEvent(&agentResponseEvent{
-				when:  time.Now(),
-				gen:   gen,
-				title: title,
-				body:  out,
-				err:   sendErr,
-			})
-		}()
+		a.sendAGYAsync(reqCtx, gen, target, payload, sendOpts, title, false)
 		return
 	}
 	msg, err := agents.Send(ctx, target, payload)

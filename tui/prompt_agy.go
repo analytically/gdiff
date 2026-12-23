@@ -268,7 +268,9 @@ func (a *App) promptSlashItems() []promptSlashItem {
 	if sp < 0 {
 		prefix := strings.ToLower(buf)
 		var items []promptSlashItem
+		seen := make(map[string]bool)
 		for _, c := range promptSlashCommands {
+			seen[c.name] = true
 			if strings.HasPrefix(c.name, prefix) {
 				label := c.name
 				if c.argHint != "" {
@@ -286,6 +288,29 @@ func (a *App) promptSlashItems() []promptSlashItem {
 					needsArg:   c.needsArg,
 				})
 			}
+		}
+		for _, ac := range a.acpCommands {
+			name := "/" + strings.TrimPrefix(strings.ToLower(strings.TrimSpace(ac.Name)), "/")
+			if name == "/" || seen[name] || !strings.HasPrefix(name, prefix) {
+				continue
+			}
+			seen[name] = true
+			label := name
+			needsArg := ac.Input != nil && ac.Input.Hint != ""
+			if needsArg {
+				label += " " + ac.Input.Hint
+			}
+			ins := name
+			if needsArg {
+				ins += " "
+			}
+			items = append(items, promptSlashItem{
+				label:      label,
+				desc:       ac.Description,
+				insertText: ins,
+				isCmd:      true,
+				needsArg:   needsArg,
+			})
 		}
 		return items
 	}
@@ -484,6 +509,7 @@ func (a *App) executePromptSlashCommand(ctx context.Context, raw string) bool {
 		for _, lv := range agents.ValidAGYEfforts {
 			if lv == low {
 				a.promptAGYOpts.Effort = lv
+				a.applyACPOptionsLive(agents.SendOptions{Effort: lv})
 				a.recordPromptHistory(trimmed)
 				a.setPromptBuffer("")
 				a.statusMsg = "agy effort: " + lv
@@ -512,6 +538,7 @@ func (a *App) executePromptSlashCommand(ctx context.Context, raw string) bool {
 			return true
 		}
 		a.promptAGYOpts.Model = arg
+		a.applyACPOptionsLive(agents.SendOptions{Model: arg})
 		a.recordPromptHistory(trimmed)
 		a.setPromptBuffer("")
 		a.statusMsg = "agy model: " + arg
@@ -538,6 +565,7 @@ func (a *App) executePromptSlashCommand(ctx context.Context, raw string) bool {
 		for _, md := range agents.ValidAGYModes {
 			if md == low {
 				a.promptAGYOpts.Mode = md
+				a.applyACPOptionsLive(agents.SendOptions{Mode: md})
 				a.recordPromptHistory(trimmed)
 				a.setPromptBuffer("")
 				a.statusMsg = "agy mode: " + md
@@ -594,6 +622,7 @@ func (a *App) executePromptSlashCommand(ctx context.Context, raw string) bool {
 
 	case "/new":
 		a.promptAGYFresh = true
+		a.resetACPSession()
 		a.recordPromptHistory(trimmed)
 		a.setPromptBuffer("")
 		a.statusMsg = "agy: next prompt starts a fresh conversation"

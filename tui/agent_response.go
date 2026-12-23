@@ -346,12 +346,18 @@ func (a *App) syncInlineAgentLayout(paneW int) {
 }
 
 func (a *App) cancelAgentResponse() {
+	wasLoading := a.agentRespLoading
 	if a.agentRespCancel != nil {
 		a.agentRespCancel()
 		a.agentRespCancel = nil
 	}
+	if wasLoading {
+		a.cancelACPTurn()
+	}
 	a.agentRespGen++
 	a.agentRespLoading = false
+	a.agentRespToolStatus = ""
+	a.agentRespThought = ""
 }
 
 func (a *App) closeAgentResponse() {
@@ -392,6 +398,14 @@ func (a *App) triggerAgentFollowUp(followUpPrompt string, appendResp bool) {
 	a.agentRespCancel = cancel
 	gen := a.agentRespGen
 	a.agentRespLoading = true
+	if appendResp {
+		a.agentRespStreamBase = a.agentRespBody
+	} else {
+		a.agentRespStreamBase = ""
+	}
+	a.agentRespStreamBuf = ""
+	a.agentRespThought = ""
+	a.agentRespToolStatus = ""
 	a.agentRespScroll = 0
 	title := a.agentRespCtx.title
 	if title == "" {
@@ -399,8 +413,12 @@ func (a *App) triggerAgentFollowUp(followUpPrompt string, appendResp bool) {
 	}
 	a.agentRespTitle = title
 	a.statusMsg = "asking " + string(a.agentRespCtx.target.Provider) + "…"
-	screen := a.screen
 	ctxCopy := a.agentRespCtx
+	if ctxCopy.target.Provider == agents.ProviderAGY {
+		a.sendAGYAsync(reqCtx, gen, ctxCopy.target, payload, ctxCopy.opts, title, appendResp)
+		return
+	}
+	screen := a.screen
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
@@ -429,7 +447,21 @@ func (a *App) agentResponseStyledLines(innerW int) []styledRespLine {
 	if a.agentRespLoading {
 		if a.agentRespBody != "" {
 			lines := a.renderAgentMarkdownLines(a.agentRespBody, innerW)
-			return append(lines, styledRespLine{text: ""}, styledRespLine{text: "Expanding explanation…"})
+			status := "Expanding explanation…"
+			if a.agentRespToolStatus != "" {
+				status = "⋯ " + a.agentRespToolStatus
+			}
+			return append(lines, styledRespLine{text: ""}, styledRespLine{text: status})
+		}
+		if a.agentRespToolStatus != "" {
+			return []styledRespLine{{text: "⋯ " + a.agentRespToolStatus}}
+		}
+		if t := strings.TrimSpace(a.agentRespThought); t != "" {
+			parts := strings.Split(t, "\n")
+			last := strings.TrimSpace(parts[len(parts)-1])
+			if last != "" {
+				return []styledRespLine{{text: last}}
+			}
 		}
 		return []styledRespLine{{text: "Waiting for agent response…"}}
 	}
