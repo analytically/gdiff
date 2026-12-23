@@ -346,10 +346,11 @@ func (a *App) cursorShapeAt(mx, my int, btns tcell.ButtonMask) string {
 		if a.inputMode != inputNone {
 			return mouseCursorText
 		}
-		if a.filterClearHit[1] > a.filterClearHit[0] && mx >= a.filterClearHit[0] && mx < a.filterClearHit[1] {
-			return mouseCursorPointer
-		}
-		if a.astBtnHit[1] > a.astBtnHit[0] && mx >= a.astBtnHit[0] && mx < a.astBtnHit[1] {
+		if (a.filterClearHit[1] > a.filterClearHit[0] && mx >= a.filterClearHit[0] && mx < a.filterClearHit[1]) ||
+			(a.astBtnHit[1] > a.astBtnHit[0] && mx >= a.astBtnHit[0] && mx < a.astBtnHit[1]) ||
+			(a.footerModeHit[1] > a.footerModeHit[0] && mx >= a.footerModeHit[0] && mx < a.footerModeHit[1]) ||
+			(a.footerMDHit[1] > a.footerMDHit[0] && mx >= a.footerMDHit[0] && mx < a.footerMDHit[1]) ||
+			(a.footerHelpHit[1] > a.footerHelpHit[0] && mx >= a.footerHelpHit[0] && mx < a.footerHelpHit[1]) {
 			return mouseCursorPointer
 		}
 		return mouseCursorDefault

@@ -2386,3 +2386,72 @@ func TestMenuWheelScrollingIsDeterministic(t *testing.T) {
 		t.Fatal("expected MenuWheelDebounceMs=0 to allow consecutive wheel ticks immediately")
 	}
 }
+
+func TestMinimalStatusRailFooter(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+
+	app := New(changeset.Options{
+		Mode:           changeset.ModeUnified,
+		ShowSidebar:    true,
+		RenderMarkdown: true,
+		Theme:          "tokyo-night",
+	})
+	app.screen = sim
+	app.showCommitsSidebar = true
+	app.commitShort = "eb6a681126"
+	app.applyEntries([]changeset.FileEntry{
+		{Index: 0, Path: "README.md", Status: changeset.StatusModified, Added: 2, Deleted: 1},
+		{Index: 1, Path: "main.go", Status: changeset.StatusModified, Added: 1, Deleted: 0},
+	})
+	app.loadedCount = 1
+
+	// Small mode (90 cols): no duplicate commit hash, no shortcut hints, loading meter visible, '?' clickable.
+	sim.SetSize(90, 20)
+	app.width, app.height = 90, 20
+	app.render()
+	lines := strings.Split(strings.TrimSuffix(readSimScreen(sim, 90, 20), "\n"), "\n")
+	footerSmall := lines[len(lines)-1]
+	for _, banned := range []string{"eb6a681126", "j k", "Enter", "/ search"} {
+		if strings.Contains(footerSmall, banned) {
+			t.Fatalf("did not expect %q in small 90-col footer:\n%q", banned, footerSmall)
+		}
+	}
+	for _, want := range []string{"1/2", "unified", "AST", "md", "▓", "?"} {
+		if !strings.Contains(footerSmall, want) {
+			t.Fatalf("expected %q in small 90-col footer:\n%q", want, footerSmall)
+		}
+	}
+	// Clicking unified switches to split; clicking ? opens help.
+	app.handleMouse(tcell.NewEventMouse(app.footerModeHit[0]+1, 19, tcell.Button1, tcell.ModNone))
+	if app.opts.Mode != changeset.ModeSplit {
+		t.Fatalf("expected clicking footer mode to switch to split, got %v", app.opts.Mode)
+	}
+	app.handleMouse(tcell.NewEventMouse(app.footerHelpHit[0]+1, 19, tcell.Button1, tcell.ModNone))
+	if !app.showHelp {
+		t.Fatal("expected clicking footer '?' to toggle help overlay")
+	}
+	app.showHelp = false
+
+	// Once fully loaded, progress bar disappears cleanly.
+	app.loadedCount = 2
+	app.render()
+	lines = strings.Split(strings.TrimSuffix(readSimScreen(sim, 90, 20), "\n"), "\n")
+	footerDone := lines[len(lines)-1]
+	if strings.Contains(footerDone, "▓") || strings.Contains(footerDone, "loaded") {
+		t.Fatalf("expected loading meter hidden once loaded, got %q", footerDone)
+	}
+
+	// Wide mode (140 cols): compact shortcut hints appear.
+	sim.SetSize(140, 20)
+	app.width, app.height = 140, 20
+	app.render()
+	lines = strings.Split(strings.TrimSuffix(readSimScreen(sim, 140, 20), "\n"), "\n")
+	footerWide := lines[len(lines)-1]
+	if !strings.Contains(footerWide, "j k") || !strings.Contains(footerWide, "search") {
+		t.Fatalf("expected shortcut hints in wide 140-col footer, got %q", footerWide)
+	}
+}

@@ -1965,32 +1965,42 @@ func (a *App) drawFooter(w, y int) {
 	st := tcell.StyleDefault.Background(a.surface(a.theme.FooterBG)).Foreground(a.theme.FooterFG)
 	fillRow(a.screen, 0, y, w, st)
 	a.astBtnHit = [2]int{}
+	a.footerModeHit = [2]int{}
+	a.footerMDHit = [2]int{}
+	a.footerHelpHit = [2]int{}
+	a.filterClearHit = [2]int{}
 
-	cur := a.activeFileIdx()
-	lx := 1
+	sepSt := st.Foreground(a.theme.Border)
+	mutedSt := st.Foreground(a.theme.Muted)
 	posSt := st.Foreground(a.theme.FG).Bold(true)
 	addSt := st.Foreground(a.theme.AddFG).Bold(true)
 	delSt := st.Foreground(a.theme.DelFG).Bold(true)
+	sep := func(x int) int {
+		return drawText(a.screen, x, y, w-1, " · ", sepSt)
+	}
+
+	cur := a.activeFileIdx()
+	lx := 1
 	hints := diffFooterHints[:]
+	if a.showCommitsSidebar {
+		hints = commitsFooterHints[:]
+	}
+
+	// Left rail: position · [+A -D in diff] · unified/split · AST · md · optional active flags.
 	if len(a.slots) > 0 {
 		lx = drawUint(a.screen, lx, y, w-1, cur+1, posSt)
-		lx = drawText(a.screen, lx, y, w-1, "/", st.Foreground(a.theme.Muted))
+		lx = drawText(a.screen, lx, y, w-1, "/", mutedSt)
 		lx = drawUint(a.screen, lx, y, w-1, len(a.slots), st.Foreground(a.theme.FG))
 	} else {
-		lx = drawText(a.screen, lx, y, w-1, "0/0", st.Foreground(a.theme.Muted))
+		lx = drawText(a.screen, lx, y, w-1, "0/0", mutedSt)
 	}
-	if !a.showCommitsSidebar {
-		lx = drawText(a.screen, lx, y, w-1, "  ", st)
+	if !a.showCommitsSidebar && len(a.slots) > 0 {
+		lx = sep(lx)
 		lx = drawText(a.screen, lx, y, w-1, "+", addSt)
 		lx = drawUint(a.screen, lx, y, w-1, a.totalAdded, addSt)
 		lx = drawText(a.screen, lx, y, w-1, " ", st)
 		lx = drawText(a.screen, lx, y, w-1, "-", delSt)
 		lx = drawUint(a.screen, lx, y, w-1, a.totalDeleted, delSt)
-	} else {
-		hints = commitsFooterHints[:]
-		if a.commitShort != "" {
-			lx = drawText(a.screen, lx, y, w-1, "  "+a.commitShort, st.Foreground(a.theme.Accent))
-		}
 	}
 
 	modeLabel := a.opts.Mode.String()
@@ -2005,61 +2015,63 @@ func (a *App) drawFooter(w, y int) {
 			modeLabel = "auto:unified"
 		}
 	}
-	lx = drawText(a.screen, lx, y, w-1, "  ", st)
-	lx = drawText(a.screen, lx, y, w-1, modeLabel, st)
+	lx = sep(lx)
+	modeStart := lx
+	lx = drawText(a.screen, lx, y, w-1, modeLabel, st.Foreground(a.theme.FooterFG))
+	a.footerModeHit = [2]int{modeStart, lx}
+
+	lx = sep(lx)
+	astStart := lx
+	astSt := mutedSt
+	if a.opts.Structural {
+		astSt = tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.Accent).Bold(true)
+	}
+	lx = drawText(a.screen, lx, y, w-1, "AST", astSt)
+	a.astBtnHit = [2]int{astStart, lx}
+
+	if a.hasMarkdownSlot() {
+		lx = sep(lx)
+		mdStart := lx
+		mdSt := mutedSt
+		if a.opts.RenderMarkdown {
+			mdSt = st.Foreground(a.theme.FG)
+		}
+		lx = drawText(a.screen, lx, y, w-1, "md", mdSt)
+		a.footerMDHit = [2]int{mdStart, lx}
+	}
 	if a.opts.Wrap {
-		lx = drawText(a.screen, lx, y, w-1, "  wrap", st)
+		lx = sep(lx)
+		lx = drawText(a.screen, lx, y, w-1, "wrap", st.Foreground(a.theme.FG))
 	}
 	if badge := a.effectiveIgnoreMode().Badge(); badge != "" {
-		lx = drawText(a.screen, lx, y, w-1, "  "+badge, st.Foreground(a.theme.ModFG))
+		lx = sep(lx)
+		lx = drawText(a.screen, lx, y, w-1, badge, st.Foreground(a.theme.ModFG))
 	}
 	if a.opts.ShowWhitespaces {
-		lx = drawText(a.screen, lx, y, w-1, "  ws", st)
+		lx = sep(lx)
+		lx = drawText(a.screen, lx, y, w-1, "ws", st)
 	}
 	if a.opts.HideGoImports {
-		lx = drawText(a.screen, lx, y, w-1, "  no-imp", st)
-	}
-	if a.opts.RenderMarkdown && a.hasMarkdownSlot() {
-		lx = drawText(a.screen, lx, y, w-1, "  md", st)
+		lx = sep(lx)
+		lx = drawText(a.screen, lx, y, w-1, "no-imp", st)
 	}
 	if a.opts.Blame {
-		lx = drawText(a.screen, lx, y, w-1, "  blame", st)
-	}
-	// Clickable AST toggle pill moved from the top bar into the dynamic footer.
-	astLabel := " AST "
-	astStart := lx + 2
-	if astStart+textDisplayWidth(astLabel) < w-1 {
-		astSt := tcell.StyleDefault.Background(a.surface(a.theme.FooterBG)).Foreground(a.theme.Muted)
-		if a.opts.Structural {
-			astSt = tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.Accent).Bold(true)
-		}
-		astEnd := drawText(a.screen, astStart, y, w-1, astLabel, astSt)
-		a.astBtnHit = [2]int{astStart, astEnd}
-		lx = astEnd
+		lx = sep(lx)
+		lx = drawText(a.screen, lx, y, w-1, "blame", st)
 	}
 	if a.cov != nil {
 		if c, tot := a.totalDiffCoverage(); tot > 0 {
-			lx = drawText(a.screen, lx, y, w-1, "  cov ", st)
-			lx = drawUint(a.screen, lx, y, w-1, c, st)
-			lx = drawText(a.screen, lx, y, w-1, "/", st)
-			lx = drawUint(a.screen, lx, y, w-1, tot, st)
-			lx = drawText(a.screen, lx, y, w-1, " (", st)
-			lx = drawUint(a.screen, lx, y, w-1, (c*100)/tot, st)
-			lx = drawText(a.screen, lx, y, w-1, "%)", st)
+			lx = sep(lx)
+			lx = drawText(a.screen, lx, y, w-1, "cov ", mutedSt)
+			lx = drawUint(a.screen, lx, y, w-1, (c*100)/tot, st.Foreground(a.theme.FG))
+			lx = drawText(a.screen, lx, y, w-1, "%", mutedSt)
 		}
 	}
-	if len(a.slots) > 0 && a.loadedCount < len(a.slots) {
-		lx = drawText(a.screen, lx, y, w-1, "  loaded ", st)
-		lx = drawUint(a.screen, lx, y, w-1, a.loadedCount, st)
-		lx = drawText(a.screen, lx, y, w-1, "/", st)
-		lx = drawUint(a.screen, lx, y, w-1, len(a.slots), st)
-	}
 	if a.statusMsg != "" {
-		lx = drawText(a.screen, lx, y, w-1, " · ", st.Foreground(a.theme.Muted))
+		lx = sep(lx)
 		lx = drawText(a.screen, lx, y, w-1, a.statusMsg, st)
 	}
 
-	a.filterClearHit = [2]int{}
 	if strings.TrimSpace(a.sidebarFilter) != "" {
 		matched, total := len(a.filteredIndices()), len(a.slots)
 		if a.showCommitsSidebar {
@@ -2068,32 +2080,57 @@ func (a *App) drawFooter(w, y int) {
 		disp := ellipsizeRight(strings.TrimSpace(a.sidebarFilter), 12)
 		pill := fmt.Sprintf(" filter: %s (%d/%d) × ", disp, matched, total)
 		pillX := lx + 2
-		if pillX+textDisplayWidth(pill) < w-1 {
+		if pillX+textDisplayWidth(pill) < w-4 {
 			pillSt := tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.FG).Bold(true)
-			endX := drawText(a.screen, pillX, y, w-1, pill, pillSt)
+			endX := drawText(a.screen, pillX, y, w-4, pill, pillSt)
 			a.filterClearHit = [2]int{pillX, endX}
 			lx = endX
 		}
 	}
 
-	rightLimit := w - 1
-	if w-lx-2 > sysStatsRowWidth {
-		statsX := w - 1 - sysStatsRowWidth
-		a.drawSysStatsRow(statsX, y, w-1, st)
-		rightLimit = statsX - 2
+	// Right rail: [wide hints]  [telemetry]  [loading 14/15 ▓▓░]  [?]
+	rightX := w - 2
+	if rightX > lx+2 {
+		qStart := rightX
+		drawText(a.screen, qStart, y, w, "?", mutedSt)
+		a.footerHelpHit = [2]int{max(0, qStart-1), min(w, qStart+2)}
+		rightX = qStart - 2
 	}
 
-	availHints := rightLimit - lx - 2
-	if availHints > 0 {
+	if len(a.slots) > 0 && a.loadedCount < len(a.slots) {
+		const barCells = 3
+		filled := (a.loadedCount * barCells) / len(a.slots)
+		if filled == 0 && a.loadedCount > 0 {
+			filled = 1
+		}
+		bar := strings.Repeat("▓", filled) + strings.Repeat("░", barCells-filled)
+		progTxt := fmt.Sprintf("%d/%d ", a.loadedCount, len(a.slots))
+		progW := textDisplayWidth(progTxt) + barCells
+		if rightX-progW > lx+2 {
+			px := rightX - progW
+			px = drawText(a.screen, px, y, rightX, progTxt, mutedSt)
+			drawText(a.screen, px, y, rightX, bar, st.Foreground(a.theme.Accent))
+			rightX -= progW + 2
+		}
+	}
+
+	if rightX-lx-2 > sysStatsRowWidth {
+		statsX := rightX - sysStatsRowWidth
+		a.drawSysStatsRow(statsX, y, rightX, st)
+		rightX = statsX - 3
+	}
+
+	// Only show compact shortcut hints on wide terminals (never crowd small mode).
+	if w >= 115 && rightX-lx > 8 {
+		availHints := rightX - lx - 2
 		keySt := st.Foreground(a.theme.FG).Bold(true)
-		lblSt := st.Foreground(a.theme.Muted)
-		// Fit as many hints from the left as possible so trailing hints yield cleanly to telemetry.
+		lblSt := mutedSt
 		fitCount := 0
 		usedW := 0
 		for i, h := range hints {
 			hw := len(h.key) + len(h.label)
 			if i > 0 {
-				hw += 2
+				hw += 3 // " · "
 			}
 			if usedW+hw > availHints {
 				break
@@ -2102,14 +2139,14 @@ func (a *App) drawFooter(w, y int) {
 			fitCount++
 		}
 		if fitCount > 0 {
-			hx := rightLimit - usedW
+			hx := rightX - usedW
 			for i := 0; i < fitCount; i++ {
 				h := hints[i]
 				if i > 0 {
-					hx += 2
+					hx = drawText(a.screen, hx, y, rightX, " · ", sepSt)
 				}
-				hx = drawText(a.screen, hx, y, rightLimit, h.key, keySt)
-				hx = drawText(a.screen, hx, y, rightLimit, h.label, lblSt)
+				hx = drawText(a.screen, hx, y, rightX, h.key, keySt)
+				hx = drawText(a.screen, hx, y, rightX, h.label, lblSt)
 			}
 		}
 	}

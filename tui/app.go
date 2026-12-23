@@ -218,6 +218,9 @@ type App struct {
 	themeSubFollowCursor  bool
 	modePillHits          []modePillHit
 	astBtnHit             [2]int
+	footerModeHit         [2]int
+	footerMDHit           [2]int
+	footerHelpHit         [2]int
 	presetEffortOverrides map[string]string
 	agentSendOpts         agents.SendOptions
 	agentRespOpen         bool
@@ -2804,10 +2807,26 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			a.commitPromptFocused = false
 		}
 	}
-	// Click footer [filter: <q> ×] chip or [AST] toggle pill immediately.
+	// Click footer controls ([AST], [unified/split], [md], [?], [filter: <q> ×]).
 	if btns&tcell.Button1 != 0 && my == a.height-1 {
 		if a.astBtnHit[1] > a.astBtnHit[0] && mx >= a.astBtnHit[0] && mx < a.astBtnHit[1] {
 			a.toggleStructural()
+			return
+		}
+		if a.footerModeHit[1] > a.footerModeHit[0] && mx >= a.footerModeHit[0] && mx < a.footerModeHit[1] {
+			if a.opts.Mode == changeset.ModeSplit {
+				a.setMode(changeset.ModeUnified)
+			} else {
+				a.setMode(changeset.ModeSplit)
+			}
+			return
+		}
+		if a.footerMDHit[1] > a.footerMDHit[0] && mx >= a.footerMDHit[0] && mx < a.footerMDHit[1] {
+			a.toggleRenderMarkdown()
+			return
+		}
+		if a.footerHelpHit[1] > a.footerHelpHit[0] && mx >= a.footerHelpHit[0] && mx < a.footerHelpHit[1] {
+			a.showHelp = !a.showHelp
 			return
 		}
 		if a.filterClearHit[1] > a.filterClearHit[0] && mx >= a.filterClearHit[0] && mx < a.filterClearHit[1] {
