@@ -360,11 +360,8 @@ func (a *App) menuItems(id menuID) []menuItem {
 				a.toggleHideGoImports()
 				return false
 			}},
-			{label: "Coverage overlay", hint: "C", checked: &a.showCoverage, action: func(a *App) bool {
-				if a.cov != nil {
-					a.showCoverage = !a.showCoverage
-					a.savePref(func(p *config.Preferences) { p.ShowCoverage = ptrBool(a.showCoverage) })
-				}
+			{label: "Coverage overlay", hint: a.coverageMenuHint(), checked: &a.showCoverage, action: func(a *App) bool {
+				a.toggleCoverage()
 				return false
 			}},
 			{separator: true},
@@ -416,26 +413,8 @@ func (a *App) menuItems(id menuID) []menuItem {
 			}},
 			{separator: true},
 			// Transparency
-			{label: "Transparent all", checked: &a.opts.TransparentBG, action: func(a *App) bool {
-				next := !a.opts.TransparentBG
-				a.opts.TransparentBG = next
-				a.opts.TransparentSidebar = next
-				a.opts.TransparentCode = next
-				a.savePref(func(p *config.Preferences) {
-					p.TransparentBG = ptrBool(next)
-					p.TransparentSidebar = ptrBool(next)
-					p.TransparentCode = ptrBool(next)
-				})
-				return false
-			}},
-			{label: "Transparent file list", checked: &a.opts.TransparentSidebar, action: func(a *App) bool {
-				a.opts.TransparentSidebar = !a.opts.TransparentSidebar
-				a.savePref(func(p *config.Preferences) { p.TransparentSidebar = ptrBool(a.opts.TransparentSidebar) })
-				return false
-			}},
-			{label: "Transparent code view", checked: &a.opts.TransparentCode, action: func(a *App) bool {
-				a.opts.TransparentCode = !a.opts.TransparentCode
-				a.savePref(func(p *config.Preferences) { p.TransparentCode = ptrBool(a.opts.TransparentCode) })
+			{label: "Transparent", checked: &a.opts.TransparentBG, action: func(a *App) bool {
+				a.toggleTransparent()
 				return false
 			}},
 			{separator: true},
@@ -1251,9 +1230,7 @@ func (a *App) paletteCommands() []paletteCmd {
 			return false
 		}},
 		{label: "View: Toggle coverage overlay (C)", group: "View", action: func(a *App) bool {
-			if a.cov != nil {
-				a.showCoverage = !a.showCoverage
-			}
+			a.toggleCoverage()
 			return false
 		}},
 		{label: "Navigate: Next uncovered line (U)", group: "Nav", action: func(a *App) bool {
@@ -1307,26 +1284,8 @@ func (a *App) paletteCommands() []paletteCmd {
 			a.savePref(func(p *config.Preferences) { p.AgentNotes = ptrBool(a.opts.AgentNotes) })
 			return false
 		}},
-		{label: "View: Toggle transparent file list", group: "View", action: func(a *App) bool {
-			a.opts.TransparentSidebar = !a.opts.TransparentSidebar
-			a.savePref(func(p *config.Preferences) { p.TransparentSidebar = ptrBool(a.opts.TransparentSidebar) })
-			return false
-		}},
-		{label: "View: Toggle transparent code view", group: "View", action: func(a *App) bool {
-			a.opts.TransparentCode = !a.opts.TransparentCode
-			a.savePref(func(p *config.Preferences) { p.TransparentCode = ptrBool(a.opts.TransparentCode) })
-			return false
-		}},
-		{label: "View: Toggle transparent all", group: "View", action: func(a *App) bool {
-			next := !a.opts.TransparentBG
-			a.opts.TransparentBG = next
-			a.opts.TransparentSidebar = next
-			a.opts.TransparentCode = next
-			a.savePref(func(p *config.Preferences) {
-				p.TransparentBG = ptrBool(next)
-				p.TransparentSidebar = ptrBool(next)
-				p.TransparentCode = ptrBool(next)
-			})
+		{label: "View: Toggle transparent", group: "View", action: func(a *App) bool {
+			a.toggleTransparent()
 			return false
 		}},
 		{label: "Navigate: Search modified files (/)", group: "Nav", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeModified); return false }},
@@ -1581,6 +1540,25 @@ func (a *App) allowTransparency() bool {
 	return a.theme.Light == a.termCaps.LightBG
 }
 
+func (a *App) coverageMenuHint() string {
+	if a.cov == nil {
+		return "C (no file)"
+	}
+	return "C"
+}
+
+func (a *App) toggleTransparent() {
+	next := !a.opts.TransparentBG
+	a.opts.TransparentBG = next
+	a.opts.TransparentSidebar = false
+	a.opts.TransparentCode = false
+	a.savePref(func(p *config.Preferences) {
+		p.TransparentBG = ptrBool(next)
+		p.TransparentSidebar = ptrBool(false)
+		p.TransparentCode = ptrBool(false)
+	})
+}
+
 func (a *App) surface(c tcell.Color) tcell.Color {
 	if a.opts.TransparentBG && a.allowTransparency() {
 		return tcell.ColorDefault
@@ -1589,15 +1567,9 @@ func (a *App) surface(c tcell.Color) tcell.Color {
 }
 
 func (a *App) sidebarSurface(c tcell.Color) tcell.Color {
-	if (a.opts.TransparentBG || a.opts.TransparentSidebar) && a.allowTransparency() {
-		return tcell.ColorDefault
-	}
-	return c
+	return a.surface(c)
 }
 
 func (a *App) codeSurface(c tcell.Color) tcell.Color {
-	if (a.opts.TransparentBG || a.opts.TransparentCode) && a.allowTransparency() {
-		return tcell.ColorDefault
-	}
-	return c
+	return a.surface(c)
 }

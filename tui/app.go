@@ -2237,11 +2237,7 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 		case 'z':
 			a.toggleContextGap(ctx)
 		case 'C':
-			if a.cov != nil {
-				a.showCoverage = !a.showCoverage
-				a.savePref(func(p *config.Preferences) { p.ShowCoverage = ptrBool(a.showCoverage) })
-				a.statusMsg = fmt.Sprintf("coverage: %v", a.showCoverage)
-			}
+			a.toggleCoverage()
 		case 'S':
 			a.toggleMovedBlocks()
 		case 'M':

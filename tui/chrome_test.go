@@ -1319,14 +1319,13 @@ func TestIncrementalGapExpandDownAndUp(t *testing.T) {
 	}
 }
 
-func TestIndependentTransparentSidebarAndCode(t *testing.T) {
+func TestSingleTransparentOptionAndPolarityGuard(t *testing.T) {
 	app := New(changeset.Options{
-		Mode:               changeset.ModeUnified,
-		ShowSidebar:        true,
-		LineNumbers:        true,
-		Theme:              "github-dark-default",
-		TransparentSidebar: true,
-		TransparentCode:    false,
+		Mode:          changeset.ModeUnified,
+		ShowSidebar:   true,
+		LineNumbers:   true,
+		Theme:         "github-dark-default",
+		TransparentBG: true,
 	})
 	sim := tcell.NewSimulationScreen("UTF-8")
 	if err := sim.Init(); err != nil {
@@ -1336,59 +1335,60 @@ func TestIndependentTransparentSidebarAndCode(t *testing.T) {
 	sim.SetSize(120, 20)
 	app.screen = sim
 	app.width, app.height = 120, 20
+	app.termCaps.LightBG = false
 	app.applyEntries([]changeset.FileEntry{{Index: 0, Path: "a.go", Status: changeset.StatusModified, Added: 1}})
 	app.render()
 
+	// Single TransparentBG makes both sidebar and code surfaces transparent on matching polarity.
 	_, _, sbSt, _ := sim.GetContent(2, 10)
 	if _, bg, _ := sbSt.Decompose(); bg != tcell.ColorDefault {
 		t.Fatalf("expected transparent sidebar BG (ColorDefault), got %v", bg)
 	}
 	_, _, codeSt, _ := sim.GetContent(80, 10)
-	if _, bg, _ := codeSt.Decompose(); bg != app.theme.BG {
-		t.Fatalf("expected opaque code BG (%v), got %v", app.theme.BG, bg)
-	}
-
-	app.opts.TransparentSidebar = false
-	app.opts.TransparentCode = true
-	if app.codeSurface(app.theme.BG) != tcell.ColorDefault {
-		t.Fatalf("expected dark theme with TransparentCode to use ColorDefault on dark terminal")
-	}
-	// Light theme on a dark terminal must fall back to opaque BG so dark ink stays readable.
-	app.theme = resolveTheme("everforest-light")
-	app.termCaps.LightBG = false
-	if app.codeSurface(app.theme.BG) != app.theme.BG {
-		t.Fatalf("expected light theme on dark terminal to disable TransparentCode")
-	}
-	if app.surface(app.theme.BG) != app.theme.BG {
-		t.Fatalf("expected light theme on dark terminal to disable TransparentBG")
-	}
-	// When terminal is also light, transparency is allowed again.
-	app.termCaps.LightBG = true
-	if app.codeSurface(app.theme.BG) != tcell.ColorDefault {
-		t.Fatalf("expected light theme on light terminal to allow TransparentCode")
-	}
-	app.render()
-	_, _, sbSt2, _ := sim.GetContent(2, 10)
-	if _, bg, _ := sbSt2.Decompose(); bg != app.theme.SidebarBG {
-		t.Fatalf("expected opaque sidebar BG (%v), got %v", app.theme.SidebarBG, bg)
-	}
-	_, _, codeSt2, _ := sim.GetContent(80, 10)
-	if _, bg, _ := codeSt2.Decompose(); bg != tcell.ColorDefault {
+	if _, bg, _ := codeSt.Decompose(); bg != tcell.ColorDefault {
 		t.Fatalf("expected transparent code BG (ColorDefault), got %v", bg)
 	}
 
-	// Command palette "View: Toggle transparent all" must sync all three flags together.
-	app.opts.TransparentBG = true
-	app.opts.TransparentSidebar = true
-	app.opts.TransparentCode = true
-	for _, item := range app.paletteCommands() {
-		if item.label == "View: Toggle transparent all" {
-			item.action(app)
-			break
+	// Light theme on a dark terminal must fall back to opaque BG so dark ink stays readable.
+	app.theme = resolveTheme("everforest-light")
+	app.termCaps.LightBG = false
+	if app.codeSurface(app.theme.BG) != app.theme.BG || app.sidebarSurface(app.theme.SidebarBG) != app.theme.SidebarBG || app.surface(app.theme.BG) != app.theme.BG {
+		t.Fatalf("expected light theme on dark terminal to disable transparency on all surfaces")
+	}
+	// When terminal is also light, transparency is allowed again.
+	app.termCaps.LightBG = true
+	if app.codeSurface(app.theme.BG) != tcell.ColorDefault || app.sidebarSurface(app.theme.SidebarBG) != tcell.ColorDefault {
+		t.Fatalf("expected light theme on light terminal to allow transparency on all surfaces")
+	}
+
+	// View menu and command palette expose exactly one transparency toggle.
+	menuCount := 0
+	for _, it := range app.menuItems(menuView) {
+		if strings.HasPrefix(it.label, "Transparent") {
+			menuCount++
+			if it.label != "Transparent" {
+				t.Fatalf("unexpected transparency menu label: %q", it.label)
+			}
 		}
 	}
+	if menuCount != 1 {
+		t.Fatalf("expected exactly 1 transparency entry in View menu, got %d", menuCount)
+	}
+	palCount := 0
+	for _, item := range app.paletteCommands() {
+		if strings.Contains(strings.ToLower(item.label), "transparent") {
+			palCount++
+			if item.label != "View: Toggle transparent" {
+				t.Fatalf("unexpected transparency palette label: %q", item.label)
+			}
+			item.action(app)
+		}
+	}
+	if palCount != 1 {
+		t.Fatalf("expected exactly 1 transparency command in palette, got %d", palCount)
+	}
 	if app.opts.TransparentBG || app.opts.TransparentSidebar || app.opts.TransparentCode {
-		t.Fatalf("expected command palette toggle to clear all transparency flags, got bg=%v sidebar=%v code=%v",
+		t.Fatalf("expected single transparency toggle to clear all flags, got bg=%v sidebar=%v code=%v",
 			app.opts.TransparentBG, app.opts.TransparentSidebar, app.opts.TransparentCode)
 	}
 }

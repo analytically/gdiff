@@ -5,9 +5,24 @@ import (
 	"path/filepath"
 
 	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/core/config"
 	"github.com/analytically/gdiff/diff/coverage"
 	"github.com/gdamore/tcell/v2"
 )
+
+func (a *App) toggleCoverage() {
+	if a.cov == nil {
+		a.statusMsg = "no coverage profile (pass --coverage or generate cover.out)"
+		return
+	}
+	a.showCoverage = !a.showCoverage
+	a.savePref(func(p *config.Preferences) { p.ShowCoverage = ptrBool(a.showCoverage) })
+	if a.showCoverage {
+		a.statusMsg = "coverage: on"
+	} else {
+		a.statusMsg = "coverage: off"
+	}
+}
 
 func (a *App) fileAddedLines(slot *fileSlot) []int {
 	if slot == nil || slot.diff == nil || !slot.diff.Loaded {

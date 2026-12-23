@@ -77,4 +77,24 @@ func TestCoverageOverlayBadgeToggleAndJump(t *testing.T) {
 	if strings.Contains(readSimScreen(sim, 140, 28), "cov 1/2 (50%)") {
 		t.Fatal("expected coverage badge hidden when toggled off")
 	}
+
+	// When no coverage profile is loaded, toggling reports why instead of failing silently.
+	app.cov = nil
+	app.statusMsg = ""
+	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyRune, 'C', tcell.ModNone))
+	if !strings.Contains(app.statusMsg, "no coverage profile") {
+		t.Fatalf("expected clear status message when toggling coverage with no profile, got %q", app.statusMsg)
+	}
+	for _, it := range app.menuItems(menuView) {
+		if it.label == "Coverage overlay" {
+			if !strings.Contains(it.hint, "no file") {
+				t.Fatalf("expected View menu coverage hint to show 'no file' when cov==nil, got %q", it.hint)
+			}
+			app.statusMsg = ""
+			it.action(app)
+			if !strings.Contains(app.statusMsg, "no coverage profile") {
+				t.Fatalf("expected View menu click with no profile to report status, got %q", app.statusMsg)
+			}
+		}
+	}
 }
