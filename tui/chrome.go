@@ -466,8 +466,8 @@ func (a *App) menuItems(id menuID) []menuItem {
 			{label: "Search entire repo…", hint: "→", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeRepo); return false }},
 			{separator: true},
 			// Scroll
-			{label: "Top", hint: "g", action: func(a *App) bool { a.scrollY = 0; return false }},
-			{label: "Bottom", hint: "G", action: func(a *App) bool { a.scrollY = a.totalStreamRows(); return false }},
+			{label: "Top", hint: "g", action: func(a *App) bool { a.scrollToDiff(0); return false }},
+			{label: "Bottom", hint: "G", action: func(a *App) bool { a.scrollToDiff(a.maxDiffScroll(a.bodyH())); return false }},
 		}
 	case menuAgent:
 		return []menuItem{
@@ -593,6 +593,7 @@ func (a *App) setMode(m changeset.DiffMode) {
 	a.layout.rebuild(a.slots, a.currentSplit(), a.opts.HunkHeaders)
 	if anchor >= 0 && anchor < len(a.layout.offsets) {
 		a.scrollY = a.streamCommitHeaderHeight() + a.layout.offsets[anchor]
+		a.clampScroll(a.bodyH())
 	}
 	a.statusMsg = "mode: " + m.String()
 }
@@ -1091,6 +1092,26 @@ func scrollbarMetrics(h, total, scrollY int) (thumbPos, thumbH, maxScroll int) {
 		thumbH = h
 	}
 	maxScroll = total - h
+	if maxScroll < 0 {
+		maxScroll = 0
+	}
+	return scrollbarMetricsWithMax(h, total, scrollY, maxScroll)
+}
+
+func scrollbarMetricsWithMax(h, total, scrollY, maxScroll int) (thumbPos, thumbH, outMax int) {
+	if h <= 0 || total <= h {
+		return 0, h, 0
+	}
+	thumbH = (h * h) / total
+	if thumbH < 2 {
+		thumbH = 2
+	}
+	if thumbH > h {
+		thumbH = h
+	}
+	if maxScroll < 0 {
+		maxScroll = 0
+	}
 	if scrollY < 0 {
 		scrollY = 0
 	}
@@ -1125,7 +1146,7 @@ func (a *App) drawScrollbar(x, y, h int) {
 	}
 	thumbSt := tcell.StyleDefault.Background(bg).Foreground(thumbFG)
 
-	_, thumbH, _ := scrollbarMetrics(h, total, a.scrollY)
+	_, thumbH, _ := scrollbarMetricsWithMax(h, total, a.scrollY, maxScroll)
 	clampedY := min(max(0, a.scrollY), maxScroll)
 	// Use 8x sub-cell resolution for smooth thumb motion when BG is opaque.
 	if bg != tcell.ColorDefault && maxScroll > 0 && h > thumbH {

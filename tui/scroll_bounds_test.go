@@ -1,0 +1,128 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"testing"
+
+	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/diff"
+	"github.com/analytically/gdiff/vcs/git"
+	"github.com/gdamore/tcell/v2"
+)
+
+func TestScrollBoundsAndClamps(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(100, 20)
+
+	// 1. scrollCommitsBy uses exact card viewport height (no overshoot vs drawCommitsSidebar).
+	app := New(changeset.Options{Mode: changeset.ModeUnified, ShowSidebar: true, Theme: "github-dark-default"})
+	app.screen = sim
+	app.width, app.height = 100, 20
+	app.showCommitsSidebar = true
+	for i := 0; i < 10; i++ {
+		app.commits = append(app.commits, git.CommitMeta{
+			Hash:    fmt.Sprintf("hash%02d", i),
+			Short:   fmt.Sprintf("h%02d", i),
+			Subject: fmt.Sprintf("commit %02d", i),
+			Day:     "2026-12-23",
+		})
+	}
+	app.commitFilterDirty = true
+	app.scrollCommitsBy(100)
+	afterWheel := app.commitsScroll
+	app.render()
+	if app.commitsScroll != afterWheel {
+		t.Fatalf("scrollCommitsBy overshot drawCommitsSidebar clamp: wheel=%d draw=%d", afterWheel, app.commitsScroll)
+	}
+
+	// 2. handleCommitsLoaded with active sidebarFilter shifts commitsScroll by filtered delta (not raw index delta).
+	app.sidebarFilter = "feat"
+	app.commits = []git.CommitMeta{
+		{Hash: "c3", Short: "c3", Subject: "feat: newest", Day: "2026-12-23"},
+		{Hash: "c2", Short: "c2", Subject: "chore: noise 1", Day: "2026-12-23"},
+		{Hash: "c1", Short: "c1", Subject: "feat: active", Day: "2026-12-23"},
+		{Hash: "c0", Short: "c0", Subject: "feat: older", Day: "2026-12-23"},
+	}
+	app.commitFilterDirty = true
+	app.commitsCursor = 2 // "c1"
+	app.commitHash = "c1"
+	app.commitsScroll = 1 // vis = [0, 2, 3], c1 is at vis pos 1
+	app.commitsManualScroll = true
+	app.slots = []fileSlot{{entry: changeset.FileEntry{Index: 0, Path: "a.go"}}}
+	app.handleCommitsLoaded(&commitsLoadedEvent{
+		commits: []git.CommitMeta{
+			{Hash: "n3", Short: "n3", Subject: "chore: noise A", Day: "2026-12-23"},
+			{Hash: "n2", Short: "n2", Subject: "chore: noise B", Day: "2026-12-23"},
+			{Hash: "n1", Short: "n1", Subject: "chore: noise C", Day: "2026-12-23"},
+			{Hash: "c3", Short: "c3", Subject: "feat: newest", Day: "2026-12-23"},
+			{Hash: "c2", Short: "c2", Subject: "chore: noise 1", Day: "2026-12-23"},
+			{Hash: "c1", Short: "c1", Subject: "feat: active", Day: "2026-12-23"},
+			{Hash: "c0", Short: "c0", Subject: "feat: older", Day: "2026-12-23"},
+		},
+	})
+	// None of the 3 new commits match "feat", so filtered vis delta is 0 -> commitsScroll must stay 1 (not 4!).
+	if app.commitsScroll != 1 {
+		t.Fatalf("expected filtered commitsScroll to remain 1 when non-matching commits arrive, got %d", app.commitsScroll)
+	}
+
+	// 3. Direct scrollY mutations clamp immediately (Bottom menu, k at 0, scrollX upper cap).
+	app.showCommitsSidebar = false
+	app.sidebarFilter = ""
+	app.filterDirty = true
+	e := changeset.FileEntry{Index: 0, Path: "a.go", Status: changeset.StatusModified, Added: 20}
+	patch := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1,1 +1,21 @@\n short\n"
+	for i := 0; i < 20; i++ {
+		patch += fmt.Sprintf("+line %d text\n", i+1)
+	}
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, diff.ParseSingleFile([]byte(patch), e))
+	app.render()
+
+	for _, it := range app.menuItems(menuNavigate) {
+		if it.label == "Bottom" && it.action != nil {
+			it.action(app)
+		}
+	}
+	if want := app.maxDiffScroll(app.bodyH()); app.scrollY != want {
+		t.Fatalf("Bottom menu did not clamp scrollY: got %d want %d", app.scrollY, want)
+	}
+
+	app.scrollY = 0
+	app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyRune, 'k', tcell.ModNone))
+	if app.scrollY != 0 {
+		t.Fatalf("expected k at top to stay clamped at 0, got %d", app.scrollY)
+	}
+
+	app.opts.Wrap = false
+	app.scrollX = 0
+	for i := 0; i < 100; i++ {
+		app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyRune, 'l', tcell.ModNone))
+	}
+	if app.scrollX > 40 {
+		t.Fatalf("expected scrollX clamped on short lines, got %d", app.scrollX)
+	}
+
+	// 4. scrollbarMetricsWithMax honors explicit maxScroll.
+	_, _, ms := scrollbarMetricsWithMax(10, 50, 42, 35)
+	if ms != 35 {
+		t.Fatalf("expected scrollbarMetricsWithMax to return 35, got %d", ms)
+	}
+
+	// 5. Floating agentRespScroll clamps upper bound immediately on queued key/wheel events.
+	app.agentRespOpen = true
+	app.agentRespAnchored = false
+	app.agentRespBody = "line1\nline2\nline3\nline4\nline5"
+	app.agentRespScroll = 0
+	app.render()
+	for i := 0; i < 20; i++ {
+		app.handleAgentResponseKey(tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
+	}
+	if app.agentRespScroll > app.maxAgentRespOverlayScroll() {
+		t.Fatalf("expected agentRespScroll clamped <= %d, got %d", app.maxAgentRespOverlayScroll(), app.agentRespScroll)
+	}
+}

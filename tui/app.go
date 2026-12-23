@@ -1384,6 +1384,33 @@ func (a *App) maxDiffScroll(bodyH int) int {
 	return maxScroll
 }
 
+func (a *App) maxScrollX() int {
+	if a.opts.Wrap {
+		return 0
+	}
+	longest := 0
+	for _, r := range a.codeRows {
+		if lw := textDisplayWidth(r.text); lw > longest {
+			longest = lw
+		}
+	}
+	if fi := a.activeFileIdx(); fi >= 0 && fi < len(a.slots) {
+		if d := a.slots[fi].diff; d != nil && d.Loaded {
+			for hi := range d.Hunks {
+				for _, ln := range d.Hunks[hi].Lines {
+					if lw := textDisplayWidth(ln.Text); lw > longest {
+						longest = lw
+					}
+				}
+			}
+		}
+	}
+	if longest <= 4 {
+		return 0
+	}
+	return longest - 4
+}
+
 func (a *App) clampScroll(bodyH int) {
 	maxScroll := a.maxDiffScroll(bodyH)
 	if a.scrollY > maxScroll {
@@ -1394,6 +1421,11 @@ func (a *App) clampScroll(bodyH int) {
 	}
 	if a.scrollX < 0 {
 		a.scrollX = 0
+	}
+	if len(a.codeRows) > 0 {
+		if mx := a.maxScrollX(); a.scrollX > mx {
+			a.scrollX = mx
+		}
 	}
 }
 
@@ -1481,6 +1513,7 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 					}
 					if !found {
 						a.scrollY = a.streamCommitHeaderHeight() + a.layout.offsets[f[0]]
+						a.clampScroll(a.bodyH())
 						a.syncSidebarToActive()
 					}
 				} else if q := strings.TrimSpace(a.sidebarFilter); isHexCommitQuery(q) && len(q) >= 7 && a.opts.RepoDir != "" {
@@ -2052,6 +2085,7 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 			} else {
 				a.pendingDiffAnchor = diffScrollAnchor{}
 				a.scrollY--
+				a.clampScroll(bodyH)
 			}
 		case 'd':
 			a.scrollToDiff(a.diffTargetY() + bodyH/2)
@@ -2111,10 +2145,12 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 		case 'h':
 			if !a.opts.Wrap {
 				a.scrollX -= 4
+				a.clampScroll(bodyH)
 			}
 		case 'l':
 			if !a.opts.Wrap {
 				a.scrollX += 4
+				a.clampScroll(bodyH)
 			}
 		case '1':
 			a.setMode(changeset.ModeUnified)
@@ -3091,6 +3127,7 @@ func (a *App) activateSidebarCursor() bool {
 	}
 	if targetIdx >= 0 && targetIdx < len(a.slots) {
 		a.scrollY = a.streamCommitHeaderHeight() + a.layout.offsets[targetIdx]
+		a.clampScroll(a.bodyH())
 		if a.hasPendingLoadsThrough(targetIdx) {
 			a.pendingDiffAnchor = diffScrollAnchor{
 				active:      true,
@@ -3501,6 +3538,7 @@ func (a *App) clearSidebarFilter(restoreScroll bool) {
 	a.sidebarRowsDirty = true
 	if restoreScroll && !a.showCommitsSidebar {
 		a.scrollY = a.filterStartScrollY
+		a.clampScroll(a.bodyH())
 		a.stopMomentum()
 	}
 	if !a.showCommitsSidebar {

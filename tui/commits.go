@@ -161,6 +161,13 @@ func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 			prevHashes[c.Hash] = struct{}{}
 		}
 	}
+	// Track previous filtered vis position so sidebar scroll shifts by the filtered delta.
+	prevVisPos := -1
+	if a.commitsScroll > 0 && a.commitsCursor >= 0 && a.commitsCursor < len(a.commits) {
+		if oldVis := a.filteredCommitIndices(); len(oldVis) > 0 {
+			prevVisPos = slices.Index(oldVis, a.commitsCursor)
+		}
+	}
 	a.mu.Lock()
 	a.commits = e.commits
 	a.mu.Unlock()
@@ -269,10 +276,20 @@ func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 			}
 		}
 		if found >= 0 {
-			delta := found - a.commitsCursor
+			prevCur := a.commitsCursor
 			a.commitsCursor = found
-			if a.commitsScroll > 0 && delta > 0 {
-				a.commitsScroll += delta
+			if a.commitsScroll > 0 {
+				delta := found - prevCur
+				if prevVisPos >= 0 {
+					if newVis := a.filteredCommitIndices(); len(newVis) > 0 {
+						if newVisPos := slices.Index(newVis, found); newVisPos >= 0 {
+							delta = newVisPos - prevVisPos
+						}
+					}
+				}
+				if delta > 0 {
+					a.commitsScroll += delta
+				}
 			}
 		} else {
 			a.commitsCursor = 0
@@ -290,10 +307,22 @@ func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 			}
 		}
 		if found >= 0 {
-			delta := found - a.commitsCursor
+			prevCur := a.commitsCursor
 			a.commitsCursor = found
-			if a.commitsScroll > 0 && delta > 0 {
-				a.commitsScroll += delta
+			if a.commitsScroll > 0 {
+				delta := 0
+				if prevVisPos >= 0 {
+					if newVis := a.filteredCommitIndices(); len(newVis) > 0 {
+						if newVisPos := slices.Index(newVis, found); newVisPos >= 0 {
+							delta = newVisPos - prevVisPos
+						}
+					}
+				} else {
+					delta = found - prevCur
+				}
+				if delta > 0 {
+					a.commitsScroll += delta
+				}
 			}
 		} else if a.commitsCursor < 0 || a.commitsCursor >= len(a.commits) {
 			a.commitsCursor = 0
@@ -1805,6 +1834,15 @@ func (a *App) selectCommitWithDelay(idx int, delay time.Duration) {
 	}()
 }
 
+func (a *App) commitsCardViewportH() int {
+	remH := a.sidebarPanelH()
+	remH-- // "○─ Commits" header row
+	if remH >= 2 {
+		remH-- // blank spacer row
+	}
+	return max(1, remH)
+}
+
 func (a *App) scrollCommitsBy(delta int) {
 	vis := a.filteredCommitIndices()
 	if len(vis) == 0 {
@@ -1812,7 +1850,7 @@ func (a *App) scrollCommitsBy(delta int) {
 	}
 	a.commitsManualScroll = true
 	a.commitsScroll += delta
-	remH := a.height - topBodyY - 2
+	remH := a.commitsCardViewportH()
 	maxCards := max(1, remH/commitCardHeight)
 	maxScroll := a.commitsMaxScroll(vis, remH)
 	if a.commitsScroll > maxScroll {

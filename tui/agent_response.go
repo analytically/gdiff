@@ -948,6 +948,37 @@ func (a *App) handleAgentResponseAction(key rune) {
 	}
 }
 
+func (a *App) maxAgentRespOverlayScroll() int {
+	w, h := a.width, a.height
+	if w < 28 || h < 10 {
+		return 0
+	}
+	_, _, _, diffW := a.sidebarBounds(w)
+	boxW := max(40, diffW-2)
+	if boxW > w-2 {
+		boxW = w - 2
+	}
+	innerW := boxW - 4
+	lines := a.agentResponseStyledLines(innerW)
+	diffTop := a.diffTopY()
+	diffBot := h - 1 - a.commitPromptBarHeight()
+	if diffBot <= diffTop+6 {
+		diffBot = h - 1
+	}
+	wantH := min(max(8, len(lines)+6), min(20, diffBot-diffTop))
+	if wantH < 7 {
+		wantH = min(7, h-2)
+	}
+	bodyH := a.agentRespBox[3] - 6
+	if a.agentRespBox[3] <= 0 {
+		bodyH = wantH - 6
+	}
+	if bodyH < 1 {
+		bodyH = 1
+	}
+	return max(0, len(lines)-bodyH)
+}
+
 func (a *App) handleAgentResponseKey(ev *tcell.EventKey) bool {
 	switch ev.Key() {
 	case tcell.KeyEscape, tcell.KeyCtrlC:
@@ -972,6 +1003,9 @@ func (a *App) handleAgentResponseKey(ev *tcell.EventKey) bool {
 	}
 	if a.agentRespScroll < 0 {
 		a.agentRespScroll = 0
+	}
+	if maxS := a.maxAgentRespOverlayScroll(); a.agentRespScroll > maxS {
+		a.agentRespScroll = maxS
 	}
 	return false
 }
@@ -1062,7 +1096,7 @@ func (a *App) handleAgentResponseMouse(ev *tcell.EventMouse) bool {
 		if btns&tcell.WheelUp != 0 {
 			a.agentRespScroll = max(0, a.agentRespScroll-3)
 		} else {
-			a.agentRespScroll += 3
+			a.agentRespScroll = min(a.maxAgentRespOverlayScroll(), a.agentRespScroll+3)
 		}
 		return true
 	}
