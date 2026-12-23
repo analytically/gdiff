@@ -2277,7 +2277,7 @@ type footerHint struct {
 
 var diffFooterHints = [5]footerHint{
 	{"j k", " scroll"},
-	{"[ ]", " chunk"},
+	{"[ ]", " hunk"},
 	{"/", " search"},
 	{"?", " help"},
 	{"q", " quit"},
@@ -2372,7 +2372,7 @@ func (a *App) drawHelpOverlay(w, h int) {
 			{"j k / ↑ ↓", "Scroll line"},
 			{"d u / Space", "Half / full page"},
 			{"g / G", "Top / bottom"},
-			{"[  ]", "Prev / next chunk"},
+			{"[  ]", "Prev / next hunk"},
 			{",  .", "Prev / next file"},
 			{"{  }", "Prev / next note"},
 			{"h l / ← →", "Horizontal scroll"},
