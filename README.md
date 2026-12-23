@@ -16,6 +16,14 @@ Review massive diffs instantaneously with smooth scrolling and live file watchin
 
 ![gdiff AST structural diff mode](docs/screenshot-ast.png)
 
+### Agent Streaming Drawer (AGY / ACP Integration)
+
+![gdiff docked AGY agent drawer with thought preview, tool timeline, and streaming response](docs/screenshot-agent.png)
+
+### Agent Slash Commands & Context Selection
+
+![gdiff agent prompt box with /effort autocomplete and @file:line context chip](docs/screenshot-agent-slash.png)
+
 ## Install
 
 ```bash
