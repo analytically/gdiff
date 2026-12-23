@@ -740,8 +740,8 @@ func TestCommitPromptBarSelectionAndGapSpacing(t *testing.T) {
 	}
 	app.sel = textSelection{active: true, side: selRow.side, anchorY: selRow.y, anchorX: selRow.startX, headY: selRow.y, headX: selRow.startX + 14}
 	app.render()
-	if !strings.Contains(readSimRow(sim, 21, 120), "+ sel") {
-		t.Fatalf("expected '+ sel' pill in prompt bar when text is selected, got %q", readSimRow(sim, 21, 120))
+	if !strings.Contains(readSimRow(sim, 21, 120), "@a.go:20") {
+		t.Fatalf("expected '@a.go:20' context chip in prompt bar when text is selected, got %q", readSimRow(sim, 21, 120))
 	}
 
 	// Enter opens the agent picker with comment + selected snippet pre-attached.

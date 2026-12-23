@@ -145,21 +145,47 @@ func TestACPBridgeStreamingCommandsAndPermissionBar(t *testing.T) {
 		t.Fatalf("expected dynamic /explain-ast slash command in autocomplete, got %+v", items)
 	}
 
-	// Live thought, tool status, and streaming text populate loading card lines.
-	app.handleACPStreamEvent(&acpStreamEvent{when: time.Now(), gen: 1, ev: acp.UpdateEvent{Kind: acp.UpdateThought, Text: "Checking diff"}})
-	if lines := app.agentResponseStyledLines(80); len(lines) == 0 || lines[0].text != "Checking diff" {
-		t.Fatalf("expected thought line during loading, got %+v", lines)
+	// Live thought (collapsible), stacked tool-call timeline (●/✓/✗), and streaming text with cursor.
+	app.handleACPStreamEvent(&acpStreamEvent{when: time.Now(), gen: 1, ev: acp.UpdateEvent{Kind: acp.UpdateThought, Text: "Line one\nChecking diff"}})
+	lines := app.agentResponseStyledLines(80)
+	if len(lines) == 0 || !strings.HasPrefix(lines[0].text, "▸ Thought · Checking diff") {
+		t.Fatalf("expected collapsed thought preview during loading, got %+v", lines)
 	}
-	app.handleACPStreamEvent(&acpStreamEvent{when: time.Now(), gen: 1, ev: acp.UpdateEvent{Kind: acp.UpdateToolCall, ToolTitle: "Read main.go", ToolStatus: "in_progress"}})
-	if lines := app.agentResponseStyledLines(80); len(lines) == 0 || !strings.Contains(lines[0].text, "Read main.go") {
-		t.Fatalf("expected tool status line during loading, got %+v", lines)
+	// Clicking / toggling thought expands full trace.
+	app.handleAgentCardButton(agentRespBtnHit{action: "toggle_thought"})
+	lines = app.agentResponseStyledLines(80)
+	if len(lines) < 3 || lines[0].text != "▾ Thought" || !strings.Contains(lines[1].text, "Line one") {
+		t.Fatalf("expected expanded thought block, got %+v", lines)
+	}
+	app.handleACPStreamEvent(&acpStreamEvent{when: time.Now(), gen: 1, ev: acp.UpdateEvent{Kind: acp.UpdateToolCall, ToolCallID: "t1", ToolTitle: "Read main.go", ToolStatus: "in_progress"}})
+	app.handleACPStreamEvent(&acpStreamEvent{when: time.Now(), gen: 1, ev: acp.UpdateEvent{Kind: acp.UpdateToolCall, ToolCallID: "t2", ToolTitle: "Run go test", ToolStatus: "completed"}})
+	app.handleACPStreamEvent(&acpStreamEvent{when: time.Now(), gen: 1, ev: acp.UpdateEvent{Kind: acp.UpdateToolCall, ToolCallID: "t3", ToolTitle: "Lint check", ToolStatus: "failed"}})
+	var sawRunning, sawDone, sawFailed bool
+	for _, ln := range app.agentResponseStyledLines(80) {
+		if strings.HasPrefix(ln.text, "● Read main.go") {
+			sawRunning = true
+		}
+		if strings.HasPrefix(ln.text, "✓ Run go test") {
+			sawDone = true
+		}
+		if strings.HasPrefix(ln.text, "✗ Lint check") {
+			sawFailed = true
+		}
+	}
+	if !sawRunning || !sawDone || !sawFailed {
+		t.Fatalf("expected stacked ●/✓/✗ tool timeline (run=%v done=%v fail=%v), got %+v",
+			sawRunning, sawDone, sawFailed, app.agentResponseStyledLines(80))
 	}
 	app.handleACPStreamEvent(&acpStreamEvent{when: time.Now(), gen: 1, ev: acp.UpdateEvent{Kind: acp.UpdateText, Text: "Streaming chunk"}})
 	if !strings.Contains(app.agentRespBody, "Streaming chunk") {
 		t.Fatalf("expected streamed chunk in agentRespBody, got %q", app.agentRespBody)
 	}
+	streamLines := app.agentResponseStyledLines(80)
+	if !strings.HasSuffix(streamLines[len(streamLines)-1].text, "▌") {
+		t.Fatalf("expected trailing streaming cursor ▌ on last line, got %q", streamLines[len(streamLines)-1].text)
+	}
 
-	// Permission bar renders and key '1' resolves reply channel immediately.
+	// Inline permission prompt renders inside anchored card when open.
 	reply := make(chan acp.PermissionOutcome, 1)
 	app.acpPermReq = &acpPermEvent{
 		when: time.Now(),
@@ -172,6 +198,18 @@ func TestACPBridgeStreamingCommandsAndPermissionBar(t *testing.T) {
 		},
 		reply: reply,
 	}
+	app.agentRespAnchored = true
+	var sawInlinePerm bool
+	for _, ln := range app.agentResponseStyledLines(80) {
+		if strings.Contains(ln.text, "Permission requested: Run go test") {
+			sawInlinePerm = true
+		}
+	}
+	if !sawInlinePerm {
+		t.Fatalf("expected inline permission prompt in anchored card, got %+v", app.agentResponseStyledLines(80))
+	}
+	// Overlay permission bar renders when card is not anchored.
+	app.agentRespAnchored = false
 	app.render()
 	frame := readSimScreen(sim, 120, 26)
 	if !strings.Contains(frame, "Run go test") || !strings.Contains(frame, "Allow once") {

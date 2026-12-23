@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/analytically/gdiff/agent/agents"
 	"github.com/analytically/gdiff/core/changeset"
@@ -310,7 +311,11 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 		a.agentRespStreamBase = ""
 		a.agentRespStreamBuf = ""
 		a.agentRespThought = ""
+		a.agentRespThoughtExpanded = false
 		a.agentRespToolStatus = ""
+		a.agentRespToolCalls = nil
+		a.agentRespStartedAt = time.Now()
+		a.agentRespSpinnerFrame = 0
 		a.agentRespScroll = 0
 		a.agentRespLastScrollY = a.scrollY
 		if a.sel.active {

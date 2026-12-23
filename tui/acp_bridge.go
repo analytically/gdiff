@@ -11,6 +11,91 @@ import (
 	"github.com/gdamore/tcell/v2"
 )
 
+type agyToolCall struct {
+	ID     string
+	Title  string
+	Status string
+}
+
+type agySpinnerTickEvent struct {
+	when time.Time
+	gen  uint64
+}
+
+func (e *agySpinnerTickEvent) When() time.Time { return e.when }
+
+var agySpinnerFrames = []rune{'⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'}
+
+func (a *App) agySpinnerGlyph() string {
+	return string(agySpinnerFrames[a.agentRespSpinnerFrame%len(agySpinnerFrames)])
+}
+
+func (a *App) agyElapsedLabel() string {
+	if a.agentRespStartedAt.IsZero() {
+		return ""
+	}
+	d := time.Since(a.agentRespStartedAt)
+	if d < 0 {
+		d = 0
+	}
+	if d < time.Minute {
+		return fmt.Sprintf("%.1fs", d.Seconds())
+	}
+	mins := int(d / time.Minute)
+	secs := int((d % time.Minute) / time.Second)
+	return fmt.Sprintf("%dm%02ds", mins, secs)
+}
+
+func (a *App) startAGYSpinner(reqCtx context.Context, gen uint64) {
+	screen := a.screen
+	if screen == nil {
+		return
+	}
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		tk := time.NewTicker(120 * time.Millisecond)
+		defer tk.Stop()
+		for {
+			select {
+			case <-reqCtx.Done():
+				return
+			case now := <-tk.C:
+				_ = screen.PostEvent(&agySpinnerTickEvent{when: now, gen: gen})
+			}
+		}
+	}()
+}
+
+func (a *App) upsertToolCall(id, title, status string) {
+	title = strings.TrimSpace(title)
+	if id == "" {
+		id = title
+	}
+	if id == "" {
+		return
+	}
+	for i := range a.agentRespToolCalls {
+		if a.agentRespToolCalls[i].ID == id {
+			if title != "" {
+				a.agentRespToolCalls[i].Title = title
+			}
+			if status != "" {
+				a.agentRespToolCalls[i].Status = status
+			}
+			return
+		}
+	}
+	if title == "" {
+		title = id
+	}
+	a.agentRespToolCalls = append(a.agentRespToolCalls, agyToolCall{
+		ID:     id,
+		Title:  title,
+		Status: status,
+	})
+}
+
 type acpStreamEvent struct {
 	when time.Time
 	gen  uint64
@@ -61,6 +146,10 @@ func (a *App) cancelACPTurn() {
 }
 
 func (a *App) resolvePendingACPPerm(outcome acp.PermissionOutcome) {
+	if p := a.acpPermReq; p != nil && a.agentRespOpen && a.agentRespAnchored {
+		// Permission prompt renders directly inside the inline agent card when open.
+		return
+	}
 	p := a.acpPermReq
 	if p == nil {
 		return
@@ -195,6 +284,9 @@ func applySessionOpts(ctx context.Context, c *acp.Client, sid string, opts agent
 func (a *App) sendAGYAsync(reqCtx context.Context, gen uint64, target agents.Session, payload string, sendOpts agents.SendOptions, title string, appendResp bool) {
 	screen := a.screen
 	repoDir := a.opts.RepoDir
+	a.agentRespStartedAt = time.Now()
+	a.agentRespSpinnerFrame = 0
+	a.startAGYSpinner(reqCtx, gen)
 	a.acpMu.Lock()
 	a.acpActiveGen = gen
 	a.acpMu.Unlock()
@@ -296,7 +388,12 @@ func (a *App) handleACPStreamEvent(e *acpStreamEvent) {
 		if len(a.agentRespThought) > 2000 {
 			a.agentRespThought = a.agentRespThought[len(a.agentRespThought)-2000:]
 		}
+		a.agentRespCacheLines = nil
+		if a.agentRespAnchored {
+			a.syncInlineAgentLayout(a.diffPaneWidth())
+		}
 	case acp.UpdateToolCall:
+		a.upsertToolCall(ev.ToolCallID, ev.ToolTitle, ev.ToolStatus)
 		label := strings.TrimSpace(ev.ToolTitle)
 		if label != "" {
 			if ev.ToolStatus != "" && ev.ToolStatus != "completed" {
@@ -304,6 +401,10 @@ func (a *App) handleACPStreamEvent(e *acpStreamEvent) {
 			} else {
 				a.agentRespToolStatus = label
 			}
+		}
+		a.agentRespCacheLines = nil
+		if a.agentRespAnchored {
+			a.syncInlineAgentLayout(a.diffPaneWidth())
 		}
 	case acp.UpdateText:
 		a.agentRespStreamBuf += ev.Text
@@ -365,6 +466,10 @@ func (a *App) handleACPPermissionKey(ev *tcell.EventKey) bool {
 }
 
 func (a *App) drawACPPermissionBar(w, promptTopY int) {
+	if p := a.acpPermReq; p != nil && a.agentRespOpen && a.agentRespAnchored {
+		// Permission prompt renders directly inside the inline agent card when open.
+		return
+	}
 	p := a.acpPermReq
 	if p == nil || promptTopY < 4 || w < 30 {
 		return

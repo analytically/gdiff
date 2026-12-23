@@ -216,14 +216,16 @@ func (a *App) agentResponseStyledLinesCached(innerW int) []styledRespLine {
 	if innerW < 10 {
 		innerW = 10
 	}
-	if a.agentRespCacheW == innerW && a.agentRespCacheLoading == a.agentRespLoading && a.agentRespCacheBody == a.agentRespBody && a.agentRespCacheLines != nil {
+	if !a.agentRespLoading && a.agentRespCacheW == innerW && !a.agentRespCacheLoading && a.agentRespCacheBody == a.agentRespBody && a.agentRespCacheLines != nil {
 		return a.agentRespCacheLines
 	}
 	lines := a.agentResponseStyledLines(innerW)
-	a.agentRespCacheBody = a.agentRespBody
-	a.agentRespCacheLoading = a.agentRespLoading
-	a.agentRespCacheW = innerW
-	a.agentRespCacheLines = lines
+	if !a.agentRespLoading {
+		a.agentRespCacheBody = a.agentRespBody
+		a.agentRespCacheLoading = false
+		a.agentRespCacheW = innerW
+		a.agentRespCacheLines = lines
+	}
 	return lines
 }
 
@@ -405,7 +407,11 @@ func (a *App) triggerAgentFollowUp(followUpPrompt string, appendResp bool) {
 	}
 	a.agentRespStreamBuf = ""
 	a.agentRespThought = ""
+	a.agentRespThoughtExpanded = false
 	a.agentRespToolStatus = ""
+	a.agentRespToolCalls = nil
+	a.agentRespStartedAt = time.Now()
+	a.agentRespSpinnerFrame = 0
 	a.agentRespScroll = 0
 	title := a.agentRespCtx.title
 	if title == "" {
@@ -444,28 +450,139 @@ type styledRespLine struct {
 }
 
 func (a *App) agentResponseStyledLines(innerW int) []styledRespLine {
-	if a.agentRespLoading {
-		if a.agentRespBody != "" {
-			lines := a.renderAgentMarkdownLines(a.agentRespBody, innerW)
-			status := "Expanding explanation…"
-			if a.agentRespToolStatus != "" {
-				status = "⋯ " + a.agentRespToolStatus
-			}
-			return append(lines, styledRespLine{text: ""}, styledRespLine{text: status})
-		}
-		if a.agentRespToolStatus != "" {
-			return []styledRespLine{{text: "⋯ " + a.agentRespToolStatus}}
-		}
-		if t := strings.TrimSpace(a.agentRespThought); t != "" {
-			parts := strings.Split(t, "\n")
-			last := strings.TrimSpace(parts[len(parts)-1])
-			if last != "" {
-				return []styledRespLine{{text: last}}
-			}
-		}
-		return []styledRespLine{{text: "Waiting for agent response…"}}
+	if !a.agentRespLoading {
+		return a.renderAgentMarkdownLines(a.agentRespBody, innerW)
 	}
-	return a.renderAgentMarkdownLines(a.agentRespBody, innerW)
+	var out []styledRespLine
+
+	// 1) Collapsible Thought trace (AGY CLI style).
+	if t := strings.TrimSpace(a.agentRespThought); t != "" {
+		rawLines := strings.Split(strings.ReplaceAll(t, "\r\n", "\n"), "\n")
+		var nonEmpty []string
+		for _, rl := range rawLines {
+			if s := strings.TrimSpace(rl); s != "" {
+				nonEmpty = append(nonEmpty, s)
+			}
+		}
+		if len(nonEmpty) > 0 {
+			if a.agentRespThoughtExpanded {
+				hdr := "▾ Thought"
+				out = append(out, styledRespLine{
+					text:  hdr,
+					spans: []highlight.Span{{Start: 0, End: len(hdr), FG: a.theme.Muted, Bold: true}},
+				})
+				start := 0
+				if len(nonEmpty) > 12 {
+					start = len(nonEmpty) - 12
+				}
+				for _, nl := range nonEmpty[start:] {
+					for _, wl := range wrapStyledLine("  "+nl, []highlight.Span{{Start: 0, End: len("  " + nl), FG: a.theme.Muted}}, innerW) {
+						out = append(out, wl)
+					}
+				}
+			} else {
+				snippet := nonEmpty[len(nonEmpty)-1]
+				line := "▸ Thought · " + snippet
+				if textDisplayWidth(line) > innerW && innerW > 14 {
+					runes := []rune(snippet)
+					avail := max(4, innerW-textDisplayWidth("▸ Thought · …"))
+					if len(runes) > avail {
+						line = "▸ Thought · " + string(runes[:avail]) + "…"
+					}
+				}
+				out = append(out, styledRespLine{
+					text:  line,
+					spans: []highlight.Span{{Start: 0, End: len(line), FG: a.theme.Muted}},
+				})
+			}
+		}
+	}
+
+	// 2) Stacked tool-call timeline (● running, ✓ completed, ✗ failed).
+	if n := len(a.agentRespToolCalls); n > 0 {
+		start := 0
+		if n > 5 {
+			start = n - 5
+			earlier := fmt.Sprintf("  … +%d earlier tool calls", start)
+			out = append(out, styledRespLine{
+				text:  earlier,
+				spans: []highlight.Span{{Start: 0, End: len(earlier), FG: a.theme.Muted}},
+			})
+		}
+		for _, tc := range a.agentRespToolCalls[start:] {
+			glyph := "●"
+			glyphFG := a.theme.WarnFG
+			titleFG := a.theme.FG
+			switch strings.ToLower(tc.Status) {
+			case "completed", "done", "success":
+				glyph = "✓"
+				glyphFG = a.theme.AddFG
+				titleFG = a.theme.Muted
+			case "failed", "error", "cancelled":
+				glyph = "✗"
+				glyphFG = a.theme.DelFG
+				titleFG = a.theme.DelFG
+			}
+			line := glyph + " " + tc.Title
+			out = append(out, styledRespLine{
+				text: line,
+				spans: []highlight.Span{
+					{Start: 0, End: len(glyph), FG: glyphFG, Bold: true},
+					{Start: len(glyph), End: len(line), FG: titleFG},
+				},
+			})
+		}
+	}
+
+	// 3) Inline permission prompt if active on this card.
+	if p := a.acpPermReq; p != nil && a.agentRespOpen && a.agentRespAnchored {
+		if len(out) > 0 {
+			out = append(out, styledRespLine{text: ""})
+		}
+		hdr := "● Permission requested"
+		if t := strings.TrimSpace(p.req.ToolCall.Title); t != "" {
+			hdr += ": " + t
+		}
+		out = append(out, styledRespLine{
+			text:  hdr,
+			spans: []highlight.Span{{Start: 0, End: len(hdr), FG: a.theme.WarnFG, Bold: true}},
+		})
+		var choices []string
+		for i, o := range p.req.Options {
+			if i >= 9 {
+				break
+			}
+			choices = append(choices, fmt.Sprintf("[%d] %s", i+1, o.Name))
+		}
+		choices = append(choices, "[Esc] Cancel")
+		optLine := "  " + strings.Join(choices, "  ")
+		out = append(out, styledRespLine{
+			text:  optLine,
+			spans: []highlight.Span{{Start: 0, End: len(optLine), FG: a.theme.HeaderFG}},
+		})
+	}
+
+	// 4) Live streaming Markdown response with trailing cursor block.
+	if a.agentRespBody != "" {
+		if len(out) > 0 {
+			out = append(out, styledRespLine{text: ""})
+		}
+		mdLines := a.renderAgentMarkdownLines(a.agentRespBody, innerW)
+		if len(mdLines) > 0 {
+			last := &mdLines[len(mdLines)-1]
+			curStart := len(last.text)
+			last.text += " ▌"
+			last.spans = append(last.spans, highlight.Span{Start: curStart, End: len(last.text), FG: a.theme.Accent})
+		}
+		out = append(out, mdLines...)
+	} else if len(out) == 0 {
+		wait := "Waiting for response…"
+		out = append(out, styledRespLine{
+			text:  wait,
+			spans: []highlight.Span{{Start: 0, End: len(wait), FG: a.theme.Muted}},
+		})
+	}
+	return out
 }
 
 // extractAgentTitle strips an optional leading "Title: ..." (or short "# ...") line
@@ -872,13 +989,17 @@ func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 		}
 		if extractedTitle != "" {
 			if loading {
+				elapsed := a.agyElapsedLabel()
 				suffix := " · thinking… "
+				if elapsed != "" {
+					suffix = " · " + elapsed + " "
+				}
 				suffixW := textDisplayWidth(suffix)
 				titleMax := limitX
 				if limitX-(cx+2) > suffixW+12 {
 					titleMax = limitX - suffixW
 				}
-				hx := drawTextEllipRight(a.screen, cx+2, y, titleMax, " ✦ "+extractedTitle, titleSt)
+				hx := drawTextEllipRight(a.screen, cx+2, y, titleMax, " "+a.agySpinnerGlyph()+" "+extractedTitle, titleSt)
 				if limitX-hx >= suffixW {
 					drawText(a.screen, hx, y, limitX, suffix, bg.Foreground(a.theme.Muted))
 				} else {
@@ -890,7 +1011,10 @@ func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 		} else {
 			header := prefix + meta + " "
 			if loading {
-				header = " ✦ thinking… "
+				header = " " + a.agySpinnerGlyph() + " Working… "
+				if elapsed := a.agyElapsedLabel(); elapsed != "" {
+					header = " " + a.agySpinnerGlyph() + " Working… · " + elapsed + " "
+				}
 			}
 			drawTextEllipRight(a.screen, cx+2, y, limitX, header, titleSt)
 		}
@@ -972,6 +1096,11 @@ func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 		a.screen.SetContent(cx+cardW-1, y, '│', nil, borderSt)
 		sl := lines[li]
 		drawStyledLine(a.screen, cx+2, y, cx+cardW-2, sl.text, sl.spans, bg)
+		if loading && (strings.HasPrefix(sl.text, "▸ Thought") || sl.text == "▾ Thought") {
+			a.agentRespBtns = append(a.agentRespBtns, agentRespBtnHit{
+				y: y, startX: cx + 2, endX: cx + cardW - 2, action: "toggle_thought",
+			})
+		}
 	}
 }
 
@@ -1253,6 +1382,14 @@ func (a *App) handleAgentResponseKey(ev *tcell.EventKey) bool {
 }
 
 func (a *App) handleAgentCardButton(bh agentRespBtnHit) {
+	if bh.action == "toggle_thought" {
+		a.agentRespThoughtExpanded = !a.agentRespThoughtExpanded
+		a.agentRespCacheLines = nil
+		if a.agentRespAnchored {
+			a.syncInlineAgentLayout(a.diffPaneWidth())
+		}
+		return
+	}
 	if bh.cardID == "" || bh.action == "" {
 		a.handleAgentResponseAction(bh.key)
 		return

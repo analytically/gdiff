@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/diff"
@@ -391,24 +392,27 @@ func TestExtractAgentTitleAndAccentHeadings(t *testing.T) {
 		t.Fatalf("did not expect redundant model metadata in inline card header, got %q", hdr)
 	}
 
-	// While loading (e.g. Dig deeper), keep the extracted title visible alongside "thinking…" and drop model metadata.
+	// While loading (e.g. Dig deeper), keep the extracted title visible with spinner/elapsed and drop model metadata.
 	app.agentRespLoading = true
+	app.agentRespStartedAt = time.Now().Add(-2400 * time.Millisecond)
+	app.agentRespSpinnerFrame = 1
 	app.drawInlineAgentRow(0, 0, 100, "", 0)
 	loadingHdr := readSimScreen(sim, 100, 1)
-	if !strings.Contains(loadingHdr, "CUDA port of V centroid kernel") || !strings.Contains(loadingHdr, "thinking…") {
-		t.Fatalf("expected extracted title and 'thinking…' in loading header, got %q", loadingHdr)
+	if !strings.Contains(loadingHdr, "CUDA port of V centroid kernel") || !strings.Contains(loadingHdr, "⠙") || !strings.Contains(loadingHdr, "s") {
+		t.Fatalf("expected extracted title, spinner, and elapsed timer in loading header, got %q", loadingHdr)
 	}
 	if strings.Contains(loadingHdr, "agy (low)") {
 		t.Fatalf("did not expect model metadata in loading header, got %q", loadingHdr)
 	}
-	// Initial loading with no title yet still omits model metadata.
+	// Initial loading with no title yet shows spinner + "Working…" without model metadata.
 	app.agentRespExtractedTitle = ""
 	app.drawInlineAgentRow(0, 0, 100, "", 0)
 	noTitleLoadingHdr := readSimScreen(sim, 100, 1)
-	if !strings.Contains(noTitleLoadingHdr, "thinking…") || strings.Contains(noTitleLoadingHdr, "agy (low)") {
-		t.Fatalf("expected 'thinking…' without model metadata when loading without title, got %q", noTitleLoadingHdr)
+	if !strings.Contains(noTitleLoadingHdr, "Working…") || strings.Contains(noTitleLoadingHdr, "agy (low)") {
+		t.Fatalf("expected 'Working…' without model metadata when loading without title, got %q", noTitleLoadingHdr)
 	}
 	app.agentRespLoading = false
+	app.agentRespStartedAt = time.Time{}
 	app.agentRespExtractedTitle = title
 }
 

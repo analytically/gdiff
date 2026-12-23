@@ -2868,10 +2868,12 @@ func (a *App) drawCommitPromptBar(w, y int) {
 	}
 	if a.sel.active {
 		if loc := a.selectedLocationLabel(); loc != "" && len(loc) <= 28 && barW >= 72 {
-			hint = "+ sel (" + loc + ") · " + hint
+			hint = "@" + loc + " · " + hint
 		} else {
-			hint = "+ sel · " + hint
+			hint = "@sel · " + hint
 		}
+	} else if a.showCommitsSidebar && a.commitMeta != nil && a.commitMeta.Short != "" && barW >= 80 {
+		hint = "@" + a.commitMeta.Short + " · " + hint
 	}
 	hintW := textDisplayWidth(hint)
 	textMax := rightX - 2
@@ -2883,7 +2885,7 @@ func (a *App) drawCommitPromptBar(w, y int) {
 		}
 		hint = "Enter: " + shortTarget + " · " + suffix
 		if a.sel.active {
-			hint = "+ sel · " + hint
+			hint = "@sel · " + hint
 		}
 		hintW = textDisplayWidth(hint)
 	}

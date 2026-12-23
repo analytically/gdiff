@@ -164,8 +164,8 @@ func TestDiffModeAgentBarSelectTextAndSendWithComment(t *testing.T) {
 	}
 	app.render()
 	withSelScreen := readSimScreen(sim, 120, 26)
-	if !strings.Contains(withSelScreen, "+ sel") {
-		t.Fatalf("expected '+ sel' badge in diff-mode agent bar when text is selected:\n%s", withSelScreen)
+	if !strings.Contains(withSelScreen, "@pkg/engine.go:41-43") {
+		t.Fatalf("expected '@pkg/engine.go:41-43' context chip in diff-mode agent bar when text is selected:\n%s", withSelScreen)
 	}
 
 	// 3) Click the agent bar in Diff Mode (and also verify Esc + 'c' re-focuses it) without losing selection!
