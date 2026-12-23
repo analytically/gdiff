@@ -2341,3 +2341,109 @@ func TestCommitsListScrollsSelectedCardIntoViewWithDayHeaders(t *testing.T) {
 		t.Fatalf("expected selected commit card to remain visible:\n%s", readSimScreen(sim, w, h))
 	}
 }
+
+func TestCommitsModeFocusVisualIndicators(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	const w, h = 120, 26
+	sim.SetSize(w, h)
+
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		CommitsMode: true,
+		Theme:       "github-dark-default",
+	})
+	app.screen = sim
+	app.width, app.height = w, h
+	app.showCommitsSidebar = true
+	app.commits = []git.CommitMeta{
+		{Hash: strings.Repeat("1", 40), Short: "1111111", Day: "Dec 23, 2026", Subject: "feat: first commit", Author: "Alice"},
+		{Hash: strings.Repeat("2", 40), Short: "2222222", Day: "Dec 23, 2026", Subject: "fix: second commit", Author: "Bob"},
+	}
+	app.commitsCursor = 0
+	_, borderX, _, _ := app.sidebarBounds(w)
+	if borderX <= 2 {
+		t.Fatalf("expected visible sidebar borderX > 2, got %d", borderX)
+	}
+
+	// 1) Commits sidebar focused: bright SidebarSel card, left top rule + tee Accent, right top rule Border, footer shows "j k commit".
+	app.focusSidebar = true
+	app.commitPromptFocused = false
+	app.render()
+	if len(app.commitHits) == 0 {
+		t.Fatal("expected commitHits populated")
+	}
+	cardY := app.commitHits[0].startY
+	_, _, cardSt, _ := sim.GetContent(2, cardY)
+	_, cardBG, _ := cardSt.Decompose()
+	if cardBG != app.theme.SidebarSel {
+		t.Fatalf("focused commit card expected SidebarSel (%v), got %v", app.theme.SidebarSel, cardBG)
+	}
+	_, _, barSt, _ := sim.GetContent(0, cardY)
+	barFG, _, _ := barSt.Decompose()
+	if barFG != app.theme.HeaderFG {
+		t.Fatalf("focused commit card bar expected HeaderFG (%v), got %v", app.theme.HeaderFG, barFG)
+	}
+	_, _, leftRuleSt, _ := sim.GetContent(1, 1)
+	if fg, _, _ := leftRuleSt.Decompose(); fg != app.theme.Accent {
+		t.Fatalf("focused sidebar expected left top rule Accent (%v), got %v", app.theme.Accent, fg)
+	}
+	_, _, teeSt, _ := sim.GetContent(borderX, 1)
+	if fg, _, _ := teeSt.Decompose(); fg != app.theme.Accent {
+		t.Fatalf("focused sidebar expected top tee Accent (%v), got %v", app.theme.Accent, fg)
+	}
+	_, _, rightRuleSt, _ := sim.GetContent(borderX+2, 1)
+	if fg, _, _ := rightRuleSt.Decompose(); fg != app.theme.Border {
+		t.Fatalf("focused sidebar expected right top rule Border (%v), got %v", app.theme.Border, fg)
+	}
+	if scr := readSimScreen(sim, w, h); !strings.Contains(scr, "j k commit") {
+		t.Fatalf("focused commits sidebar expected footer hint 'j k commit':\n%s", scr)
+	}
+
+	// 2) Diff pane focused: dimmed SidebarAct card + Accent bar, right top rule Accent, left top rule Border, footer shows "j k scroll".
+	app.focusSidebar = false
+	app.render()
+	_, _, cardSt, _ = sim.GetContent(2, cardY)
+	_, cardBG, _ = cardSt.Decompose()
+	if cardBG != app.theme.SidebarAct {
+		t.Fatalf("unfocused commit card expected SidebarAct (%v), got %v", app.theme.SidebarAct, cardBG)
+	}
+	_, _, barSt, _ = sim.GetContent(0, cardY)
+	barFG, _, _ = barSt.Decompose()
+	if barFG != app.theme.Accent {
+		t.Fatalf("unfocused commit card bar expected Accent (%v), got %v", app.theme.Accent, barFG)
+	}
+	_, _, leftRuleSt, _ = sim.GetContent(1, 1)
+	if fg, _, _ := leftRuleSt.Decompose(); fg != app.theme.Border {
+		t.Fatalf("focused diff expected left top rule Border (%v), got %v", app.theme.Border, fg)
+	}
+	_, _, rightRuleSt, _ = sim.GetContent(borderX+2, 1)
+	if fg, _, _ := rightRuleSt.Decompose(); fg != app.theme.Accent {
+		t.Fatalf("focused diff expected right top rule Accent (%v), got %v", app.theme.Accent, fg)
+	}
+	if scr := readSimScreen(sim, w, h); !strings.Contains(scr, "j k scroll") {
+		t.Fatalf("focused diff pane in commits mode expected footer hint 'j k scroll':\n%s", scr)
+	}
+
+	// 3) Prompt bar focused: neither top rule segment is Accent and commit card dims to SidebarAct.
+	app.focusSidebar = true
+	app.commitPromptFocused = true
+	app.render()
+	_, _, cardSt, _ = sim.GetContent(2, cardY)
+	_, cardBG, _ = cardSt.Decompose()
+	if cardBG != app.theme.SidebarAct {
+		t.Fatalf("prompt-focused commit card expected SidebarAct (%v), got %v", app.theme.SidebarAct, cardBG)
+	}
+	_, _, leftRuleSt, _ = sim.GetContent(1, 1)
+	if fg, _, _ := leftRuleSt.Decompose(); fg != app.theme.Border {
+		t.Fatalf("prompt-focused expected left top rule Border (%v), got %v", app.theme.Border, fg)
+	}
+	_, _, rightRuleSt, _ = sim.GetContent(borderX+2, 1)
+	if fg, _, _ := rightRuleSt.Decompose(); fg != app.theme.Border {
+		t.Fatalf("prompt-focused expected right top rule Border (%v), got %v", app.theme.Border, fg)
+	}
+}

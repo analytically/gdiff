@@ -68,7 +68,7 @@ func (a *App) render() {
 			}
 		}
 		borderStyle := tcell.StyleDefault.Background(a.surface(a.theme.BG)).Foreground(a.theme.Border)
-		if a.focusSidebar || a.draggingSidebar {
+		if (a.focusSidebar && !a.commitPromptFocused) || a.draggingSidebar {
 			borderStyle = borderStyle.Foreground(a.theme.Accent)
 		}
 		if a.draggingSidebar {
@@ -2099,7 +2099,7 @@ func (a *App) drawFooter(w, y int) {
 	cur := a.activeFileIdx()
 	lx := 1
 	hints := diffFooterHints[:]
-	if a.showCommitsSidebar {
+	if a.showCommitsSidebar && a.focusSidebar && !a.commitPromptFocused {
 		hints = commitsFooterHints[:]
 	}
 

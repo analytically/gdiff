@@ -2398,17 +2398,18 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 
 		selLo, selHi := a.selectedCommitRange()
 		isSel := i >= selLo && i <= selHi
+		isSelFocused := isSel && a.focusSidebar && !a.commitPromptFocused
 		cursorMatchesActive := a.commitMeta != nil && a.commitsCursor >= 0 && a.commitsCursor < len(a.commits) && a.commits[a.commitsCursor].Hash == a.commitMeta.Hash
 		isActive := cursorMatchesActive && a.commitMeta.Hash == c.Hash
 		isUnread := a.unreadCommits[c.Hash]
 		st := baseSt
 		subjFG := a.theme.FG
 		metaFG := a.theme.Muted
-		if isSel {
+		if isSelFocused {
 			st = tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.HeaderFG)
 			subjFG = a.theme.HeaderFG
 			metaFG = a.theme.FG
-		} else if isActive {
+		} else if isSel || isActive {
 			st = tcell.StyleDefault.Background(a.theme.SidebarAct).Foreground(a.theme.FG)
 			metaFG = a.theme.FooterFG
 		} else if isUnread {
@@ -2426,7 +2427,7 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 			fillRow(a.screen, x, ry, w, st)
 			if isActive || isSel {
 				barFG := a.theme.Accent
-				if isSel {
+				if isSelFocused {
 					barFG = a.theme.HeaderFG
 				}
 				a.screen.SetContent(x, ry, '▎', nil, st.Foreground(barFG).Bold(true))
@@ -2435,7 +2436,7 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 			}
 			if li < len(wrapped) {
 				line := wrapped[li]
-				if li == 0 && !isSel {
+				if li == 0 && !isSelFocused {
 					if pfx, _, ok := splitConventionalSubject(c.Subject); ok && strings.HasPrefix(line, pfx) {
 						px := drawText(a.screen, leftPad, ry, rightX, pfx, st.Foreground(a.theme.Accent).Bold(true))
 						drawText(a.screen, px, ry, rightX, line[len(pfx):], st.Foreground(subjFG).Bold(true))
@@ -2456,7 +2457,7 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 			fillRow(a.screen, x, ry, w, st)
 			if isActive || isSel {
 				barFG := a.theme.Accent
-				if isSel {
+				if isSelFocused {
 					barFG = a.theme.HeaderFG
 				}
 				a.screen.SetContent(x, ry, '▎', nil, st.Foreground(barFG).Bold(true))
@@ -2666,7 +2667,7 @@ func (a *App) drawCommitPromptBar(w, y int) {
 	ruleSt := tcell.StyleDefault.Background(bg).Foreground(ruleColor)
 	if startX > 0 && borderX >= 0 {
 		borderSt := tcell.StyleDefault.Background(bg).Foreground(a.theme.Border)
-		if a.focusSidebar || a.draggingSidebar {
+		if (a.focusSidebar && !a.commitPromptFocused) || a.draggingSidebar {
 			borderSt = borderSt.Foreground(a.theme.Accent)
 		}
 		a.screen.SetContent(borderX, y, '├', nil, borderSt)

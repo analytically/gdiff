@@ -1953,10 +1953,12 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 		}
 	case tcell.KeyTab:
 		if a.showSidebar || a.showCommitsSidebar {
+			if !a.focusSidebar && !a.showCommitsSidebar {
+				a.syncSidebarToActive()
+			}
 			a.focusSidebar = !a.focusSidebar
 			if a.focusSidebar {
 				if !a.showCommitsSidebar {
-					a.syncSidebarToActive()
 					a.statusMsg = "focus: files"
 				} else {
 					a.statusMsg = "focus: commits"

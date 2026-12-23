@@ -783,16 +783,28 @@ func (a *App) drawMenuBar(w int) {
 	}
 
 	// Crisp hairline divider row beneath the menu bar with sidebar tee junction.
+	// Accent highlights the top edge of whichever pane currently owns keyboard focus.
 	if a.height >= 4 {
 		ruleBG := a.surface(a.theme.BG)
 		ruleSt := tcell.StyleDefault.Background(ruleBG).Foreground(a.theme.Border)
+		accentRuleSt := ruleSt.Foreground(a.theme.Accent)
+		_, borderX, _, _ := a.sidebarBounds(w)
+		hasSplit := borderX >= 0 && borderX < w
+		sidebarFocused := hasSplit && ((a.focusSidebar && !a.commitPromptFocused) || a.draggingSidebar)
+		diffFocused := hasSplit && !a.focusSidebar && !a.commitPromptFocused && !a.draggingSidebar
 		for cx := 0; cx < w; cx++ {
-			a.screen.Put(cx, 1, "─", ruleSt)
+			st := ruleSt
+			if sidebarFocused && cx < borderX {
+				st = accentRuleSt
+			} else if diffFocused && cx > borderX {
+				st = accentRuleSt
+			}
+			a.screen.Put(cx, 1, "─", st)
 		}
-		if _, borderX, _, _ := a.sidebarBounds(w); borderX >= 0 && borderX < w {
+		if hasSplit {
 			teeSt := ruleSt
-			if a.focusSidebar {
-				teeSt = teeSt.Foreground(a.theme.Accent)
+			if sidebarFocused {
+				teeSt = accentRuleSt
 			}
 			a.screen.Put(borderX, 1, "┬", teeSt)
 		}
