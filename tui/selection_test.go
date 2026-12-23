@@ -595,3 +595,70 @@ func TestWordDragLineDragAndFullLineTripleClick(t *testing.T) {
 		t.Fatalf("triple-click line-drag up = %q, want %q", got, longLine+"\n"+secondLine)
 	}
 }
+
+func TestWordDragScrollAndOneCharRoundTrip(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(80, 10)
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: false,
+		LineNumbers: true,
+		HunkHeaders: true,
+		TabWidth:    4,
+		Theme:       "github-dark-default",
+	})
+	app.screen = sim
+	app.width, app.height = 80, 10
+
+	var body strings.Builder
+	body.WriteString("diff --git a/s.go b/s.go\n--- a/s.go\n+++ b/s.go\n@@ -1,12 +1,12 @@\n")
+	body.WriteString(" x foo bar\n")
+	for i := 2; i <= 12; i++ {
+		body.WriteString(" line\n")
+	}
+	e := changeset.FileEntry{Index: 0, Path: "s.go", Status: changeset.StatusModified}
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, diff.ParseSingleFile([]byte(body.String()), e))
+	app.render()
+
+	r0 := app.codeRows[0]
+	// 1. Double-click 1-char word "x", drag right to "foo", drag back to "x", release -> keeps "x".
+	app.handleMouse(tcell.NewEventMouse(r0.startX, r0.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r0.startX, r0.y, tcell.ButtonNone, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r0.startX, r0.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r0.startX+3, r0.y, tcell.Button1, tcell.ModNone)) // "foo"
+	app.handleMouse(tcell.NewEventMouse(r0.startX, r0.y, tcell.Button1, tcell.ModNone))   // back to "x"
+	app.handleMouse(tcell.NewEventMouse(r0.startX, r0.y, tcell.ButtonNone, tcell.ModNone))
+	if got := app.selectedText(); got != "x" {
+		t.Fatalf("1-char word round-trip selectedText() = %q, want %q", got, "x")
+	}
+
+	// 2. Non-code row move during word-drag does not corrupt headX/headY.
+	app.sel = textSelection{}
+	app.handleMouse(tcell.NewEventMouse(r0.startX+2, r0.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r0.startX+2, r0.y, tcell.ButtonNone, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r0.startX+2, r0.y, tcell.Button1, tcell.ModNone))
+	beforeHeadY, beforeHeadX := app.sel.headY, app.sel.headX
+	app.handleMouse(tcell.NewEventMouse(2, 0, tcell.Button1, tcell.ModNone)) // menu bar (not a code row)
+	if app.sel.headY != beforeHeadY || app.sel.headX != beforeHeadX {
+		t.Fatalf("expected non-code row ignored during word-drag, got head=(%d,%d) want (%d,%d)",
+			app.sel.headY, app.sel.headX, beforeHeadY, beforeHeadX)
+	}
+	app.handleMouse(tcell.NewEventMouse(r0.startX+2, r0.y, tcell.ButtonNone, tcell.ModNone))
+
+	// 3. Scrolling shifts wordAnchorY alongside anchorY and headY.
+	app.sel = textSelection{}
+	app.handleMouse(tcell.NewEventMouse(r0.startX+2, r0.y, tcell.Button1, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r0.startX+2, r0.y, tcell.ButtonNone, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(r0.startX+2, r0.y, tcell.Button1, tcell.ModNone))
+	origWordY := app.sel.wordAnchorY
+	app.scrollY = 1
+	app.render()
+	if app.sel.wordAnchorY != origWordY-1 {
+		t.Fatalf("expected wordAnchorY shifted from %d to %d after scrollY=1, got %d", origWordY, origWordY-1, app.sel.wordAnchorY)
+	}
+}

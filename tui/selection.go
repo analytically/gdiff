@@ -465,14 +465,15 @@ func (a *App) updateSelection(x, y int) {
 	switch a.sel.dragMode {
 	case 1:
 		// Word-by-word drag (IntelliJ-style): keep the initial word fully selected.
+		if !foundRow {
+			return
+		}
 		cx0, cx1 := x, x
-		if foundRow {
-			expanded := expandTabs(hitRow.text, a.tabWidthForFile(hitRow.filePath))
-			targetCol := (x - hitRow.startX) + hitRow.scroll
-			if ws, we, _ := wordBoundsAtDisplayCol(expanded, targetCol); we > ws {
-				cx0 = max(hitRow.startX, hitRow.startX+ws-hitRow.scroll)
-				cx1 = min(hitRow.endX-1, hitRow.startX+we-1-hitRow.scroll)
-			}
+		expanded := expandTabs(hitRow.text, a.tabWidthForFile(hitRow.filePath))
+		targetCol := (x - hitRow.startX) + hitRow.scroll
+		if ws, we, _ := wordBoundsAtDisplayCol(expanded, targetCol); we > ws {
+			cx0 = max(hitRow.startX, hitRow.startX+ws-hitRow.scroll)
+			cx1 = min(hitRow.endX-1, hitRow.startX+we-1-hitRow.scroll)
 		}
 		a.sel.active = true
 		switch {
@@ -491,6 +492,7 @@ func (a *App) updateSelection(x, y int) {
 			a.sel.headY = y
 			a.sel.headX = cx1
 		default:
+			a.sel.multiClick = true
 			a.sel.anchorY = a.sel.wordAnchorY
 			a.sel.anchorX = a.sel.wordAnchorX0
 			a.sel.headY = a.sel.wordAnchorY
@@ -499,6 +501,9 @@ func (a *App) updateSelection(x, y int) {
 		return
 	case 2:
 		// Line-by-line drag (IntelliJ-style): always select full lines across [anchorY, y].
+		if !foundRow {
+			return
+		}
 		a.sel.multiClick = false
 		a.sel.selectedWord = ""
 		a.sel.active = true
@@ -510,11 +515,8 @@ func (a *App) updateSelection(x, y int) {
 				break
 			}
 		}
-		headStart, headEnd := x, x
-		if foundRow {
-			headStart = hitRow.startX
-			headEnd = hitRow.endX - 1
-		}
+		headStart := hitRow.startX
+		headEnd := hitRow.endX - 1
 		a.sel.headY = y
 		if y >= a.sel.anchorY {
 			a.sel.anchorX = anchorStart
@@ -876,6 +878,9 @@ func (a *App) applySelectionHighlight() {
 		dy := a.scrollY - a.sel.lastScrollY
 		a.sel.anchorY -= dy
 		a.sel.headY -= dy
+		if a.sel.dragMode == 1 {
+			a.sel.wordAnchorY -= dy
+		}
 		a.sel.lastScrollY = a.scrollY
 	}
 	y0, x0, y1, x1 := a.sel.normalized()
