@@ -38,6 +38,9 @@ func (a *App) handleOmarchyThemeChanged(e *omarchyThemeChangedEvent) bool {
 	a.omarchyGen = e.gen
 	th := theme.Resolve(a.opts.Theme)
 	a.theme = th
+	if theme.HasOmarchy() {
+		a.termCaps.LightBG = th.Light
+	}
 	a.hl.SetStyle(th.ChromaStyle)
 	a.hl.SetPalette(paletteFromTheme(th))
 	if name := theme.OmarchyThemeName(); name != "" {

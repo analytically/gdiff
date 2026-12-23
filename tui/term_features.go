@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/analytically/gdiff/core/theme"
 	"github.com/gdamore/tcell/v2"
 )
 
@@ -58,6 +59,9 @@ func detectTermCaps() termCaps {
 }
 
 func detectTermLightBG() bool {
+	if th, ok := theme.LoadOmarchy(); ok {
+		return th.Light
+	}
 	if fgbg := strings.TrimSpace(os.Getenv("COLORFGBG")); fgbg != "" {
 		parts := strings.Split(fgbg, ";")
 		if len(parts) >= 2 {

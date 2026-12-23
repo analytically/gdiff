@@ -18,12 +18,17 @@ import (
 
 func setupFakeOmarchyState(t *testing.T, name, gen, bgHex, fgHex string) string {
 	t.Helper()
+	return setupFakeOmarchyStateMode(t, name, "dark", gen, bgHex, fgHex)
+}
+
+func setupFakeOmarchyStateMode(t *testing.T, name, mode, gen, bgHex, fgHex string) string {
+	t.Helper()
 	stateHome := t.TempDir()
 	themeDir := filepath.Join(stateHome, "omarchy", "current", "theme")
 	if err := os.MkdirAll(themeDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	colors := "mode = \"dark\"\nbackground = \"" + bgHex + "\"\nforeground = \"" + fgHex + "\"\naccent = \"#4493f8\"\n"
+	colors := "mode = \"" + mode + "\"\nbackground = \"" + bgHex + "\"\nforeground = \"" + fgHex + "\"\naccent = \"#4493f8\"\n"
 	if err := os.WriteFile(filepath.Join(themeDir, "colors.toml"), []byte(colors), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -347,5 +352,72 @@ func TestFormatAgentSendStatusChecksProviderNotSubstring(t *testing.T) {
 	// Omarchy provider rewrites to default agent name.
 	if got := formatAgentSendStatus(agents.Session{Provider: agents.ProviderOmarchy}, "sent to omarchy"); got != "sent to codex" {
 		t.Fatalf("expected Omarchy status rewritten to 'sent to codex', got %q", got)
+	}
+}
+
+func TestDetectTermLightBGPrefersOmarchyOverStaleCOLORFGBG(t *testing.T) {
+	// Light Omarchy overrides stale dark COLORFGBG.
+	setupFakeOmarchyStateMode(t, "light-demo", "light", "1", "#fdf6e3", "#2b3339")
+	t.Setenv("COLORFGBG", "15;0")
+	if !detectTermLightBG() {
+		t.Fatal("expected detectTermLightBG()=true for light Omarchy despite stale dark COLORFGBG")
+	}
+
+	// Dark Omarchy overrides stale light COLORFGBG.
+	setupFakeOmarchyState(t, "dark-demo", "2", "#1a1b26", "#c0caf5")
+	t.Setenv("COLORFGBG", "0;15")
+	if detectTermLightBG() {
+		t.Fatal("expected detectTermLightBG()=false for dark Omarchy despite stale light COLORFGBG")
+	}
+
+	// Without Omarchy, falls back to COLORFGBG and then false (dark).
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("COLORFGBG", "0;15")
+	if !detectTermLightBG() {
+		t.Fatal("expected detectTermLightBG()=true from COLORFGBG when Omarchy absent")
+	}
+	t.Setenv("COLORFGBG", "")
+	if detectTermLightBG() {
+		t.Fatal("expected detectTermLightBG()=false default when Omarchy and COLORFGBG absent")
+	}
+}
+
+func TestAllowTransparencyForOmarchyAndLivePolaritySwitch(t *testing.T) {
+	stateHome := setupFakeOmarchyState(t, "dark-demo", "1", "#1a1b26", "#c0caf5")
+	app := New(changeset.Options{
+		Source:        changeset.SourceWorkingTree,
+		Theme:         theme.SystemThemeID,
+		TransparentBG: true,
+	})
+	app.omarchyGen = "1"
+	app.termCaps.LightBG = false
+
+	// Switch Omarchy live to a light theme while app.termCaps.LightBG is still stale false.
+	themeDir := filepath.Join(stateHome, "omarchy", "current", "theme")
+	if err := os.WriteFile(filepath.Join(themeDir, "colors.toml"), []byte("mode = \"light\"\nbackground = \"#fdf6e3\"\nforeground = \"#2b3339\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !app.handleOmarchyThemeChanged(&omarchyThemeChangedEvent{gen: "2"}) {
+		t.Fatal("expected Omarchy polarity switch event applied")
+	}
+	if !app.theme.Light || !app.termCaps.LightBG {
+		t.Fatalf("expected theme.Light=true and termCaps.LightBG=true after live switch, got theme=%v term=%v", app.theme.Light, app.termCaps.LightBG)
+	}
+	if app.surface(app.theme.BG) != tcell.ColorDefault {
+		t.Fatalf("expected transparency preserved on live Omarchy light theme, got %v", app.surface(app.theme.BG))
+	}
+
+	// Even if termCaps.LightBG were stale/opposite, Omarchy-tracked theme stays transparent.
+	app.termCaps.LightBG = false
+	if !app.allowTransparency() {
+		t.Fatal("expected allowTransparency()=true when tracksOmarchyTheme && HasOmarchy()")
+	}
+
+	// Static theme on mismatched terminal polarity still stays opaque.
+	app.opts.Theme = "everforest-light"
+	app.theme = resolveTheme("everforest-light")
+	app.termCaps.LightBG = false
+	if app.allowTransparency() {
+		t.Fatal("expected allowTransparency()=false for static light theme on dark terminal")
 	}
 }

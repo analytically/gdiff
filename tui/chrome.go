@@ -154,6 +154,9 @@ func (a *App) applyTheme(id string) {
 	a.savePref(func(p *config.Preferences) { p.Theme = id })
 	if tracksOmarchyTheme(id) {
 		a.omarchyGen = theme.OmarchyGeneration()
+		if theme.HasOmarchy() {
+			a.termCaps.LightBG = a.theme.Light
+		}
 		a.ensureOmarchyWatch()
 		if name := theme.OmarchyThemeName(); name != "" {
 			a.statusMsg = "theme: " + id + " (" + name + ")"
@@ -1572,6 +1575,9 @@ func (a *App) drawPalette(w, h int) {
 // allowTransparency prevents unreadable opposing-polarity rendering
 // (e.g. light-theme dark ink over a dark terminal background via ColorDefault).
 func (a *App) allowTransparency() bool {
+	if tracksOmarchyTheme(a.opts.Theme) && theme.HasOmarchy() {
+		return true
+	}
 	return a.theme.Light == a.termCaps.LightBG
 }
 
