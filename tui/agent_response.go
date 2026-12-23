@@ -1145,9 +1145,9 @@ func (a *App) agentDrawerHeight() int {
 	_, _, _, diffW := a.sidebarBounds(a.width)
 	innerW := max(10, diffW-4)
 	lines := a.agentResponseStyledLinesCached(innerW)
-	want := len(lines) + 3 // top border + header + body + action row
-	if want < 7 {
-		want = 7
+	want := len(lines) + 2 // top border (with inline title/spinner) + body + action row
+	if want < 6 {
+		want = 6
 	}
 	capH := min(14, maxH)
 	if want > capH {
@@ -1176,7 +1176,7 @@ func (a *App) drawAgentResponseOverlay(w, h int) {
 	lines := a.agentResponseStyledLinesCached(innerW)
 
 	a.agentRespBox = [4]int{bx, by, boxW, boxH}
-	bodyH := max(0, boxH-3) // top border(1) + header(1) + body + action bar(1)
+	bodyH := max(0, boxH-2) // top border(1, with inline title/spinner) + body + action bar(1)
 	if a.agentDrawerCollapsed {
 		bodyH = 0
 	}
@@ -1204,31 +1204,53 @@ func (a *App) drawAgentResponseOverlay(w, h int) {
 	sideSt := bg.Foreground(borderColor)
 	mutedSt := bg.Foreground(a.theme.Muted)
 
-	// Top border with centered ↕ drag handle and optional scroll range indicator.
+	// Top border with inline title/spinner on left, centered ↕ drag handle, and scroll indicator on right.
 	for c := bx; c < bx+boxW-1; c++ {
 		a.screen.SetContent(c, by, '─', nil, borderSt)
 	}
 	a.screen.SetContent(bx+boxW-1, by, '┐', nil, borderSt)
 	if bx > 0 && borderX >= 0 {
 		teeFG := a.theme.Border
-		if !a.commitPromptFocused || a.draggingSidebar {
-			teeFG = a.theme.Accent
-		}
-		if a.draggingAgentDrawer {
+		if !a.commitPromptFocused || a.draggingSidebar || a.draggingAgentDrawer {
 			teeFG = a.theme.Accent
 		}
 		a.screen.SetContent(borderX, by, '├', nil, tcell.StyleDefault.Background(a.surface(a.theme.BG)).Foreground(teeFG))
 	} else {
 		a.screen.SetContent(bx, by, '┌', nil, borderSt)
 	}
+	title := a.agentRespExtractedTitle
+	if title == "" && a.agentRespTitle != "" && a.agentRespTitle != "agy" && !strings.HasPrefix(a.agentRespTitle, "agy (") {
+		title = a.agentRespTitle
+	}
+	gripX := bx + boxW
 	if boxW >= 18 {
 		grip := " ↕ "
 		gripSt := borderSt.Foreground(a.theme.Muted)
 		if a.draggingAgentDrawer {
 			gripSt = borderSt.Foreground(a.theme.Accent).Bold(true)
 		}
-		gx := bx + (boxW-textDisplayWidth(grip))/2
-		drawText(a.screen, gx, by, bx+boxW-2, grip, gripSt)
+		gripX = bx + (boxW-textDisplayWidth(grip))/2
+		drawText(a.screen, gripX, by, bx+boxW-2, grip, gripSt)
+	}
+	if !a.agentDrawerCollapsed {
+		titleMax := gripX - 1
+		if titleMax > bx+6 {
+			titleBorderSt := borderSt.Foreground(a.theme.HeaderFG).Bold(true)
+			if a.agentRespLoading {
+				elapsed := a.agyElapsedLabel()
+				lbl := " " + a.agySpinnerGlyph()
+				if title != "" {
+					lbl += " " + title
+				}
+				if elapsed != "" {
+					lbl += " · " + elapsed
+				}
+				lbl += " "
+				drawTextEllipRight(a.screen, bx+1, by, titleMax, lbl, titleBorderSt)
+			} else if title != "" {
+				drawTextEllipRight(a.screen, bx+1, by, titleMax, " "+title+" ", titleBorderSt)
+			}
+		}
 	}
 	if bodyH > 0 && len(lines) > bodyH {
 		ind := fmt.Sprintf(" %d–%d / %d ", a.agentRespScroll+1, min(len(lines), a.agentRespScroll+bodyH), len(lines))
@@ -1247,28 +1269,24 @@ func (a *App) drawAgentResponseOverlay(w, h int) {
 		a.screen.SetContent(bx+boxW-1, by+r, '│', nil, sideSt)
 	}
 
-	// Header row (or collapsed single-row bar).
-	headerY := by + 1
-	closeX := bx + boxW - 5
-	limitX := bx + boxW - 2
-	closeSt := tcell.StyleDefault.Background(a.theme.CursorBG).Foreground(a.theme.Muted)
-	if closeX > bx+8 {
-		sx := drawText(a.screen, closeX, headerY, bx+boxW-1, " × ", closeSt)
-		a.agentRespBtns = append(a.agentRespBtns, agentRespBtnHit{
-			y: headerY, startX: closeX, endX: sx, key: 'q',
-		})
-		limitX = closeX - 1
-	}
-	title := a.agentRespExtractedTitle
-	if title == "" && a.agentRespTitle != "" && a.agentRespTitle != "agy" && !strings.HasPrefix(a.agentRespTitle, "agy (") {
-		title = a.agentRespTitle
-	}
-	if title == "" {
-		title = "Agent response"
-	}
-	titleSt := bg.Foreground(a.theme.HeaderFG).Bold(true)
+	// Collapsed single-row header bar.
 	if a.agentDrawerCollapsed {
-		hx := drawTextEllipRight(a.screen, bx+2, headerY, limitX, "▸ "+title, titleSt)
+		headerY := by + 1
+		closeX := bx + boxW - 5
+		limitX := bx + boxW - 2
+		closeSt := tcell.StyleDefault.Background(a.theme.CursorBG).Foreground(a.theme.Muted)
+		if closeX > bx+8 {
+			sx := drawText(a.screen, closeX, headerY, bx+boxW-1, " × ", closeSt)
+			a.agentRespBtns = append(a.agentRespBtns, agentRespBtnHit{
+				y: headerY, startX: closeX, endX: sx, key: 'q',
+			})
+			limitX = closeX - 1
+		}
+		colTitle := title
+		if colTitle == "" {
+			colTitle = "Response"
+		}
+		hx := drawTextEllipRight(a.screen, bx+2, headerY, limitX, "▸ "+colTitle, bg.Foreground(a.theme.HeaderFG).Bold(true))
 		lineWord := "lines"
 		if len(lines) == 1 {
 			lineWord = "line"
@@ -1282,28 +1300,15 @@ func (a *App) drawAgentResponseOverlay(w, h int) {
 		})
 		return
 	}
-	if a.agentRespLoading {
-		elapsed := a.agyElapsedLabel()
-		hdr := a.agySpinnerGlyph() + " " + title
-		if a.agentRespExtractedTitle == "" {
-			hdr = a.agySpinnerGlyph() + " Working…"
-		}
-		hx := drawTextEllipRight(a.screen, bx+2, headerY, limitX, hdr, titleSt)
-		if elapsed != "" && limitX-hx > textDisplayWidth(" · "+elapsed)+1 {
-			drawText(a.screen, hx, headerY, limitX, " · "+elapsed, mutedSt)
-		}
-	} else {
-		drawTextEllipRight(a.screen, bx+2, headerY, limitX, "▾ "+title, titleSt)
-	}
 
-	// Scrollable body rows.
+	// Scrollable body rows (start immediately beneath the top border).
 	for i := 0; i < bodyH; i++ {
 		li := a.agentRespScroll + i
 		if li >= len(lines) {
 			break
 		}
 		sl := lines[li]
-		ry := by + 2 + i
+		ry := by + 1 + i
 		drawStyledLine(a.screen, bx+2, ry, bx+boxW-2, sl.text, sl.spans, bg)
 		if a.agentRespLoading && (strings.HasPrefix(sl.text, "▸ Thought") || sl.text == "▾ Thought") {
 			a.agentRespBtns = append(a.agentRespBtns, agentRespBtnHit{
@@ -1425,7 +1430,7 @@ func (a *App) handleAgentResponseAction(key rune) {
 
 func (a *App) maxAgentRespOverlayScroll() int {
 	boxH := a.agentDrawerHeight()
-	if boxH <= 3 || a.agentDrawerCollapsed {
+	if boxH <= 2 || a.agentDrawerCollapsed {
 		return 0
 	}
 	_, _, _, diffW := a.sidebarBounds(a.width)
@@ -1435,7 +1440,7 @@ func (a *App) maxAgentRespOverlayScroll() int {
 	}
 	innerW := max(10, boxW-4)
 	lines := a.agentResponseStyledLinesCached(innerW)
-	bodyH := boxH - 3
+	bodyH := boxH - 2
 	return max(0, len(lines)-bodyH)
 }
 
