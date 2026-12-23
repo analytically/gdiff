@@ -1563,6 +1563,13 @@ func (a *App) toggleTransparent() {
 		p.TransparentSidebar = ptrBool(false)
 		p.TransparentCode = ptrBool(false)
 	})
+	if next && !a.allowTransparency() {
+		a.statusMsg = "transparent: disabled (theme polarity differs from terminal)"
+	} else if next {
+		a.statusMsg = "transparent: on"
+	} else {
+		a.statusMsg = "transparent: off"
+	}
 }
 
 func (a *App) surface(c tcell.Color) tcell.Color {

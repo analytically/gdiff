@@ -1406,6 +1406,23 @@ func TestSingleTransparentOptionAndPolarityGuard(t *testing.T) {
 		t.Fatalf("expected single transparency toggle to clear all flags, got bg=%v sidebar=%v code=%v",
 			app.opts.TransparentBG, app.opts.TransparentSidebar, app.opts.TransparentCode)
 	}
+	if app.statusMsg != "transparent: off" {
+		t.Fatalf("expected status 'transparent: off', got %q", app.statusMsg)
+	}
+	// Enabling transparency on mismatched static theme polarity explains why surfaces stay opaque.
+	app.theme = resolveTheme("everforest-light")
+	app.termCaps.LightBG = false
+	app.toggleTransparent()
+	if !strings.Contains(app.statusMsg, "disabled") {
+		t.Fatalf("expected status explaining polarity mismatch, got %q", app.statusMsg)
+	}
+	// Matching polarity confirms enabled.
+	app.termCaps.LightBG = true
+	app.opts.TransparentBG = false
+	app.toggleTransparent()
+	if app.statusMsg != "transparent: on" {
+		t.Fatalf("expected status 'transparent: on', got %q", app.statusMsg)
+	}
 }
 
 func TestSidebarWheelScrollImmediate(t *testing.T) {
