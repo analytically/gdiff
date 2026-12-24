@@ -708,6 +708,7 @@ func (a *App) handleCommitDeferredDiffs(e *commitDeferredDiffsEvent) bool {
 		slot.rawDiff = &rawCopy
 		slot.entry = rawCopy.Entry
 		slot.loading = false
+		a.fuseSlotSingleLineMiddleGaps(slot)
 		a.applySlotFilters(slot)
 		a.loadedCount++
 		updated = true
@@ -1695,6 +1696,12 @@ func (a *App) applyLoadedCommit(meta git.CommitMeta, entries []changeset.FileEnt
 	clear(a.inFlight)
 	clear(a.dirtyInFlight)
 	a.mu.Unlock()
+	for i := range a.slots {
+		if a.slots[i].rawDiff != nil && hasSingleLineMiddleGap(a.slots[i].rawDiff) {
+			a.fuseSlotSingleLineMiddleGaps(&a.slots[i])
+			a.applySlotFilters(&a.slots[i])
+		}
+	}
 	prevHash := a.commitHash
 	m := meta
 	a.commitMeta = &m

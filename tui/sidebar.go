@@ -411,19 +411,24 @@ type fileTypeCount struct {
 	count int
 }
 
+func fileSummaryExt(path string) string {
+	base := filepath.Base(path)
+	ext := strings.ToLower(filepath.Ext(base))
+	if ext == "" || ext == strings.ToLower(base) {
+		return "other"
+	}
+	return ext
+}
+
 // buildFileTypeSummary computes the top changed file extensions sorted by count
-// plus the remaining count (e.g. "(.go 82 · .md 41 · +9)").
+// plus the remaining count (e.g. ".go 82 · .md 41 · +9").
 func buildFileTypeSummary(entries []changeset.FileEntry) (string, []fileTypeCount, int) {
 	if len(entries) == 0 {
 		return "", nil, 0
 	}
 	counts := make(map[string]int, 8)
 	for _, e := range entries {
-		ext := strings.ToLower(filepath.Ext(e.Path))
-		if ext == "" {
-			ext = "other"
-		}
-		counts[ext]++
+		counts[fileSummaryExt(e.Path)]++
 	}
 	list := make([]fileTypeCount, 0, len(counts))
 	for ext, n := range counts {
@@ -437,19 +442,21 @@ func buildFileTypeSummary(entries []changeset.FileEntry) (string, []fileTypeCoun
 	})
 	const maxShown = 4
 	shown := len(list)
-	if shown > maxShown {
+	if shown > maxShown && len(list) > maxShown+1 {
 		shown = maxShown
 	}
 	top := list[:shown]
+	if len(top) == 1 && top[0].ext == "other" {
+		return "", nil, 0
+	}
 	var b strings.Builder
-	b.WriteByte('(')
 	used := 0
 	for i := 0; i < shown; i++ {
 		if i > 0 {
-			b.WriteString(", ")
+			b.WriteString(" · ")
 		}
 		b.WriteString(top[i].ext)
-		if top[i].count > 1 {
+		if len(top) > 1 && top[i].count > 1 {
 			b.WriteByte(' ')
 			fmt.Fprintf(&b, "%d", top[i].count)
 		}
@@ -457,10 +464,9 @@ func buildFileTypeSummary(entries []changeset.FileEntry) (string, []fileTypeCoun
 	}
 	rem := len(entries) - used
 	if rem > 0 {
-		b.WriteString(", +")
+		b.WriteString(" · +")
 		fmt.Fprintf(&b, "%d", rem)
 	}
-	b.WriteByte(')')
 	return b.String(), top, rem
 }
 

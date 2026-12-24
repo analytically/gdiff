@@ -1069,6 +1069,7 @@ func (a *App) onPatchLoaded(idx int, fd changeset.FileDiff) {
 	rawCopy := fd
 	slot.rawDiff = &rawCopy
 	slot.entry = fd.Entry
+	a.fuseSlotSingleLineMiddleGaps(slot)
 	a.applySlotFilters(slot)
 	slot.loading = false
 	slot.wordDiffs = nil
@@ -2518,6 +2519,9 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		return
 	}
 	if btns&tcell.WheelUp != 0 {
+		if a.commitPromptFocused && a.handlePromptSlashMouse(a.runCtx, mx, my, btns) {
+			return
+		}
 		if a.scrollCommitHeaderAt(mx, my, -2) {
 			a.focusSidebar = false
 			return
@@ -2526,13 +2530,16 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			a.scrollCommitsBy(-1)
 			return
 		}
-		if !inSidebar {
+		if !inSidebar && my >= a.diffTopY() && my < a.diffTopY()+a.bodyH() {
 			a.focusSidebar = false
 		}
 		a.scrollByWheel(-wheel, inSidebar)
 		return
 	}
 	if btns&tcell.WheelDown != 0 {
+		if a.commitPromptFocused && a.handlePromptSlashMouse(a.runCtx, mx, my, btns) {
+			return
+		}
 		if a.scrollCommitHeaderAt(mx, my, 2) {
 			a.focusSidebar = false
 			return
@@ -2541,7 +2548,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			a.scrollCommitsBy(1)
 			return
 		}
-		if !inSidebar {
+		if !inSidebar && my >= a.diffTopY() && my < a.diffTopY()+a.bodyH() {
 			a.focusSidebar = false
 		}
 		a.scrollByWheel(wheel, inSidebar)
@@ -2979,6 +2986,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			promptStartX = diffX
 		}
 		if btns&tcell.Button1 != 0 && mx >= promptStartX && my >= promptTop && my < a.height-1 {
+			a.focusSidebar = false
 			a.commitPromptFocused = true
 			a.ensurePromptCursorClamped()
 			a.inputMode = inputNone
@@ -3028,6 +3036,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	}
 	// Allow clicking links (e.g. #3134 issue refs) or drag-selecting text inside the pinned commit header card.
 	if btns&tcell.Button1 != 0 && mx >= diffX && mx < diffX+diffW && my >= topBodyY && my < diffTop {
+		a.focusSidebar = false
 		for _, lh := range a.linkHits {
 			if lh.y == my && mx >= lh.startX && mx < lh.endX {
 				a.openLink(lh.url)
@@ -3722,6 +3731,88 @@ func fileHasExpandableGaps(slot *fileSlot) bool {
 		}
 	}
 	return false
+}
+
+func hasSingleLineMiddleGap(fd *changeset.FileDiff) bool {
+	if fd == nil || !fd.Loaded || fd.Binary || fd.Skipped || len(fd.Hunks) < 2 {
+		return false
+	}
+	for hi := 1; hi < len(fd.Hunks); hi++ {
+		prev := fd.Hunks[hi-1]
+		cur := fd.Hunks[hi]
+		if cur.NewStart-(prev.NewStart+prev.NewCount) == 1 && cur.OldStart-(prev.OldStart+prev.OldCount) == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+func updateHunkHeaderRange(hdr string, oldStart, oldCount, newStart, newCount int) string {
+	label := ""
+	if strings.HasPrefix(hdr, "@@ ") {
+		if idx := strings.Index(hdr[3:], " @@"); idx >= 0 {
+			label = hdr[3+idx+3:]
+		}
+	}
+	return fmt.Sprintf("@@ -%d,%d +%d,%d @@%s", oldStart, oldCount, newStart, newCount, label)
+}
+
+// fuseSlotSingleLineMiddleGaps replaces any 1-line unchanged gap between adjacent
+// hunks with the actual context line instead of showing a 1-row expand bar that
+// saves zero vertical space. It never mutates expandedGaps so the file header
+// expand-all button stays accurate for remaining multi-line gaps.
+func (a *App) fuseSlotSingleLineMiddleGaps(slot *fileSlot) {
+	if slot == nil || !hasSingleLineMiddleGap(slot.rawDiff) {
+		return
+	}
+	ctx := a.runCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	lines, err := a.readNewFileLines(ctx, slot.entry.Path)
+	if err != nil || len(lines) == 0 {
+		return
+	}
+	if slot.totalLines == 0 {
+		slot.totalLines = len(lines)
+	}
+	hunks := slot.rawDiff.Hunks
+	merged := make([]changeset.Hunk, 0, len(hunks))
+	merged = append(merged, hunks[0])
+	didMerge := false
+	for hi := 1; hi < len(hunks); hi++ {
+		cur := hunks[hi]
+		prev := &merged[len(merged)-1]
+		newLine := prev.NewStart + prev.NewCount
+		oldLine := prev.OldStart + prev.OldCount
+		if cur.NewStart-newLine == 1 && cur.OldStart-oldLine == 1 && newLine >= 1 && newLine <= len(lines) {
+			fused := make([]changeset.DiffLine, 0, len(prev.Lines)+1+len(cur.Lines))
+			fused = append(fused, prev.Lines...)
+			fused = append(fused, changeset.DiffLine{
+				Kind:   changeset.LineContext,
+				OldNum: oldLine,
+				NewNum: newLine,
+				Text:   lines[newLine-1],
+			})
+			fused = append(fused, cur.Lines...)
+			prev.Lines = fused
+			prev.OldCount = (cur.OldStart + cur.OldCount) - prev.OldStart
+			prev.NewCount = (cur.NewStart + cur.NewCount) - prev.NewStart
+			prev.Header = updateHunkHeaderRange(prev.Header, prev.OldStart, prev.OldCount, prev.NewStart, prev.NewCount)
+			if len(prev.SplitRows) > 0 || len(cur.SplitRows) > 0 {
+				prev.SplitRows = diff.BuildSplitRows(fused)
+			}
+			didMerge = true
+			continue
+		}
+		merged = append(merged, cur)
+	}
+	if !didMerge {
+		return
+	}
+	cp := *slot.rawDiff
+	cp.Hunks = merged
+	slot.rawDiff = &cp
 }
 
 func (a *App) clearSidebarFilter(restoreScroll bool) {

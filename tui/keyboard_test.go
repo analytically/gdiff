@@ -713,4 +713,40 @@ func TestMouseClicksTransferFocusBetweenSidebarAndCodePane(t *testing.T) {
 	if app.focusSidebar {
 		t.Fatal("clicking vertical scrollbar should set focusSidebar=false")
 	}
+
+	// 6. Wheel-scrolling on the menu bar or footer does not steal sidebar focus.
+	app.focusSidebar = true
+	app.handleMouse(tcell.NewEventMouse(codeX, 0, tcell.WheelDown, tcell.ModNone))
+	if !app.focusSidebar {
+		t.Fatal("wheel-scrolling on menu bar should not clear focusSidebar")
+	}
+	app.handleMouse(tcell.NewEventMouse(codeX, app.height-1, tcell.WheelDown, tcell.ModNone))
+	if !app.focusSidebar {
+		t.Fatal("wheel-scrolling on footer should not clear focusSidebar")
+	}
+
+	// 7. Clicking the agent prompt bar clears focusSidebar.
+	if promptH := app.commitPromptBarHeight(); promptH > 0 {
+		app.focusSidebar = true
+		app.handleMouse(tcell.NewEventMouse(codeX, app.height-1-promptH, tcell.Button1, tcell.ModNone))
+		app.handleMouse(tcell.NewEventMouse(codeX, app.height-1-promptH, tcell.ButtonNone, tcell.ModNone))
+		if app.focusSidebar || !app.commitPromptFocused {
+			t.Fatalf("clicking agent prompt bar should set focusSidebar=false and commitPromptFocused=true, got sidebar=%v prompt=%v",
+				app.focusSidebar, app.commitPromptFocused)
+		}
+	}
+
+	// 8. Clicking inside the pinned commit header card clears focusSidebar.
+	app.showCommitsSidebar = true
+	app.commitPromptFocused = false
+	app.focusSidebar = true
+	app.commitMeta = &git.CommitMeta{Hash: "aaa", Short: "aaa", Subject: "first", Body: "details"}
+	app.render()
+	if diffTop := app.diffTopY(); diffTop > topBodyY {
+		app.handleMouse(tcell.NewEventMouse(codeX, topBodyY, tcell.Button1, tcell.ModNone))
+		app.handleMouse(tcell.NewEventMouse(codeX, topBodyY, tcell.ButtonNone, tcell.ModNone))
+		if app.focusSidebar {
+			t.Fatal("clicking pinned commit header card should set focusSidebar=false")
+		}
+	}
 }

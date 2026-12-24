@@ -668,7 +668,7 @@ func (a *App) drawMenuBar(w int) {
 		x = drawText(a.screen, x, 0, w-1, " F10 menu ", tcell.StyleDefault.Background(a.theme.SidebarAct).Foreground(a.theme.FG))
 	}
 
-	// Right-aligned changeset label, short commit ID + copy button, and "N files changed" summary.
+	// Right-aligned changeset label, short commit ID + copy button, and file count/type summary.
 	a.commitIDHit = [2]int{}
 	a.commitCopyHit = [2]int{}
 	if len(a.slots) > 0 && w-x > 14 {
@@ -680,29 +680,30 @@ func (a *App) drawMenuBar(w int) {
 			label = "working tree"
 		}
 		nFiles := len(a.slots)
-		sumSuffix := " files changed"
+		fileWord := " files"
 		if nFiles == 1 {
-			sumSuffix = " file changed"
+			fileWord = " file"
 		}
+		singleType := len(a.fileTypeItems) == 1 && a.fileTypeOther == 0 && a.fileTypeItems[0].ext != "other"
 		showTypes := false
-		typePartW := 0
-		if a.fileTypeSummary != "" {
-			// Measure display columns (not UTF-8 bytes) so "·" separators align flush right.
-			typeDispW := textDisplayWidth(a.fileTypeSummary)
-			fullW := uintWidth(nFiles) + len(sumSuffix) + 1 + typeDispW
-			if w-x-fullW >= 24 {
-				showTypes = true
-				typePartW = 1 + typeDispW
+		sumW := uintWidth(nFiles) + len(fileWord)
+		if len(a.fileTypeItems) > 0 {
+			if singleType {
+				// e.g. "2 .go files"
+				fullW := uintWidth(nFiles) + 1 + textDisplayWidth(a.fileTypeItems[0].ext) + len(fileWord)
+				if w-x-fullW >= 24 {
+					showTypes = true
+					sumW = fullW
+				}
+			} else if a.fileTypeSummary != "" {
+				// e.g. "5 files · .go 3 · .md 2"
+				typePartW := 3 + textDisplayWidth(a.fileTypeSummary)
+				fullW := uintWidth(nFiles) + len(fileWord) + typePartW
+				if w-x-fullW >= 24 {
+					showTypes = true
+					sumW = fullW
+				}
 			}
-		}
-		sumW := uintWidth(nFiles) + len(sumSuffix) + typePartW
-		if !showTypes && w-x-sumW < 18 {
-			if nFiles == 1 {
-				sumSuffix = " file"
-			} else {
-				sumSuffix = " files"
-			}
-			sumW = uintWidth(nFiles) + len(sumSuffix)
 		}
 		commitW := 0
 		if a.commitShort != "" && w-x-sumW > len(a.commitShort)+12 {
@@ -749,25 +750,31 @@ func (a *App) drawMenuBar(w int) {
 			mst := st.Foreground(a.theme.Muted)
 			numSt := st.Foreground(a.theme.FG).Bold(true)
 			sx = drawUint(a.screen, sx, 0, w-1, nFiles, numSt)
-			sx = drawText(a.screen, sx, 0, w-1, sumSuffix, mst)
-			if showTypes && len(a.fileTypeItems) > 0 {
-				sx = drawText(a.screen, sx, 0, w-1, " (", mst)
-				cntSt := st.Foreground(a.theme.FG)
-				for i, it := range a.fileTypeItems {
-					if i > 0 {
-						sx = drawText(a.screen, sx, 0, w-1, ", ", mst)
+			if showTypes && singleType {
+				sx = drawText(a.screen, sx, 0, w-1, " ", mst)
+				ext := a.fileTypeItems[0].ext
+				sx = drawText(a.screen, sx, 0, w-1, ext, st.Foreground(a.fileTypeColor(ext)))
+				drawText(a.screen, sx, 0, w-1, fileWord, mst)
+			} else {
+				sx = drawText(a.screen, sx, 0, w-1, fileWord, mst)
+				if showTypes && len(a.fileTypeItems) > 0 {
+					sx = drawText(a.screen, sx, 0, w-1, " · ", mst)
+					cntSt := st.Foreground(a.theme.FG)
+					for i, it := range a.fileTypeItems {
+						if i > 0 {
+							sx = drawText(a.screen, sx, 0, w-1, " · ", mst)
+						}
+						sx = drawText(a.screen, sx, 0, w-1, it.ext, st.Foreground(a.fileTypeColor(it.ext)))
+						if it.count > 1 {
+							sx = drawText(a.screen, sx, 0, w-1, " ", mst)
+							sx = drawUint(a.screen, sx, 0, w-1, it.count, cntSt)
+						}
 					}
-					sx = drawText(a.screen, sx, 0, w-1, it.ext, st.Foreground(a.fileTypeColor(it.ext)))
-					if it.count > 1 {
-						sx = drawText(a.screen, sx, 0, w-1, " ", mst)
-						sx = drawUint(a.screen, sx, 0, w-1, it.count, cntSt)
+					if a.fileTypeOther > 0 {
+						sx = drawText(a.screen, sx, 0, w-1, " · +", mst)
+						drawUint(a.screen, sx, 0, w-1, a.fileTypeOther, mst)
 					}
 				}
-				if a.fileTypeOther > 0 {
-					sx = drawText(a.screen, sx, 0, w-1, ", +", mst)
-					sx = drawUint(a.screen, sx, 0, w-1, a.fileTypeOther, mst)
-				}
-				drawText(a.screen, sx, 0, w-1, ")", mst)
 			}
 		}
 	} else {

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1031,8 +1032,8 @@ func TestMenuBarCommitIDCopyAndChangedLabel(t *testing.T) {
 	})
 	app.render()
 	row0 := readSimRow(sim, 0, 120)
-	if !strings.Contains(row0, "abcdef1") || !strings.Contains(row0, "⧉") || !strings.Contains(row0, "2 files changed (.go 2)") {
-		t.Fatalf("expected commit ID, copy button, and '2 files changed (.go 2)' in menu bar, got %q", row0)
+	if !strings.Contains(row0, "abcdef1") || !strings.Contains(row0, "⧉") || !strings.Contains(row0, "2 .go files") {
+		t.Fatalf("expected commit ID, copy button, and '2 .go files' in menu bar, got %q", row0)
 	}
 	if app.commitCopyHit[1] <= app.commitCopyHit[0] {
 		t.Fatalf("expected valid commitCopyHit bounds, got %v", app.commitCopyHit)
@@ -1040,6 +1041,45 @@ func TestMenuBarCommitIDCopyAndChangedLabel(t *testing.T) {
 	app.handleMouse(tcell.NewEventMouse(app.commitCopyHit[0]+1, 0, tcell.Button1, tcell.ModNone))
 	if !strings.Contains(app.statusMsg, "copied abcdef1") {
 		t.Fatalf("expected clicking copy button to copy commit hash, got status=%q", app.statusMsg)
+	}
+
+	// Multi-type uses '·' separator and drops 'changed'.
+	app.applyEntries([]changeset.FileEntry{
+		{Index: 0, Path: "a.go", Status: changeset.StatusModified, Added: 1},
+		{Index: 1, Path: "b.go", Status: changeset.StatusModified, Added: 1},
+		{Index: 2, Path: "README.md", Status: changeset.StatusModified, Added: 1},
+	})
+	app.render()
+	row0Multi := readSimRow(sim, 0, 120)
+	if !strings.Contains(row0Multi, "3 files · .go 2 · .md") {
+		t.Fatalf("expected '3 files · .go 2 · .md' in menu bar, got %q", row0Multi)
+	}
+
+	// Extensionless / dotfile-only entries collapse cleanly to plain "2 files" without "(other)".
+	app.applyEntries([]changeset.FileEntry{
+		{Index: 0, Path: "Makefile", Status: changeset.StatusModified, Added: 1},
+		{Index: 1, Path: ".gitignore", Status: changeset.StatusModified, Added: 1},
+	})
+	app.render()
+	row0Other := readSimRow(sim, 0, 120)
+	if strings.Contains(row0Other, "other") || strings.Contains(row0Other, ".gitignore") || !strings.Contains(row0Other, "2 files") {
+		t.Fatalf("expected plain '2 files' without 'other'/'.gitignore', got %q", row0Other)
+	}
+
+	// 5 distinct types: show the 5th extension directly instead of hiding it behind "+1".
+	app.applyEntries([]changeset.FileEntry{
+		{Index: 0, Path: "a.go", Status: changeset.StatusModified, Added: 1},
+		{Index: 1, Path: "b.go", Status: changeset.StatusModified, Added: 1},
+		{Index: 2, Path: "c.go", Status: changeset.StatusModified, Added: 1},
+		{Index: 3, Path: "README.md", Status: changeset.StatusModified, Added: 1},
+		{Index: 4, Path: "install.sh", Status: changeset.StatusModified, Added: 1},
+		{Index: 5, Path: "nfpm.yaml", Status: changeset.StatusModified, Added: 1},
+		{Index: 6, Path: "release.yml", Status: changeset.StatusModified, Added: 1},
+	})
+	app.render()
+	row0Five := readSimRow(sim, 0, 120)
+	if !strings.Contains(row0Five, "7 files · .go 3 · .md · .sh · .yaml · .yml") || strings.Contains(row0Five, "+1") {
+		t.Fatalf("expected all 5 extensions without '+1', got %q", row0Five)
 	}
 }
 
@@ -2579,5 +2619,73 @@ func TestMinimalStatusRailFooter(t *testing.T) {
 	footerWide := lines[len(lines)-1]
 	if !strings.Contains(footerWide, "j k") || !strings.Contains(footerWide, "search") {
 		t.Fatalf("expected shortcut hints in wide 140-col footer, got %q", footerWide)
+	}
+}
+
+func TestSingleLineMiddleGapAutoFusedInTUI(t *testing.T) {
+	dir := t.TempDir()
+	var fileBuf strings.Builder
+	for i := 1; i <= 20; i++ {
+		fmt.Fprintf(&fileBuf, "line %d\n", i)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sample.txt"), []byte(fileBuf.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	app := New(changeset.Options{
+		RepoDir:     dir,
+		Source:      changeset.SourceWorkingTree,
+		Mode:        changeset.ModeUnified,
+		HunkHeaders: true,
+		LineNumbers: true,
+		Theme:       "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(100, 28)
+	app.screen = sim
+	app.width, app.height = 100, 28
+
+	// Hunk 0 ends at line 3, hunk 1 starts at line 5 (1-line gap: line 4) -> must auto-fuse.
+	// Hunk 2 starts at line 8 (2-line gap: lines 6..7) -> must stay collapsed behind a ↕ bar.
+	patch := []byte(`diff --git a/sample.txt b/sample.txt
+--- a/sample.txt
++++ b/sample.txt
+@@ -1,3 +1,3 @@
+-old 1
++line 1
+ line 2
+ line 3
+@@ -5,1 +5,1 @@
+-old 5
++line 5
+@@ -8,1 +8,1 @@
+-old 8
++line 8
+`)
+	entry := changeset.FileEntry{Index: 0, Path: "sample.txt", Status: changeset.StatusModified, Added: 3, Deleted: 3}
+	app.applyEntries([]changeset.FileEntry{entry})
+	app.onPatchLoaded(0, diff.ParseSingleFile(patch, entry))
+
+	slot := &app.slots[0]
+	if len(slot.expandedGaps) != 0 {
+		t.Fatalf("auto-fusing 1-line gap must not pollute expandedGaps, got %+v", slot.expandedGaps)
+	}
+	if len(slot.diff.Hunks) != 2 {
+		t.Fatalf("expected 1-line gap fused into 2 hunks (keeping 2-line gap split), got %d: %+v", len(slot.diff.Hunks), slot.diff.Hunks)
+	}
+	app.render()
+	text := readSimScreen(sim, 100, 28)
+	if !strings.Contains(text, "line 4") {
+		t.Fatalf("expected single-line gap 'line 4' shown inline without expanding, got:\n%s", text)
+	}
+	if strings.Contains(text, "@@ -5,1 +5,1 @@") {
+		t.Fatalf("did not expect collapsed @@ -5,1 +5,1 @@ bar for 1-line gap, got:\n%s", text)
+	}
+	if !strings.Contains(text, "@@ -8,1 +8,1 @@") {
+		t.Fatalf("expected 2-line gap bar @@ -8,1 +8,1 @@ to stay collapsed, got:\n%s", text)
 	}
 }

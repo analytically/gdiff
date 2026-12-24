@@ -973,10 +973,10 @@ func TestMenuBarRightAlignedNoCommitsLabelAndQuestionHelp(t *testing.T) {
 		t.Fatalf("expected redundant 'commits' label removed from menu bar, got %q", row0)
 	}
 	trimmed := strings.TrimRight(row0, " ")
-	if !strings.HasSuffix(trimmed, ")") {
-		t.Fatalf("expected right-aligned summary ending with ')', got %q", row0)
+	if !strings.HasSuffix(trimmed, ".sha256") {
+		t.Fatalf("expected right-aligned summary ending with '.sha256', got %q", row0)
 	}
-	if !strings.Contains(row0, "(.go 2, .bin, .cl, .sha256)") {
+	if !strings.Contains(row0, "5 files · .go 2 · .bin · .cl · .sha256") {
 		t.Fatalf("expected count 1 omitted from file type summary, got %q", row0)
 	}
 	if idx := len([]rune(trimmed)); idx != w-1 {
