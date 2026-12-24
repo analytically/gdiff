@@ -129,7 +129,7 @@ jobs:
       - name: Build Linux packages (deb, rpm, archlinux)
         if: matrix.goos == 'linux'
         env:
-          GOARCH: ${{ matrix.goarch }}
+          TARGET_ARCH: ${{ matrix.goarch }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
@@ -146,7 +146,7 @@ jobs:
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
           nfpm_bin="$(go env GOPATH)/bin/nfpm"
           for fmt in deb rpm archlinux; do
-            VERSION="${ver}" GOARCH="${GOARCH}" "${nfpm_bin}" pkg --config nfpm.yaml --packager "${fmt}" --target dist/
+            VERSION="${ver}" GOARCH="${TARGET_ARCH}" "${nfpm_bin}" pkg --config nfpm.yaml --packager "${fmt}" --target dist/
           done
           rm -rf dist/pkg
 
