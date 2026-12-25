@@ -77,6 +77,7 @@ func enhanceGoLineState(text string, base []Span, pal Palette, in LexState) ([]S
 		}
 	}
 	isTypeDecl := strings.HasPrefix(trimmed, "type ")
+	typeDeclStart, typeDeclEnd := detectGoTypeDeclName(text)
 	fieldStart, fieldEnd, typeZoneStart, isStructField := detectGoStructFieldDef(text)
 	if !isStructField {
 		fieldStart, fieldEnd, typeZoneStart = -1, -1, n
@@ -85,8 +86,15 @@ func enhanceGoLineState(text string, base []Span, pal Palette, in LexState) ([]S
 	// Scan line while respecting strings and comments.
 	for i < n {
 		ch := text[i]
-		// Line comment -> comment tint.
+		// Line comment or Go compiler/linter directive (//go:build, //go:embed, //nolint).
 		if ch == '/' && i+1 < n && text[i+1] == '/' {
+			if dirEnd := scanGoDirectivePrefix(text, i); dirEnd > i {
+				overlays = appendSpan(overlays, n, Span{Start: i, End: dirEnd, FG: pal.Keyword})
+				if dirEnd < n {
+					overlays = appendSpan(overlays, n, Span{Start: dirEnd, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
+				}
+				break
+			}
 			overlays = appendSpan(overlays, n, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
 			break
 		}
@@ -106,25 +114,11 @@ func enhanceGoLineState(text string, base []Span, pal Palette, in LexState) ([]S
 			i = end
 			continue
 		}
-		// Double-quoted string literal -> skip (leave chroma string color intact).
+		// Double-quoted string literal with escape sequence & fmt verb highlighting.
 		if ch == '"' {
-			j := i + 1
-			for j < n {
-				if text[j] == '\\' {
-					j += 2
-					continue
-				}
-				if text[j] == '"' {
-					j++
-					break
-				}
-				j++
-			}
-			if j > n {
-				j = n
-			}
-			overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.String})
-			i = j
+			var end int
+			overlays, end = appendGoInterpretedString(overlays, text, i, pal)
+			i = end
 			continue
 		}
 		// Raw string literal / struct tag.
@@ -168,11 +162,20 @@ func enhanceGoLineState(text string, base []Span, pal Palette, in LexState) ([]S
 			i = j
 			continue
 		}
-		// Numeric literal.
+		// Numeric literal (including hex/bin/oct/imag and signed scientific exponents like 1.5e-3, 0x1p-2).
 		if ch >= '0' && ch <= '9' && (i == 0 || !isIdentChar(text[i-1])) {
 			j := i + 1
-			for j < n && (isIdentChar(text[j]) || text[j] == '.') {
-				j++
+			for j < n {
+				c := text[j]
+				if isIdentChar(c) || c == '.' {
+					j++
+					continue
+				}
+				if (c == '+' || c == '-') && (text[j-1] == 'e' || text[j-1] == 'E' || text[j-1] == 'p' || text[j-1] == 'P') {
+					j++
+					continue
+				}
+				break
 			}
 			overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Number})
 			i = j
@@ -193,8 +196,11 @@ func enhanceGoLineState(text string, base []Span, pal Palette, in LexState) ([]S
 			word := text[i:j]
 			isSelector := i > 0 && text[i-1] == '.'
 			isCall := j < n && text[j] == '('
+			isDeclCallOrGeneric := j < n && (text[j] == '(' || text[j] == '[')
 
 			switch {
+			case i == typeDeclStart && j == typeDeclEnd:
+				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Type})
 			case isStructField && i == fieldStart && j == fieldEnd:
 				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Number})
 			case !isSelector && goKeywords[word]:
@@ -205,8 +211,8 @@ func enhanceGoLineState(text string, base []Span, pal Palette, in LexState) ([]S
 				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Type})
 			case !isSelector && isCall && goBuiltins[word]:
 				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Warning})
-			case isCall && isFuncDeclName(text, i):
-				// Match GitHub Dark Default: function declarations are purple, call sites stay default FG.
+			case !isSelector && isDeclCallOrGeneric && isFuncDeclName(text, i):
+				// Match GitHub Dark Default: function & generic declarations are purple, call sites stay default FG.
 				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Func})
 			case isSelector && !isCall && i < typeZoneStart && !isTypeDecl && !(isFuncSig && i < funcSigEnd) && !isTypeQualifiedSelector(text, i):
 				// Field/member selector after dot (e.g. c.kMHAF32..., t.VerifiedAt, http.StatusOK).
@@ -256,6 +262,8 @@ func goOperatorLen(text string, i int) int {
 func findGoFuncBodyBrace(text string) int {
 	n := len(text)
 	paren := 0
+	bracket := 0
+	typeBrace := 0
 	for i := 0; i < n; i++ {
 		ch := text[i]
 		if ch == '/' && i+1 < n && text[i+1] == '/' {
@@ -298,8 +306,14 @@ func findGoFuncBodyBrace(text string) int {
 			if paren > 0 {
 				paren--
 			}
+		case '[':
+			bracket++
+		case ']':
+			if bracket > 0 {
+				bracket--
+			}
 		case '{':
-			if paren == 0 {
+			if paren == 0 && bracket == 0 && typeBrace == 0 {
 				// Skip return-type literals like "func F() interface{} {" or "struct{} {".
 				k := i - 1
 				for k >= 0 && (text[k] == ' ' || text[k] == '\t') {
@@ -310,9 +324,17 @@ func findGoFuncBodyBrace(text string) int {
 					k--
 				}
 				if kw := text[k+1 : end]; kw == "interface" || kw == "struct" {
+					typeBrace++
 					continue
 				}
 				return i
+			}
+			if typeBrace > 0 {
+				typeBrace++
+			}
+		case '}':
+			if typeBrace > 0 {
+				typeBrace--
 			}
 		}
 	}
@@ -433,5 +455,236 @@ func isFuncDeclName(text string, start int) bool {
 		lo++
 	}
 	prefix := text[lo:end]
-	return prefix == "func" || (strings.HasPrefix(prefix, "func (") && strings.HasSuffix(prefix, ")"))
+	if prefix == "func" {
+		return true
+	}
+	if (!strings.HasPrefix(prefix, "func (") && !strings.HasPrefix(prefix, "func(")) || prefix[len(prefix)-1] != ')' {
+		return false
+	}
+	openIdx := strings.IndexByte(prefix, '(')
+	depth := 0
+	for i := openIdx; i < len(prefix); i++ {
+		switch prefix[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 && i != len(prefix)-1 {
+				return false
+			}
+		}
+	}
+	return depth == 0
+}
+
+// detectGoTypeDeclName locates the declared identifier in "type Foo ..." or "type Foo[T any] ...".
+func detectGoTypeDeclName(text string) (start, end int) {
+	n := len(text)
+	i := 0
+	for i < n && (text[i] == ' ' || text[i] == '\t') {
+		i++
+	}
+	if i+5 > n || text[i:i+4] != "type" || (text[i+4] != ' ' && text[i+4] != '\t') {
+		return -1, -1
+	}
+	i += 5
+	for i < n && (text[i] == ' ' || text[i] == '\t') {
+		i++
+	}
+	if i >= n || !isIdentStart(text[i]) {
+		return -1, -1
+	}
+	start = i
+	for i < n && isIdentChar(text[i]) {
+		i++
+	}
+	return start, i
+}
+
+// scanGoDirectivePrefix returns the end offset of a Go compiler or linter directive
+// prefix such as "//go:build", "//go:embed", "//go:noinline", or "//nolint(:...)".
+func scanGoDirectivePrefix(text string, start int) int {
+	rest := text[start+2:]
+	if strings.HasPrefix(rest, "go:") && len(rest) > 3 && isIdentStart(rest[3]) {
+		j := start + 6
+		for j < len(text) && (isIdentChar(text[j]) || text[j] == '_') {
+			j++
+		}
+		return j
+	}
+	if strings.HasPrefix(rest, "nolint") && (len(rest) == 6 || rest[6] == ':' || rest[6] == ' ' || rest[6] == '\t') {
+		j := start + 8
+		if j < len(text) && text[j] == ':' {
+			j++
+			for j < len(text) && (isIdentChar(text[j]) || text[j] == ',' || text[j] == '-') {
+				j++
+			}
+		}
+		return j
+	}
+	return start
+}
+
+// appendGoInterpretedString emits pal.String spans for a Go "..." literal while
+// highlighting backslash escapes (\n, \", \x00, \u1234) and fmt verbs (%s, %+v, %06x, %w).
+func appendGoInterpretedString(spans []Span, text string, start int, pal Palette) ([]Span, int) {
+	n := len(text)
+	escFG := pal.Warning
+	if escFG == 0 || escFG == pal.String {
+		escFG = pal.Type
+	}
+	segStart := start
+	j := start + 1
+	for j < n {
+		ch := text[j]
+		if ch == '"' {
+			j++
+			break
+		}
+		if ch == '\\' {
+			escEnd := scanGoStringEscape(text, j)
+			if escFG != pal.String {
+				if j > segStart {
+					spans = appendSpan(spans, n, Span{Start: segStart, End: j, FG: pal.String})
+				}
+				spans = appendSpan(spans, n, Span{Start: j, End: escEnd, FG: escFG})
+				segStart = escEnd
+			}
+			j = escEnd
+			continue
+		}
+		if ch == '%' && escFG != pal.String {
+			if verbEnd := scanGoFmtVerb(text, j); verbEnd > j {
+				if j > segStart {
+					spans = appendSpan(spans, n, Span{Start: segStart, End: j, FG: pal.String})
+				}
+				spans = appendSpan(spans, n, Span{Start: j, End: verbEnd, FG: escFG})
+				segStart = verbEnd
+				j = verbEnd
+				continue
+			}
+		}
+		j++
+	}
+	if j > n {
+		j = n
+	}
+	if j > segStart {
+		spans = appendSpan(spans, n, Span{Start: segStart, End: j, FG: pal.String})
+	}
+	return spans, j
+}
+
+func scanGoStringEscape(text string, i int) int {
+	n := len(text)
+	if i+1 >= n {
+		return n
+	}
+	switch text[i+1] {
+	case 'x':
+		end := min(i+4, n)
+		j := i + 2
+		for j < end && isCSSHexDigit(text[j]) {
+			j++
+		}
+		return j
+	case 'u':
+		end := min(i+6, n)
+		j := i + 2
+		for j < end && isCSSHexDigit(text[j]) {
+			j++
+		}
+		return j
+	case 'U':
+		end := min(i+10, n)
+		j := i + 2
+		for j < end && isCSSHexDigit(text[j]) {
+			j++
+		}
+		return j
+	case '0', '1', '2', '3', '4', '5', '6', '7':
+		end := min(i+4, n)
+		j := i + 2
+		for j < end && text[j] >= '0' && text[j] <= '7' {
+			j++
+		}
+		return j
+	default:
+		return i + 2
+	}
+}
+
+func scanGoFmtVerb(text string, i int) int {
+	n := len(text)
+	j := i + 1
+	if j >= n || text[j] == '"' {
+		return i
+	}
+	if text[j] == '%' {
+		return j + 1
+	}
+	hasFlag := false
+	for j < n {
+		switch text[j] {
+		case '+', '-', '#', ' ', '0':
+			hasFlag = true
+			j++
+			continue
+		}
+		break
+	}
+	consumeArgIndex := func() bool {
+		if j < n && text[j] == '[' {
+			k := j + 1
+			for k < n && text[k] >= '0' && text[k] <= '9' {
+				k++
+			}
+			if k > j+1 && k < n && text[k] == ']' {
+				j = k + 1
+				return true
+			}
+		}
+		return false
+	}
+	_ = consumeArgIndex()
+	hasWidth := false
+	if j < n && text[j] == '*' {
+		hasWidth = true
+		j++
+	} else {
+		wStart := j
+		for j < n && text[j] >= '0' && text[j] <= '9' {
+			j++
+		}
+		hasWidth = j > wStart
+	}
+	hasPrec := false
+	if j < n && text[j] == '.' {
+		hasPrec = true
+		j++
+		_ = consumeArgIndex()
+		if j < n && text[j] == '*' {
+			j++
+		} else {
+			for j < n && text[j] >= '0' && text[j] <= '9' {
+				j++
+			}
+		}
+	}
+	_ = consumeArgIndex()
+	if j >= n {
+		return i
+	}
+	switch text[j] {
+	case 'v', 'T', 't', 'b', 'c', 'd', 'o', 'O', 'q', 'x', 'X', 'U', 's', 'p', 'w':
+		return j + 1
+	case 'e', 'E', 'f', 'F', 'g', 'G':
+		// Avoid false-matching URL hex escapes like "%2f" or "%2e" when width has no flag or precision.
+		if hasWidth && !hasFlag && !hasPrec {
+			return i
+		}
+		return j + 1
+	default:
+		return i
+	}
 }

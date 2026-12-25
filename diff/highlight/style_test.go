@@ -222,4 +222,77 @@ func TestGoSemanticHighlighting(t *testing.T) {
 	if !hasCmtBody {
 		t.Fatalf("expected selector Qux after /* ( */ highlighted in Number color, got %+v", cmtSpans)
 	}
+
+	// Generic function & generic receiver method declarations highlight name in Func color,
+	// and inline constraint interface{...} inside [...] does not end funcSigEnd early.
+	genLine := "func Map[T interface{ ~int }, U any](in []T, ctx context.Context) []U { return c.Out }"
+	genSpans := h.Line("app.go", genLine)
+	hasGenFn, hasGenOut := false, false
+	for _, sp := range genSpans {
+		tok := genLine[sp.Start:sp.End]
+		if tok == "Map" && sp.FG == pal.Func {
+			hasGenFn = true
+		}
+		if tok == "Context" && sp.FG == pal.Number {
+			t.Fatalf("expected generic param context.Context not highlighted as field, got %+v", genSpans)
+		}
+		if tok == "Out" && sp.FG == pal.Number {
+			hasGenOut = true
+		}
+	}
+	if !hasGenFn || !hasGenOut {
+		t.Fatalf("expected generic Map->Func (%v) and body c.Out->Number (%v), got %+v", hasGenFn, hasGenOut, genSpans)
+	}
+
+	genMeth := "func (c *Cache[K, V]) Get(k K) V {"
+	hasGenMeth := false
+	for _, sp := range h.Line("app.go", genMeth) {
+		if genMeth[sp.Start:sp.End] == "Get" && sp.FG == pal.Func {
+			hasGenMeth = true
+		}
+	}
+	if !hasGenMeth {
+		t.Fatalf("expected generic receiver method Get highlighted in Func color, got %+v", h.Line("app.go", genMeth))
+	}
+
+	// Declared type names highlight in Type color.
+	typeLine := "type Highlighter struct {"
+	hasTypeDecl := false
+	for _, sp := range h.Line("app.go", typeLine) {
+		if typeLine[sp.Start:sp.End] == "Highlighter" && sp.FG == pal.Type {
+			hasTypeDecl = true
+		}
+	}
+	if !hasTypeDecl {
+		t.Fatalf("expected declared type Highlighter in Type color, got %+v", h.Line("app.go", typeLine))
+	}
+
+	// String escapes (\n, \x1b) and fmt verbs (%s, %06x, %w) highlight distinctly while URL %2f stays String.
+	fmtLine := `return fmt.Errorf("id=%s hex=%06x\n: %w", id, n, err)`
+	wantEsc := map[string]bool{"%s": false, "%06x": false, `\n`: false, "%w": false}
+	for _, sp := range h.Line("app.go", fmtLine) {
+		tok := fmtLine[sp.Start:sp.End]
+		if _, ok := wantEsc[tok]; ok && sp.FG == pal.Warning {
+			wantEsc[tok] = true
+		}
+	}
+	for tok, ok := range wantEsc {
+		if !ok {
+			t.Fatalf("expected string escape/verb %q highlighted in Warning color, got %+v", tok, h.Line("app.go", fmtLine))
+		}
+	}
+	urlLine := `const u = "https://example.com/a%2fb"`
+	urlSpans := h.Line("app.go", urlLine)
+	for _, sp := range urlSpans {
+		if urlLine[sp.Start:sp.End] == "%2f" {
+			t.Fatalf("expected URL %%2f not false-highlighted as float verb, got %+v", urlSpans)
+		}
+	}
+
+	// Compiler directives (//go:build, //nolint:errcheck) highlight directive prefix in Keyword color.
+	dirLine := "//go:build darwin && cgo"
+	dirSpans := h.Line("app.go", dirLine)
+	if len(dirSpans) < 2 || dirLine[dirSpans[0].Start:dirSpans[0].End] != "//go:build" || dirSpans[0].FG != pal.Keyword || dirSpans[0].Italic {
+		t.Fatalf("expected //go:build directive prefix in non-italic Keyword color, got %+v", dirSpans)
+	}
 }
