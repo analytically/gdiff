@@ -31,6 +31,7 @@ const (
 	StatePyTripleSingle
 	StateElixirRawTripleDouble
 	StateElixirRawTripleSingle
+	StateHTMLComment
 	StateShellHeredoc
 	StateShellHeredocDash
 )
@@ -219,7 +220,7 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 	}
 	ext := fastExtLower(filePath)
 	isGo := ext == ".go"
-	fastL := detectFastLang(ext)
+	fastL := detectFastLangPath(filePath, ext)
 	if fastL == langShell {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -237,10 +238,14 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 		}
 		return StateNormal
 	}
-	isPy := fastL == langPy
+	if fastL == langHTML {
+		return nextHTMLLexState(text, in)
+	}
 	isElixir := ext == ".ex" || ext == ".exs"
-	hasTriple := isPy || isElixir
-	hasBlockComment := isGo || fastL == langC || fastL == langJS || fastL == langRust
+	hasTriple := fastLangHasTripleQuote(fastL) || isElixir
+	hasHashComment := fastL == langPy || fastL == langHCL || isElixir
+	hasDashComment := fastL == langSQL
+	hasBlockComment := isGo || fastLangHasBlockComment(fastL)
 	if !hasBlockComment && !hasTriple {
 		return StateNormal
 	}
@@ -258,7 +263,7 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 		} else {
 			i = idx + 1
 		}
-	} else if isPy && (in == StatePyTripleDouble || in == StatePyTripleSingle) {
+	} else if fastLangHasTripleQuote(fastL) && (in == StatePyTripleDouble || (fastL == langPy && in == StatePyTripleSingle)) {
 		q := byte('"')
 		if in == StatePyTripleSingle {
 			q = '\''
@@ -280,10 +285,13 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 	out := StateNormal
 	for i < n {
 		ch := text[i]
-		if hasTriple && ch == '#' {
+		if hasHashComment && ch == '#' {
 			break
 		}
-		if hasBlockComment && ch == '/' && i+1 < n && text[i+1] == '/' {
+		if hasDashComment && ch == '-' && i+1 < n && text[i+1] == '-' {
+			break
+		}
+		if hasBlockComment && fastL != langSQL && ch == '/' && i+1 < n && text[i+1] == '/' {
 			break
 		}
 		if hasBlockComment && ch == '/' && i+1 < n && text[i+1] == '*' {
@@ -297,7 +305,7 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 			}
 			return StateBlockComment
 		}
-		if hasTriple && (ch == '"' || ch == '\'') && i+2 < n && text[i+1] == ch && text[i+2] == ch && !(isElixir && i > 0 && text[i-1] == '?') {
+		if hasTriple && (ch == '"' || (ch == '\'' && (fastL == langPy || isElixir))) && i+2 < n && text[i+1] == ch && text[i+2] == ch && !(isElixir && i > 0 && text[i-1] == '?') {
 			raw := isElixir && isRawElixirHeredoc(text, i)
 			end, closed := scanTripleQuote(text, i+3, ch, raw)
 			if !closed {
@@ -315,7 +323,7 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 			i = end
 			continue
 		}
-		if ch == '"' || ch == '\'' {
+		if ch == '"' || (ch == '\'' && fastL != langHCL) {
 			if isElixir && i > 0 && text[i-1] == '?' {
 				i++
 				continue
@@ -326,6 +334,36 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 					continue
 				}
 				i++
+				continue
+			}
+			if fastL == langSQL {
+				if ch == '\'' {
+					escaped := i > 0 && (text[i-1] == 'E' || text[i-1] == 'e') && (i == 1 || !isFastIdentPart(text[i-2]))
+					i++
+					for i < n {
+						if escaped && text[i] == '\\' && i+1 < n {
+							i += 2
+							continue
+						}
+						if text[i] == '\'' {
+							if i+1 < n && text[i+1] == '\'' {
+								i += 2
+								continue
+							}
+							i++
+							break
+						}
+						i++
+					}
+				} else {
+					i++
+					for i < n && text[i] != '"' {
+						i++
+					}
+					if i < n {
+						i++
+					}
+				}
 				continue
 			}
 			q := ch
@@ -343,7 +381,7 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 			}
 			continue
 		}
-		if (isGo || fastL == langJS) && ch == '`' {
+		if (isGo || fastL == langJS || fastL == langKotlin || fastL == langSQL) && ch == '`' {
 			j := i + 1
 			for j < n && text[j] != '`' {
 				j++
@@ -376,7 +414,7 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 	defer h.mu.Unlock()
 
 	ext := fastExtLower(filePath)
-	fastL := detectFastLang(ext)
+	fastL := detectFastLangPath(filePath, ext)
 	isElixir := ext == ".ex" || ext == ".exs"
 	if in != StateNormal {
 		switch {
@@ -386,7 +424,7 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 			return enhanceGoLineState(text, nil, h.effectivePalette(), in)
 		case fastL == langC:
 			return highlightCLineState(text, h.effectivePalette(), in)
-		case fastL == langJS || fastL == langRust || fastL == langPy:
+		case fastL != langNone:
 			return highlightFastLineState(fastL, text, h.effectivePalette(), in)
 		case isElixir:
 			if q, raw, ok := elixirTripleStateParams(in); ok {
@@ -418,7 +456,7 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 	}
 	// Fast path for Markdown, Go, and common repo languages: skip Chroma XML/regexp2 completely.
 	if isMarkdownExt(ext) || ext == ".go" || fastL != langNone {
-		key := ext
+		key := fastLangCacheKey(ext, fastL)
 		fc, ok := h.cache[key]
 		if !ok {
 			fc = &fileCache{lines: make(map[string][]Span), states: make(map[string]LexState)}

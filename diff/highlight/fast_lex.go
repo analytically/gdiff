@@ -18,6 +18,17 @@ const (
 	langAsm
 	langPTX
 	langIgnore
+	langSQL
+	langJava
+	langSwift
+	langKotlin
+	langRuby
+	langHTML
+	langCSS
+	langHCL
+	langProto
+	langDockerfile
+	langZig
 )
 
 func detectFastLang(ext string) fastLang {
@@ -47,8 +58,68 @@ func detectFastLang(ext string) fastLang {
 		return langPTX
 	case ".gitignore", ".ignore", ".gitattributes", ".dockerignore", ".eslintignore", ".prettierignore", ".styluaignore", ".hgignore", ".licenseignore", ".unacceptablelanguageignore", ".bazelignore":
 		return langIgnore
+	case ".sql":
+		return langSQL
+	case ".java":
+		return langJava
+	case ".swift":
+		return langSwift
+	case ".kt", ".kts":
+		return langKotlin
+	case ".rb", ".ru", ".rake", ".gemspec":
+		return langRuby
+	case ".html", ".htm", ".xml", ".svg", ".xhtml", ".vue", ".svelte",
+		".props", ".targets", ".xaml", ".slnx", ".wxs", ".cshtml", ".jinja2", ".j2":
+		return langHTML
+	case ".css", ".scss", ".less":
+		return langCSS
+	case ".tf", ".tfvars", ".hcl":
+		return langHCL
+	case ".proto":
+		return langProto
+	case ".dockerfile", ".containerfile":
+		return langDockerfile
+	case ".zig":
+		return langZig
 	default:
 		return langNone
+	}
+}
+
+func detectFastLangPath(filePath, ext string) fastLang {
+	if l := detectFastLang(ext); l != langNone {
+		return l
+	}
+	base := fastBaseName(filePath)
+	if asciiEqualFold(base, "Dockerfile") || asciiEqualFold(base, "Containerfile") ||
+		asciiHasPrefixFold(base, "Dockerfile.") || asciiHasPrefixFold(base, "Containerfile.") {
+		return langDockerfile
+	}
+	return langNone
+}
+
+func fastLangCacheKey(ext string, lang fastLang) string {
+	if lang == langDockerfile || ext == "" {
+		return ":dockerfile"
+	}
+	return ext
+}
+
+func fastLangHasBlockComment(lang fastLang) bool {
+	switch lang {
+	case langC, langJS, langRust, langSQL, langJava, langSwift, langKotlin, langCSS, langHCL, langProto:
+		return true
+	default:
+		return false
+	}
+}
+
+func fastLangHasTripleQuote(lang fastLang) bool {
+	switch lang {
+	case langPy, langJava, langSwift, langKotlin:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -126,6 +197,10 @@ func highlightFastLineState(lang fastLang, text string, pal Palette, in LexState
 	}
 	if lang == langIgnore {
 		return highlightIgnoreLine(text, pal), StateNormal
+	}
+	switch lang {
+	case langSQL, langJava, langSwift, langKotlin, langRuby, langHTML, langCSS, langHCL, langProto, langDockerfile, langZig:
+		return highlightExtraFastLineState(lang, text, pal, in)
 	}
 	var spans []Span
 	startIdx := 0

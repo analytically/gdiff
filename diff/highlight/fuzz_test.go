@@ -50,7 +50,10 @@ func FuzzFastLexAllLanguages(f *testing.F) {
 	h := New("github-dark-default")
 	pal := defaultPalette()
 	h.SetPalette(pal)
-	files := []string{"a.ts", "b.tsx", "c.json", "d.yaml", "e.toml", "f.sh", "g.nix", "h.py", "i.rs", "j.c", "k.cpp", "l.cl"}
+	files := []string{
+		"a.ts", "b.tsx", "c.json", "d.yaml", "e.toml", "f.sh", "g.nix", "h.py", "i.rs", "j.c", "k.cpp", "l.cl",
+		"m.sql", "n.java", "o.swift", "p.kt", "q.rb", "r.html", "s.css", "t.tf", "u.proto", "Dockerfile", "v.zig",
+	}
 
 	f.Fuzz(func(t *testing.T, line string) {
 		for _, file := range files {
@@ -75,10 +78,17 @@ func FuzzHighlightLineState(f *testing.F) {
 	f.Add("\xff\xc0/*\n`\n*/")
 	f.Add("")
 
+	f.Add("<!-- open\nstill comment\n--> <div attr=\"<!-- not comment -->\">ok</div>\n")
+	f.Add("SELECT 'C:\\' /* open\nstill sql\n*/ FROM `/*not*/` -- /*not\n")
+	f.Add("val s = \"\"\"open\nline2\n\"\"\" /* kt\nend */\n")
+
 	h := New("github-dark-default")
 	pal := defaultPalette()
 	h.SetPalette(pal)
-	files := []string{"main.go", "kernel.cl", "engine.cpp", "mod.c"}
+	files := []string{
+		"main.go", "kernel.cl", "engine.cpp", "mod.c",
+		"q.sql", "S.java", "V.swift", "R.kt", "i.html", "t.css", "m.tf", "s.proto",
+	}
 
 	f.Fuzz(func(t *testing.T, body string) {
 		if len(body) > 8192 {
@@ -86,13 +96,26 @@ func FuzzHighlightLineState(f *testing.F) {
 		}
 		lines := strings.Split(body, "\n")
 		for _, file := range files {
-			for _, initSt := range []LexState{StateNormal, StateBlockComment, StateRawString} {
+			for _, initSt := range []LexState{StateNormal, StateBlockComment, StateRawString, StateHTMLComment, StatePyTripleDouble} {
 				if initSt == StateRawString && file != "main.go" {
+					continue
+				}
+				if initSt == StateHTMLComment && file != "i.html" {
+					continue
+				}
+				if initSt == StateBlockComment && file == "i.html" {
+					continue
+				}
+				if initSt == StatePyTripleDouble && file != "S.java" && file != "V.swift" && file != "R.kt" {
 					continue
 				}
 				st := initSt
 				for _, ln := range lines {
+					wantNext := h.NextLexState(file, ln, st)
 					spans, next := h.LineState(file, ln, st)
+					if next != wantNext {
+						t.Fatalf("%s st=%d LineState next=%d != NextLexState=%d for %q", file, st, next, wantNext, ln)
+					}
 					prevEnd := 0
 					valid := utf8.ValidString(ln)
 					for _, sp := range spans {

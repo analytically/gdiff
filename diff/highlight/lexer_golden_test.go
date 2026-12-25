@@ -135,6 +135,91 @@ func TestSyntaxLexerGoldenCorpus(t *testing.T) {
 				`}`,
 			},
 		},
+		{
+			file: "query.sql",
+			lines: []string{
+				`SELECT u.id, COUNT(o.total) AS orders, 'it''s ok', E'line\n2' FROM "users" u`,
+				`WHERE u.active = TRUE AND u.region = $1 AND u.tag = :tag /* inline */ -- summary`,
+			},
+		},
+		{
+			file: "Service.java",
+			lines: []string{
+				`package com.example.api;`,
+				`import static java.util.Objects.requireNonNull;`,
+				`@Override public final CompletableFuture<User> fetch(String id, int ms) { return client.get("/u/" + id, 2500); }`,
+			},
+		},
+		{
+			file: "ViewModel.swift",
+			lines: []string{
+				`#if canImport(SwiftUI)`,
+				`@MainActor public func refresh(limit: Int = 50) async throws -> [FeedItem] { nil }`,
+				`#endif`,
+			},
+		},
+		{
+			file: "Repository.kt",
+			lines: []string{
+				`package com.squareup.moshi`,
+				`suspend fun ` + "`load profile`" + `(id: String): Result<UserProfile> = api.getUser(id)`,
+			},
+		},
+		{
+			file: "worker.rb",
+			lines: []string{
+				`def perform(account_id, retry_count: 3, mode: :fast)`,
+				`  @client.enqueue!($global_queue, active?: true) # enqueue`,
+				`end`,
+			},
+		},
+		{
+			file: "index.html",
+			lines: []string{
+				`<!DOCTYPE html>`,
+				`<div class="card" data-tpl="<!-- attr -->">{{ user.name }} &amp; <!-- comment --></div>`,
+			},
+		},
+		{
+			file: "theme.css",
+			lines: []string{
+				`@media (prefers-color-scheme: dark) {`,
+				`  .card:hover > #title { --accent: #7aa2f7; color: var(--accent); padding: 0.75rem 1rem !important; }`,
+				`}`,
+			},
+		},
+		{
+			file: "main.tf",
+			lines: []string{
+				`resource "aws_s3_bucket" "artifacts" {`,
+				`  bucket = "prod-builds" # bucket name`,
+				`  force_destroy = false`,
+				`}`,
+			},
+		},
+		{
+			file: "service.proto",
+			lines: []string{
+				`syntax = "proto3";`,
+				`message SearchRequest { repeated string tags = 1; int64 limit = 2; Status status = 3; } // proto`,
+			},
+		},
+		{
+			file: "Dockerfile.prod",
+			lines: []string{
+				`# syntax=docker/dockerfile:1`,
+				`FROM golang:1.25-alpine AS builder`,
+				`RUN --mount=type=cache,target=/root/.cache CGO_ENABLED=0 go build -o /app ./cmd/app`,
+				`EXPOSE 8080`,
+			},
+		},
+		{
+			file: "alloc.zig",
+			lines: []string{
+				`const std = @import("std");`,
+				`pub fn allocBuf(allocator: std.mem.Allocator, n: usize) ![]u8 { return try allocator.alloc(u8, n); }`,
+			},
+		},
 	}
 
 	for _, tc := range cases {
