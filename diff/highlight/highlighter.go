@@ -2,16 +2,19 @@
 package highlight
 
 import (
+	"iter"
 	"path/filepath"
 	"strings"
 	"sync"
 	"unicode/utf8"
 
-	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/lexers"
-	"github.com/alecthomas/chroma/v2/styles"
+	"github.com/alecthomas/chroma/v3"
+	"github.com/alecthomas/chroma/v3/lexers"
+	"github.com/alecthomas/chroma/v3/styles"
 	"github.com/gdamore/tcell/v2"
 )
+
+var noEnsureLFOpt = chroma.WithEnsureLF(false)
 
 const (
 	maxLineBytes   = 4096
@@ -550,7 +553,15 @@ func (h *Highlighter) chromaLineStateLocked(filePath, ext, text string, isElixir
 	}
 
 	safeText := sanitizeValidUTF8SameLen(text)
-	it, err := fc.lexer.Tokenise(nil, safeText)
+	var (
+		it  iter.Seq[chroma.Token]
+		err error
+	)
+	if strings.IndexByte(safeText, '\r') < 0 {
+		it, err = fc.lexer.Tokenise(safeText, noEnsureLFOpt)
+	} else {
+		it, err = fc.lexer.Tokenise(safeText)
+	}
 	if err != nil {
 		fc.lines[text] = nil
 		if out != StateNormal {
@@ -559,10 +570,29 @@ func (h *Highlighter) chromaLineStateLocked(filePath, ext, text string, isElixir
 		return nil, out
 	}
 
-	var spans []Span
+	spans := h.collectChromaSpansLocked(it, len(text))
+
+	if len(fc.lines) >= maxCachedLines {
+		fc.lines = make(map[string][]Span)
+		if isElixir {
+			fc.states = make(map[string]LexState)
+		}
+	}
+	fc.lines[text] = spans
+	if out != StateNormal {
+		fc.states[text] = out
+	}
+	return spans, out
+}
+
+// collectChromaSpansLocked consumes a Chroma v3 token iterator while recovering
+// any mid-stream lexer/timeout panic as required by chroma.Lexer.Tokenise.
+func (h *Highlighter) collectChromaSpansLocked(it iter.Seq[chroma.Token], textLen int) (spans []Span) {
+	defer func() {
+		_ = recover()
+	}()
 	offset := 0
-	textLen := len(text)
-	for tok := it(); tok != chroma.EOF; tok = it() {
+	for tok := range it {
 		if offset >= textLen {
 			break
 		}
@@ -599,18 +629,7 @@ func (h *Highlighter) chromaLineStateLocked(filePath, ext, text string, isElixir
 		}
 		offset = end
 	}
-
-	if len(fc.lines) >= maxCachedLines {
-		fc.lines = make(map[string][]Span)
-		if isElixir {
-			fc.states = make(map[string]LexState)
-		}
-	}
-	fc.lines[text] = spans
-	if out != StateNormal {
-		fc.states[text] = out
-	}
-	return spans, out
+	return spans
 }
 
 func chromaMatchAlias(ext string) string {

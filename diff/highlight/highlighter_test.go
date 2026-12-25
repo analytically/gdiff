@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/alecthomas/chroma/v3"
 	"github.com/gdamore/tcell/v2"
 )
 
@@ -590,5 +591,22 @@ func TestElixirHeredocsAndChromaTypeNamespaceRemap(t *testing.T) {
 	}
 	if !foundProtoType {
 		t.Fatalf("msg.proto: token 'string' not found in spans")
+	}
+}
+
+func TestChromaV3IteratorPanicRecovery(t *testing.T) {
+	h := New("github-dark")
+	pal := defaultPalette()
+	h.SetPalette(pal)
+
+	it := func(yield func(chroma.Token) bool) {
+		if !yield(chroma.Token{Type: chroma.Keyword, Value: "defmodule"}) {
+			return
+		}
+		panic("simulated mid-stream regexp2 timeout")
+	}
+	spans := h.collectChromaSpansLocked(it, len("defmodule Foo"))
+	if len(spans) != 1 || spans[0].Start != 0 || spans[0].End != len("defmodule") || spans[0].FG != pal.Keyword {
+		t.Fatalf("expected partial span preserved after recovered Chroma v3 iterator panic, got %+v", spans)
 	}
 }
