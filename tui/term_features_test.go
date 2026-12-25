@@ -9,6 +9,7 @@ import (
 
 	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/diff"
+	"github.com/analytically/gdiff/vcs/git"
 	"github.com/gdamore/tcell/v2"
 )
 
@@ -343,5 +344,119 @@ func TestLoadSafePNGBlocksSymlinkEscape(t *testing.T) {
 	app := New(changeset.Options{RepoDir: repoDir})
 	if data := app.loadSafePNG("leak.png"); data != nil {
 		t.Fatalf("loadSafePNG followed symlink outside RepoDir (%d bytes), want nil", len(data))
+	}
+}
+
+func TestOSC94ClearsWhenLazyFilesIdleAndCommitSplitScrollProgress(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(120, 26)
+	var buf bytes.Buffer
+	fs := newFastScreen(sim, &buf)
+
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		LineNumbers: true,
+		HunkHeaders: true,
+		Theme:       "github-dark-default",
+	})
+	app.termCaps = termCaps{ProgressBar: true}
+	app.screen = fs
+	app.width, app.height = 120, 26
+	app.showCommitsSidebar = true
+
+	// Build a 21-file commit where only the first 16 files are preloaded (like commitPreloadFiles=16)
+	// and files 16..20 remain lazy on-demand while workers are idle.
+	entries := make([]changeset.FileEntry, 21)
+	diffs := make([]changeset.FileDiff, 16)
+	lines := make([]changeset.DiffLine, 12)
+	for li := range lines {
+		lines[li] = changeset.DiffLine{Kind: changeset.LineAdd, NewNum: li + 1, Text: "line"}
+	}
+	for i := range entries {
+		entries[i] = changeset.FileEntry{Index: i, Path: "pkg/f" + itoa(i) + ".go", Status: changeset.StatusModified, Added: 12}
+		if i < len(diffs) {
+			diffs[i] = changeset.FileDiff{
+				Entry:  entries[i],
+				Loaded: true,
+				Hunks:  []changeset.Hunk{{Header: "@@ -1,0 +1,12 @@", OldStart: 1, NewStart: 1, NewCount: 12, Lines: lines}},
+			}
+		}
+	}
+	meta := git.CommitMeta{
+		Hash:    strings.Repeat("b", 40),
+		Short:   "b504890",
+		Subject: "feat(weather): say the ocean current from the marine forecast",
+		Body:    "Details about the commit.",
+	}
+	// First force an active load state so fastScreen sets OSC 9;4 determinate progress,
+	// then apply the 16/21 idle-preloaded commit and verify OSC 9;4 clears immediately.
+	app.applyEntries(entries[:1])
+	app.render()
+	if !strings.Contains(buf.String(), "\x1b]9;4;1;0\x07") {
+		t.Fatalf("expected initial active load OSC 9;4 progress, got %q", buf.String())
+	}
+	buf.Reset()
+	app.applyLoadedCommit(meta, entries, diffs)
+	app.render()
+	if !strings.Contains(buf.String(), "\x1b]9;4;0\x07") || strings.Contains(buf.String(), "\x1b]9;4;1;") {
+		t.Fatalf("expected OSC 9;4 cleared when 16/21 preloaded files are idle, got %q", buf.String())
+	}
+
+	// Verify commit split scroll progress indicator:
+	// 1) At scrollY=0: 0 Accent '─' cells on the split line.
+	bx, by, bw, bh := app.commitHdrBox[0], app.commitHdrBox[1], app.commitHdrBox[2], app.commitHdrBox[3]
+	if bw <= 0 || bh < 3 {
+		t.Fatalf("expected pinned commitHdrBox, got %+v", app.commitHdrBox)
+	}
+	splitY := by + bh - 1
+	countSplitColors := func() (accentCount, borderCount int, gripMuted bool) {
+		for x := bx; x < bx+bw; x++ {
+			r, _, st, _ := fs.GetContent(x, splitY)
+			fg, _, _ := st.Decompose()
+			switch r {
+			case '─':
+				switch fg {
+				case app.theme.Accent:
+					accentCount++
+				case app.theme.Border:
+					borderCount++
+				}
+			case '↕':
+				gripMuted = fg == app.theme.Muted
+			}
+		}
+		return
+	}
+
+	acc0, brd0, grip0 := countSplitColors()
+	if acc0 != 0 || brd0 == 0 || !grip0 {
+		t.Fatalf("at scrollY=0 expected 0 Accent rules, >0 Border rules, and Muted grip; got acc=%d brd=%d grip=%v", acc0, brd0, grip0)
+	}
+
+	// 2) At 50% scroll: partial Accent fill on left, Border on right, Muted '↕' grip preserved.
+	maxDiff := app.maxDiffScroll(app.bodyH())
+	if maxDiff < 10 {
+		t.Fatalf("expected scrollable commit diff (maxDiff >= 10), got %d", maxDiff)
+	}
+	app.scrollY = maxDiff / 2
+	app.render()
+	accMid, brdMid, gripMid := countSplitColors()
+	if accMid < bw/4 || brdMid < bw/4 || !gripMid {
+		t.Fatalf("at 50%% scroll expected mixed Accent/Border split progress with Muted grip; got acc=%d brd=%d bw=%d grip=%v",
+			accMid, brdMid, bw, gripMid)
+	}
+
+	// 3) At 100% scroll (bottom): full Accent fill across split rules, Muted '↕' grip preserved.
+	app.scrollY = maxDiff
+	app.render()
+	accEnd, brdEnd, gripEnd := countSplitColors()
+	if accEnd == 0 || brdEnd != 0 || !gripEnd {
+		t.Fatalf("at 100%% scroll expected full Accent split progress (brd=0) with Muted grip; got acc=%d brd=%d grip=%v",
+			accEnd, brdEnd, gripEnd)
 	}
 }

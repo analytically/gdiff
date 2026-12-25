@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -46,6 +48,27 @@ type reloadState struct {
 
 func cleanExecutablePath(path string) string {
 	return strings.TrimSuffix(path, " (deleted)")
+}
+
+func resolveExecutablePath() string {
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		p := cleanExecutablePath(exe)
+		if abs, aerr := filepath.Abs(p); aerr == nil {
+			p = abs
+		}
+		if p != "" {
+			return p
+		}
+	}
+	if len(os.Args) > 0 && os.Args[0] != "" {
+		if lp, err := exec.LookPath(os.Args[0]); err == nil && lp != "" {
+			if abs, aerr := filepath.Abs(lp); aerr == nil {
+				return abs
+			}
+			return lp
+		}
+	}
+	return ""
 }
 
 func (a *App) captureReloadState() reloadState {
@@ -210,11 +233,11 @@ func (a *App) startHotReloadWatcher(ctx context.Context) {
 	if a.screen == nil {
 		return
 	}
-	exe, err := os.Executable()
-	if err != nil || exe == "" {
+	binPath := resolveExecutablePath()
+	if binPath == "" {
 		return
 	}
-	binPath := cleanExecutablePath(exe)
+	a.hotReloadBinPath = binPath
 	initStat, _ := os.Stat(binPath)
 	initID := fileIdentityOf(initStat)
 	screen := a.screen

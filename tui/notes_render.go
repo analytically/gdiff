@@ -611,9 +611,31 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 				a.recordCodeRow(ry, x+3, subjEnd-(x+4), selSideUnified, head, 0)
 			}
 		case cardH - 1:
+			trackW := w
+			if !flush {
+				trackW = max(0, w-2)
+			}
+			filledCols := 0
+			if pinned && trackW > 0 {
+				if maxDiff := a.maxDiffScroll(a.bodyH()); maxDiff > 0 && a.scrollY > 0 {
+					clampedY := min(a.scrollY, maxDiff)
+					filledCols = (clampedY * trackW) / maxDiff
+					if filledCols < 1 {
+						filledCols = 1
+					}
+					if filledCols > trackW {
+						filledCols = trackW
+					}
+				}
+			}
+			progSt := st.Foreground(a.theme.Accent)
 			if flush {
 				for c := 0; c < w; c++ {
-					a.screen.SetContent(x+c, ry, '─', nil, ruleSt)
+					cst := ruleSt
+					if c < filledCols {
+						cst = progSt
+					}
+					a.screen.SetContent(x+c, ry, '─', nil, cst)
 				}
 				// Match the shared vertical splitter color so ├ never floats on a mismatched line.
 				teeFG := a.theme.Border
@@ -642,7 +664,11 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 				}
 			} else {
 				for c := 1; c < w-1; c++ {
-					a.screen.SetContent(x+c, ry, '─', nil, ruleSt)
+					cst := ruleSt
+					if c-1 < filledCols {
+						cst = progSt
+					}
+					a.screen.SetContent(x+c, ry, '─', nil, cst)
 				}
 				a.screen.SetContent(x, ry, '╰', nil, ruleSt)
 				a.screen.SetContent(x+w-1, ry, '╯', nil, ruleSt)

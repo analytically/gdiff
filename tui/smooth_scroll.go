@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"os"
+	"runtime"
 	"time"
 )
 
@@ -44,7 +45,108 @@ const (
 	smoothSnapEps    = 0.005
 	smoothMaxDT      = 0.05 // clamp pause/GC stalls to 50ms so animation never teleports
 	jumpRepeatWindow = 140 * time.Millisecond
+
+	wheelAxisLockWindow     = 140 * time.Millisecond
+	wheelAxisBreakThreshold = 3
 )
+
+// Trackpad dominant-axis gesture lock states (separate iota block so wheelAxisNone == 0).
+const (
+	wheelAxisNone uint8 = iota
+	wheelAxisVertical
+	wheelAxisHorizontal
+)
+
+func (a *App) isDarwinWheel() bool {
+	if a.darwinWheelOverride != nil {
+		return *a.darwinWheelOverride
+	}
+	return runtime.GOOS == "darwin"
+}
+
+// useDirectWheel reports whether terminal wheel ticks come from macOS precise
+// scrolling (where the terminal already quantizes pixel deltas + native AppKit
+// momentum into 1-cell ticks, so IntelliJ bypasses synthetic spline/flick boost).
+func (a *App) useDirectWheel() bool {
+	return a.isDarwinWheel() && a.opts.WheelScrollLines <= 0
+}
+
+func (a *App) wheelStepLines() int {
+	if a.opts.WheelScrollLines > 0 {
+		return a.opts.WheelScrollLines
+	}
+	if a.isDarwinWheel() {
+		return 1
+	}
+	return 3
+}
+
+func (a *App) horizWheelStepCols() int {
+	if a.useDirectWheel() {
+		return 1
+	}
+	return 4
+}
+
+func (a *App) resetWheelAxisLock() {
+	a.wheelAxis = wheelAxisNone
+	a.wheelAxisLastAt = time.Time{}
+	a.wheelCrossStreak = 0
+}
+
+func (a *App) allowWheelAxis(axis uint8, canScrollAxis bool) bool {
+	now := a.currentNow()
+	if a.wheelAxisLastAt.IsZero() || now.Sub(a.wheelAxisLastAt) > wheelAxisLockWindow {
+		if canScrollAxis {
+			a.wheelAxis = axis
+			a.wheelAxisLastAt = now
+		} else {
+			a.wheelAxis = wheelAxisNone
+		}
+		a.wheelCrossStreak = 0
+		return canScrollAxis
+	}
+	if a.wheelAxis == wheelAxisNone || a.wheelAxis == axis {
+		if canScrollAxis || a.wheelAxis == axis {
+			a.wheelAxis = axis
+			a.wheelAxisLastAt = now
+		}
+		a.wheelCrossStreak = 0
+		return canScrollAxis
+	}
+	if !canScrollAxis {
+		return false
+	}
+	a.wheelCrossStreak++
+	if a.wheelCrossStreak < wheelAxisBreakThreshold {
+		return false
+	}
+	a.wheelAxis = axis
+	a.wheelAxisLastAt = now
+	a.wheelCrossStreak = 0
+	return true
+}
+
+// scrollDirectByWheel applies an immediate 1:1 scroll step without synthetic
+// Hermite delay or flick amplification (matching IntelliJ on macOS trackpads).
+func (a *App) scrollDirectByWheel(delta int, sidebar bool) {
+	if delta == 0 {
+		return
+	}
+	if a.hasPendingScroll() {
+		a.stopMomentum()
+	}
+	if sidebar {
+		a.scrollSidebarBy(delta, a.sidebarWidth())
+		return
+	}
+	a.pendingDiffAnchor = diffScrollAnchor{}
+	a.scrollY += delta
+	a.clampScroll(a.bodyH())
+	if !a.focusSidebar {
+		a.syncSidebarToActive()
+	}
+}
 
 func smoothScrollEnabled() bool {
 	return os.Getenv("GDIFF_NO_SMOOTH_SCROLL") != "1"

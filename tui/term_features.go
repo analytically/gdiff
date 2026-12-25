@@ -537,6 +537,34 @@ func (a *App) formatWindowTitle() string {
 	return b.String()
 }
 
+func (a *App) hasActiveDiffLoad() bool {
+	if len(a.slots) == 0 || a.loadedCount >= len(a.slots) {
+		return false
+	}
+	a.mu.Lock()
+	busy := len(a.inFlight) > 0 || len(a.workQueue) > 0
+	a.mu.Unlock()
+	if busy {
+		return true
+	}
+	for i := range a.slots {
+		if a.slots[i].loading {
+			return true
+		}
+	}
+	vis := a.visibleFileRange(0)
+	for i := vis.start; i <= vis.end && i < len(a.slots); i++ {
+		if i < 0 {
+			continue
+		}
+		s := &a.slots[i]
+		if !s.collapsed && !s.entry.Binary && (s.diff == nil || !s.diff.Loaded) {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *App) syncTerminalChrome() {
 	fs, ok := a.screen.(*fastScreen)
 	if !ok {
@@ -554,7 +582,7 @@ func (a *App) syncTerminalChrome() {
 		}
 	}
 	if a.termCaps.ProgressBar {
-		if len(a.slots) > 0 && a.loadedCount < len(a.slots) {
+		if a.hasActiveDiffLoad() {
 			pct := (a.loadedCount * 100) / len(a.slots)
 			fs.setLoadProgress(pct)
 		} else {

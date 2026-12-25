@@ -513,3 +513,129 @@ func TestMarkdownFenceClosingLineMatchesOpeningWidth(t *testing.T) {
 		t.Fatalf("indented json closing fence = %q, want %q", gotInd[2].text, "  "+strings.Repeat("─", textDisplayWidth("─── json ───")))
 	}
 }
+
+func TestRenderedMarkdownTableDeletedRowColumnAlignmentAndKeyedWordDiff(t *testing.T) {
+	patch := []byte(strings.Join([]string{
+		"diff --git a/WAVE.md b/WAVE.md",
+		"--- a/WAVE.md",
+		"+++ b/WAVE.md",
+		"@@ -4,6 +4,11 @@",
+		" | HTSGW | 3 | m | Significant wave height |",
+		"-| WVDIR | 4 | deg | Wave direction |",
+		"-| WVPER | 6 | s | Mean wave period |",
+		"+| WVDIR | 4 | deg | Wind-wave direction (not decoded) |",
+		"+| WVHGT | 5 | m | Wind-wave height (not decoded) |",
+		"+| WVPER | 6 | s | Wind-wave mean period (not decoded) |",
+		" | SWELL | 8 | m | Swell height |",
+		" | SWDIR | 7 | deg | Swell direction |",
+		" | SWPER | 9 | s | Swell period |",
+		"+| DIRPW | 10 | deg | Primary wave direction; used when WWSDIR is absent (GFS-Wave) |",
+		"+| PERPW | 11 | s | Primary wave period; used when MWSPER is absent (GFS-Wave) |",
+		"+| WWSDIR | 14 | deg | Direction of combined wind waves and swell |",
+		"+| MWSPER | 15 | s | Mean period of combined wind waves and swell |",
+		"@@ -30,2 +35,2 @@",
+		" | WIND | 1 | m/s | Wind speed |",
+		"-| GUST | 2 | m/s | Gust |",
+		"+| GUST | 2 | m/s | Surface wind gust |",
+		"",
+	}, "\n"))
+	e := changeset.FileEntry{Index: 0, Path: "WAVE.md", Status: changeset.StatusModified, Added: 8, Deleted: 3}
+
+	app := New(changeset.Options{
+		Mode:           changeset.ModeUnified,
+		ShowSidebar:    false,
+		LineNumbers:    true,
+		HunkHeaders:    true,
+		RenderMarkdown: true,
+		TabWidth:       4,
+		Theme:          "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(140, 28)
+	app.screen = sim
+	app.width, app.height = 140, 28
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, diff.ParseSingleFile(patch, e))
+	// Expand one context table row in the middle gap between Hunk 0 and Hunk 1 too.
+	app.slots[0].expandedGaps = map[int]gapState{
+		1: {topLines: []string{"| PRES | 12 | Pa | Surface pressure |"}},
+	}
+	app.layout.rebuild(app.slots, false, true)
+	app.render()
+
+	pipeColsAtRow := func(y int) []int {
+		var cols []int
+		for x := range 140 {
+			r, _, _, _ := sim.GetContent(x, y)
+			if r == '│' {
+				cols = append(cols, x)
+			}
+		}
+		return cols
+	}
+
+	var refPipes []int
+	tableRowsChecked := 0
+	var gotDelMeanPill, gotAddWVPERPill, spuriousWVHGTPill bool
+	for y := topBodyY; y < 27; y++ {
+		rowStr := readSimRow(sim, y, 140)
+		if !strings.Contains(rowStr, "│") || strings.Contains(rowStr, "───") {
+			continue
+		}
+		pipes := pipeColsAtRow(y)
+		if len(pipes) < 5 {
+			continue
+		}
+		tableRowsChecked++
+		if refPipes == nil {
+			refPipes = pipes
+		} else {
+			if len(pipes) != len(refPipes) {
+				t.Fatalf("row %d pipe count %v != ref %v\nrow=%q", y, pipes, refPipes, rowStr)
+			}
+			for i := range pipes {
+				if pipes[i] != refPipes[i] {
+					t.Fatalf("row %d pipe[%d] at col %d != ref col %d (all=%v vs %v)\nrow=%q\nscreen:\n%s",
+						y, i, pipes[i], refPipes[i], pipes, refPipes, rowStr, readSimScreen(sim, 140, 28))
+				}
+			}
+		}
+		if idx := strings.Index(rowStr, "Mean wave period"); idx >= 0 {
+			x := len([]rune(rowStr[:idx]))
+			_, _, st, _ := sim.GetContent(x, y)
+			_, bg, _ := st.Decompose()
+			if bg == app.theme.DelStrongBG {
+				gotDelMeanPill = true
+			}
+		}
+		if idx := strings.Index(rowStr, "Wind-wave mean period"); idx >= 0 {
+			x := len([]rune(rowStr[:idx]))
+			_, _, st, _ := sim.GetContent(x, y)
+			_, bg, _ := st.Decompose()
+			if bg == app.theme.AddStrongBG {
+				gotAddWVPERPill = true
+			}
+		}
+		if strings.Contains(rowStr, "WVHGT") {
+			for x := range 140 {
+				_, _, st, _ := sim.GetContent(x, y)
+				_, bg, _ := st.Decompose()
+				if bg == app.theme.AddStrongBG {
+					spuriousWVHGTPill = true
+				}
+			}
+		}
+	}
+	if tableRowsChecked < 15 {
+		t.Fatalf("expected >=15 aligned table rows (context, deleted, added, expanded, second hunk), checked %d\n%s",
+			tableRowsChecked, readSimScreen(sim, 140, 28))
+	}
+	if !gotDelMeanPill || !gotAddWVPERPill || spuriousWVHGTPill {
+		t.Fatalf("expected keyed WVPER word-diff pills without WVHGT false pill (delMean=%v addWVPER=%v wvhgtSpurious=%v)\n%s",
+			gotDelMeanPill, gotAddWVPERPill, spuriousWVHGTPill, readSimScreen(sim, 140, 28))
+	}
+}

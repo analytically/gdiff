@@ -250,10 +250,18 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 			msg = "Loading commit…"
 		}
 		drawText(a.screen, x+(w-len(msg))/2, y+h/2, x+w, msg, baseSt.Foreground(a.theme.Muted))
+		a.lastVisMaxScrollX = 0
+		a.lastVisPaneW = w
+		a.lastVisSplit = false
+		a.lastVisScrollY = a.scrollY
+		a.lastVisLayoutSeq = a.layout.seq
+		a.lastVisGutterSig = a.visGutterSig(w)
+		a.lastVisRendered = true
 		return
 	}
 
 	split := a.useSplit(w)
+	a.hasRenderedDiff = true
 	a.clampScroll(h)
 
 	drawn := 0
@@ -373,6 +381,13 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 			if oldNum == 0 && slot.entry.Status != changeset.StatusAdded && slot.entry.Status != changeset.StatusUntracked {
 				oldNum = sr.lineIdx
 			}
+			isMD := a.opts.RenderMarkdown && isMarkdownFile(slot.entry.Path)
+			if isMD {
+				a.activeMDSlot = slot
+				a.activeMDHunkIdx = sr.hunkIdx
+				a.activeMDLineIdx = sr.lineIdx
+				a.activeMDIsGap = true
+			}
 			if fileSplit {
 				half := (w - 1) / 2
 				rightX := x + half + 1
@@ -388,6 +403,8 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 				}, nil)
 				a.activeBlameSlot = nil
 			}
+			a.activeMDSlot = nil
+			a.activeMDIsGap = false
 			drawn++
 
 		case rowFileGap:
@@ -499,6 +516,22 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 	}
 	a.applySelectionHighlight()
 	a.renderingCursor = false
+	visMax := 0
+	for _, r := range a.codeRows {
+		if !r.scrollable {
+			continue
+		}
+		if ov := codeDisplayWidth(r.text, a.tabWidthForFile(r.filePath)) - (r.endX - r.startX); ov > visMax {
+			visMax = ov
+		}
+	}
+	a.lastVisMaxScrollX = visMax
+	a.lastVisPaneW = w
+	a.lastVisSplit = split
+	a.lastVisScrollY = a.scrollY
+	a.lastVisLayoutSeq = a.layout.seq
+	a.lastVisGutterSig = a.visGutterSig(w)
+	a.lastVisRendered = true
 }
 
 func (a *App) drawFileBar(x, y, w int, slot *fileSlot) {
@@ -561,7 +594,7 @@ func (a *App) drawFileBar(x, y, w int, slot *fileSlot) {
 	}
 	// Reserve room right next to filename for clickable Copy (⧉) and Expand-all (↕ / ×) buttons.
 	hasExpandable := !slot.collapsed && fileHasExpandableGaps(slot)
-	btnReserve := 4 // "  ⧉ "
+	btnReserve := 5 // "  ⧉  " (⧉ renders 2 cells wide in symbol fallback fonts)
 	if hasExpandable {
 		btnReserve = 7 // "  ⧉  ↕ "
 	}
@@ -745,6 +778,32 @@ func (a *App) unifiedGutterWidth(paneW int) int {
 		gw++
 	}
 	return gw
+}
+
+func numColWidth(num int) int {
+	return max(4, uintWidth(num)) + 1
+}
+
+func (a *App) unifiedCodeWidth(paneW, oldNum, newNum int) int {
+	gw := a.blameWidth(paneW)
+	if a.opts.LineNumbers {
+		gw += numColWidth(oldNum) + numColWidth(newNum)
+	}
+	if a.showCoverage && a.cov != nil {
+		gw++
+	}
+	return paneW - gw - 2
+}
+
+func (a *App) splitSideCodeWidth(sideW, num int, isOld bool) int {
+	gw := 0
+	if a.opts.LineNumbers {
+		gw += numColWidth(num)
+	}
+	if !isOld && a.showCoverage && a.cov != nil {
+		gw++
+	}
+	return sideW - gw - 2
 }
 
 // drawCleanHunkHeaderText renders "@@ -a,b +c,d @@ context" in one calm
@@ -977,7 +1036,10 @@ func (a *App) drawUnifiedLine(x, y, w int, filePath string, ln changeset.DiffLin
 	a.activeMDRendered = mdRendered
 	a.drawCodeSlice(cx, y, codeW, renderText, a.scrollX, rowSt, bg, synSpans, wd)
 	a.recordCodeRowMeta(y, cx, codeW, selSideUnified, filePath, num, renderText, a.scrollX)
-	a.codeRows[len(a.codeRows)-1].kind = ln.Kind
+	if n := len(a.codeRows); n > 0 && a.codeRows[n-1].y == y && a.codeRows[n-1].startX == cx {
+		a.codeRows[n-1].kind = ln.Kind
+		a.codeRows[n-1].scrollable = true
+	}
 	a.activeMDLinks = nil
 	a.activeMDRendered = false
 }
@@ -1271,7 +1333,10 @@ func (a *App) drawSplitSide(x, y, w int, filePath string, kind changeset.LineKin
 		sideCode = selSideLeft
 	}
 	a.recordCodeRowMeta(y, cx, codeW, sideCode, filePath, num, renderText, a.scrollX)
-	a.codeRows[len(a.codeRows)-1].kind = kind
+	if n := len(a.codeRows); n > 0 && a.codeRows[n-1].y == y && a.codeRows[n-1].startX == cx {
+		a.codeRows[n-1].kind = kind
+		a.codeRows[n-1].scrollable = true
+	}
 	a.activeMDLinks = nil
 	a.activeMDRendered = false
 }
@@ -1355,7 +1420,19 @@ func (a *App) wordDiffFG() tcell.Color {
 func (a *App) prepareCodeLine(filePath, text string) (renderText string, synSpans []highlight.Span, mdRendered bool, mdLinks []lineLink) {
 	if a.opts.RenderMarkdown && isMarkdownFile(filePath) {
 		pal := paletteFromTheme(a.theme)
-		if a.activeMDSlot != nil && a.activeMDSlot.diff != nil &&
+		if a.activeMDSlot != nil && a.activeMDIsGap {
+			if isTableLine(text) {
+				if w := a.activeMDSlot.gapMDTableWidths(a.activeMDHunkIdx, a.activeMDLineIdx); len(w) > 0 {
+					indent, trimmed := splitMDIndent(text)
+					if isTableSeparator(trimmed) {
+						out := renderMarkdownTableSep(indent, trimmed, w, pal)
+						return out, []highlight.Span{{Start: len(indent), End: len(out), FG: pal.Muted}}, true, nil
+					}
+					renderText, synSpans, mdLinks = renderMarkdownTableRow(indent, trimmed, w, false, pal)
+					return renderText, synSpans, true, mdLinks
+				}
+			}
+		} else if a.activeMDSlot != nil && a.activeMDSlot.diff != nil &&
 			a.activeMDHunkIdx >= 0 && a.activeMDHunkIdx < len(a.activeMDSlot.diff.Hunks) {
 			hk := a.activeMDSlot.diff.Hunks[a.activeMDHunkIdx]
 			rh := a.activeMDSlot.getRenderedMDHunk(a.activeMDHunkIdx, hk, a.theme.Name, pal, a.hl)
@@ -1804,6 +1881,33 @@ func textDisplayWidth(s string) int {
 		i += size
 	}
 	return w
+}
+
+func codeDisplayWidth(s string, tabW int) int {
+	if tabW <= 0 {
+		tabW = 4
+	}
+	col := 0
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			if b == '\t' {
+				col += tabW - (col % tabW)
+			} else {
+				col++
+			}
+			i++
+			continue
+		}
+		_, size := utf8.DecodeRuneInString(s[i:])
+		rw := uniseg.StringWidth(s[i : i+size])
+		if rw < 1 {
+			rw = 1
+		}
+		col += rw
+		i += size
+	}
+	return col
 }
 
 func fileExtLower(name string) string {

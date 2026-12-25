@@ -28,6 +28,7 @@ import (
 	"github.com/analytically/gdiff/vcs/reviewlog"
 	"github.com/analytically/gdiff/vcs/watch"
 	"github.com/gdamore/tcell/v2"
+	"golang.org/x/term"
 )
 
 type inputMode byte
@@ -111,6 +112,10 @@ type App struct {
 	lastJumpTime        time.Time
 	momentumSidebar     bool
 	momentumActive      bool
+	darwinWheelOverride *bool
+	wheelAxis           uint8
+	wheelAxisLastAt     time.Time
+	wheelCrossStreak    int
 	showSidebar         bool
 	focusSidebar        bool
 	sidebarCursor       int
@@ -197,6 +202,7 @@ type App struct {
 	activeMDLineIdx          int
 	activeMDSplit            bool
 	activeMDSplitOld         bool
+	activeMDIsGap            bool
 	activeLexState           highlight.LexState
 	activeOldLexState        highlight.LexState
 	activeNewLexState        highlight.LexState
@@ -318,6 +324,7 @@ type App struct {
 	lastTitleFiles           int
 	sysStats                 sysStats
 	pendingReloadState       string
+	hotReloadBinPath         string
 	searchBox                [4]int
 	searchTabHits            [2]searchTabHit
 	searchRowHits            []searchRowHit
@@ -394,6 +401,14 @@ type App struct {
 	activeBlameSlot          *fileSlot
 	activeTabW               int
 	codeRows                 []renderedCodeRow
+	lastVisMaxScrollX        int
+	lastVisPaneW             int
+	lastVisSplit             bool
+	lastVisScrollY           int
+	lastVisLayoutSeq         uint64
+	lastVisGutterSig         int
+	lastVisRendered          bool
+	hasRenderedDiff          bool
 	sel                      textSelection
 	pngCache                 map[string][]byte
 	openViewerFn             func(string) error
@@ -464,6 +479,12 @@ func (a *App) Run(ctx context.Context) error {
 		return err
 	}
 
+	stdinFD := int(os.Stdin.Fd())
+	var origTermState *term.State
+	if term.IsTerminal(stdinFD) {
+		origTermState, _ = term.GetState(stdinFD)
+	}
+
 	screen, err := tcell.NewScreen()
 	if err != nil {
 		return err
@@ -479,13 +500,34 @@ func (a *App) Run(ctx context.Context) error {
 		activeScreen = newFastScreen(screen, os.Stdout)
 	}
 	err = a.RunWithScreen(ctx, activeScreen, entries)
+	git.CloseCatFileCaches()
 	if errors.Is(err, errHotReload) {
 		statePath := a.pendingReloadState
-		activeScreen.Fini()
-		return execHotReload(statePath)
+		binPath := a.hotReloadBinPath
+		finiScreenBounded(activeScreen, stdinFD, origTermState)
+		return execHotReload(binPath, statePath)
 	}
 	activeScreen.Fini()
 	return err
+}
+
+func finiScreenBounded(screen tcell.Screen, stdinFD int, origTermState *term.State) {
+	if screen == nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		screen.Fini()
+	}()
+	select {
+	case <-done:
+	case <-time.After(400 * time.Millisecond):
+		_, _ = os.Stdout.WriteString("\x1b]8;;\x07\x1b]9;4;0\x07\x1b[?9001l\x1b[<u\x1b[>4;0m\x1b[?1004l\x1b[?2004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2026l\x1b[0m\x1b[?25h\x1b[?1049l")
+		if origTermState != nil && stdinFD >= 0 {
+			_ = term.Restore(stdinFD, origTermState)
+		}
+	}
 }
 
 // RunWithScreen runs the viewer loop against an already-initialized tcell.Screen (used by Run and tests).
@@ -1062,6 +1104,8 @@ func (a *App) applyPendingDiffAnchor(hdrH int) bool {
 func (a *App) onPatchLoaded(idx int, fd changeset.FileDiff) {
 	diag.RecordPatchLoaded()
 	slot := &a.slots[idx]
+	wasWatchReload := slot.watchReload
+	slot.watchReload = false
 	wasLoaded := slot.diff != nil && slot.diff.Loaded
 	// Keep aggregate stats accurate when untracked files reveal exact line counts.
 	a.totalAdded += fd.Entry.Added - slot.entry.Added
@@ -1111,6 +1155,7 @@ func (a *App) onPatchLoaded(idx int, fd changeset.FileDiff) {
 		if slot.diff != nil && slot.diff.Loaded && a.loadedCount > 0 {
 			a.loadedCount--
 		}
+		slot.watchReload = wasWatchReload
 		slot.diff = nil
 		slot.rawDiff = nil
 		slot.blame = nil
@@ -1120,6 +1165,13 @@ func (a *App) onPatchLoaded(idx int, fd changeset.FileDiff) {
 		delete(a.pngCache, slot.entry.Path)
 		a.enqueueVisible()
 		return
+	}
+	if wasWatchReload && !fd.Binary && !fd.Skipped && len(fd.Hunks) == 0 &&
+		fd.Entry.Added == 0 && fd.Entry.Deleted == 0 &&
+		a.runCtx != nil && a.screen != nil && !a.showCommitsSidebar &&
+		(a.opts.Source == changeset.SourceWorkingTree || a.opts.Source == changeset.SourceRef) {
+		// File was likely reverted back to clean (or deleted); refresh index once in background.
+		a.onWatchEvent(a.runCtx, watch.Event{FullRefresh: true})
 	}
 	a.pushSessionState()
 }
@@ -1242,19 +1294,46 @@ func (a *App) onWatchEvent(ctx context.Context, ev watch.Event) {
 		return
 	}
 
-	// Incremental update: only re-diff the specific changed files that are in this review.
+	// Incremental update: only re-diff the specific changed files that are in this review,
+	// while probing any non-indexed paths asynchronously so git never stalls the UI thread.
 	var matched []int
+	var unmatched []string
 	for _, p := range ev.Paths {
 		if idx, ok := a.pathIndex[p]; ok {
 			matched = append(matched, idx)
+		} else if p != "" {
+			unmatched = append(unmatched, p)
 		}
 	}
+	if len(unmatched) > 0 && a.screen != nil {
+		gen := a.generation
+		opts := a.opts
+		screen := a.screen
+		probePaths := append([]string(nil), unmatched...)
+		a.wg.Add(1)
+		go func() {
+			defer a.wg.Done()
+			stats, err := git.RefreshEntriesStats(ctx, opts, probePaths)
+			dirty := err == nil && len(stats) > 0
+			if !dirty && ctx.Err() == nil {
+				dirty = git.HasUntrackedPaths(ctx, opts, probePaths)
+			}
+			if !dirty || ctx.Err() != nil || screen == nil {
+				return
+			}
+			entries, ierr := git.LoadIndex(ctx, opts)
+			if ctx.Err() != nil {
+				return
+			}
+			_ = screen.PostEvent(&indexRefreshedEvent{
+				when:    time.Now(),
+				gen:     gen,
+				entries: entries,
+				err:     ierr,
+			})
+		}()
+	}
 	if len(matched) == 0 {
-		// Could be a brand-new modified file not yet in index; do a quick targeted check.
-		stats, err := git.RefreshEntriesStats(ctx, a.opts, ev.Paths)
-		if err == nil && len(stats) > 0 {
-			a.onWatchEvent(ctx, watch.Event{FullRefresh: true})
-		}
 		return
 	}
 
@@ -1264,6 +1343,7 @@ func (a *App) onWatchEvent(ctx context.Context, ev watch.Event) {
 	queued := 0
 	for _, idx := range matched {
 		slot := &a.slots[idx]
+		slot.watchReload = true
 		delete(a.pngCache, slot.entry.Path)
 		if a.inFlight[idx] {
 			a.dirtyInFlight[idx] = true
@@ -1365,10 +1445,13 @@ type idxRange struct {
 }
 
 func (a *App) visibleFileRange(padding int) idxRange {
+	return a.visibleFileRangeForBody(a.bodyH(), padding)
+}
+
+func (a *App) visibleFileRangeForBody(bodyH, padding int) idxRange {
 	if len(a.slots) == 0 {
 		return idxRange{0, -1}
 	}
-	bodyH := a.bodyH()
 	streamY := a.scrollY - a.streamCommitHeaderHeight()
 	if streamY < 0 {
 		streamY = 0
@@ -1500,31 +1583,260 @@ func (a *App) maxDiffScroll(bodyH int) int {
 	return maxScroll
 }
 
-func (a *App) maxScrollX() int {
-	if a.opts.Wrap {
+func (a *App) effectiveDiffPaneWidth(bodyH int) int {
+	if a.width <= 0 {
 		return 0
 	}
-	longest := 0
-	for _, r := range a.codeRows {
-		if lw := textDisplayWidth(r.text); lw > longest {
-			longest = lw
+	_, _, _, diffW := a.sidebarBounds(a.width)
+	paneW := diffW
+	if a.maxDiffScroll(bodyH) > 0 && diffW > 20 {
+		paneW = diffW - 1
+	}
+	return paneW
+}
+
+func (a *App) visGutterSig(paneW int) int {
+	sig := a.unifiedGutterWidth(paneW)<<8 | (a.opts.TabWidth&0x3f)<<2
+	if a.opts.RenderMarkdown {
+		sig |= 2
+	}
+	if a.opts.LineNumbers {
+		sig |= 1
+	}
+	return sig
+}
+
+func (a *App) slotMaxScrollX(slot *fileSlot, paneW int, split bool) int {
+	if slot == nil || slot.collapsed || slot.diff == nil || !slot.diff.Loaded {
+		return 0
+	}
+	tabW := a.tabWidthForFile(slotHLPath(slot))
+	delW, addW, ctxW, maxOldNum, maxNewNum := slot.lineWidths(tabW)
+	if paneW <= 0 {
+		longest := max(delW, max(addW, ctxW))
+		if longest <= 4 {
+			return 0
+		}
+		return longest - 4
+	}
+	if !splitForFile(slot, split, a.layout.smart) {
+		codeW := a.unifiedCodeWidth(paneW, maxOldNum, maxNewNum)
+		if codeW <= 0 {
+			return 0
+		}
+		longest := max(delW, max(addW, ctxW))
+		if longest <= codeW {
+			return 0
+		}
+		return longest - codeW
+	}
+	half := (paneW - 1) / 2
+	rightW := paneW - half - 1
+	leftCodeW := a.splitSideCodeWidth(half, maxOldNum, true)
+	rightCodeW := a.splitSideCodeWidth(rightW, maxNewNum, false)
+	mx := 0
+	if leftCodeW > 0 {
+		if ov := max(delW, ctxW) - leftCodeW; ov > mx {
+			mx = ov
 		}
 	}
-	if fi := a.activeFileIdx(); fi >= 0 && fi < len(a.slots) {
-		if d := a.slots[fi].diff; d != nil && d.Loaded {
-			for hi := range d.Hunks {
-				for _, ln := range d.Hunks[hi].Lines {
-					if lw := textDisplayWidth(ln.Text); lw > longest {
-						longest = lw
+	if rightCodeW > 0 {
+		if ov := max(addW, ctxW) - rightCodeW; ov > mx {
+			mx = ov
+		}
+	}
+	return mx
+}
+
+func (a *App) computeStreamWindowMaxScrollX(paneW, bodyH int, split bool) int {
+	if len(a.slots) == 0 || bodyH <= 0 || paneW <= 0 {
+		return 0
+	}
+	drawn := 0
+	hdrH := a.streamCommitHeaderHeight()
+	if hdrH > 0 && a.commitMeta != nil && a.scrollY < hdrH {
+		drawn = min(bodyH, hdrH-a.scrollY)
+	}
+	streamRowIdx := a.scrollY - hdrH
+	if streamRowIdx < 0 {
+		streamRowIdx = 0
+	}
+	mx := 0
+	for drawn < bodyH && streamRowIdx < a.layout.totalRows {
+		fileIdx, localRow := a.layout.locate(streamRowIdx)
+		slot := &a.slots[fileIdx]
+		fileSplit := splitForFile(slot, split, a.layout.smart)
+		sr := resolveStreamRow(slot, fileIdx, localRow, fileSplit, a.opts.HunkHeaders, a.layout.fileGap, a.layout.hunkGap)
+		switch sr.kind {
+		case rowUnifiedLine:
+			if slot.diff != nil && sr.hunkIdx < len(slot.diff.Hunks) && sr.lineIdx < len(slot.diff.Hunks[sr.hunkIdx].Lines) {
+				ln := slot.diff.Hunks[sr.hunkIdx].Lines[sr.lineIdx]
+				tabW := a.tabWidthForFile(slotHLPath(slot))
+				if codeW := a.unifiedCodeWidth(paneW, ln.OldNum, ln.NewNum); codeW > 0 {
+					if ov := codeDisplayWidth(ln.Text, tabW) - codeW; ov > mx {
+						mx = ov
 					}
 				}
 			}
+		case rowSplitLine:
+			if slot.diff != nil && sr.hunkIdx < len(slot.diff.Hunks) && sr.lineIdx < len(slot.diff.Hunks[sr.hunkIdx].SplitRows) {
+				row := slot.diff.Hunks[sr.hunkIdx].SplitRows[sr.lineIdx]
+				tabW := a.tabWidthForFile(slotHLPath(slot))
+				half := (paneW - 1) / 2
+				rightW := paneW - half - 1
+				if row.HasOld {
+					if leftW := a.splitSideCodeWidth(half, row.OldNum, true); leftW > 0 {
+						if ov := codeDisplayWidth(row.OldText, tabW) - leftW; ov > mx {
+							mx = ov
+						}
+					}
+				}
+				if row.HasNew {
+					if rightCW := a.splitSideCodeWidth(rightW, row.NewNum, false); rightCW > 0 {
+						if ov := codeDisplayWidth(row.NewText, tabW) - rightCW; ov > mx {
+							mx = ov
+						}
+					}
+				}
+			}
+		case rowExpandedContext:
+			tabW := a.tabWidthForFile(slotHLPath(slot))
+			lw := codeDisplayWidth(sr.message, tabW)
+			if fileSplit {
+				half := (paneW - 1) / 2
+				rightW := paneW - half - 1
+				if leftW := a.splitSideCodeWidth(half, sr.oldLineIdx, true); leftW > 0 {
+					if ov := lw - leftW; ov > mx {
+						mx = ov
+					}
+				}
+				if rightCW := a.splitSideCodeWidth(rightW, sr.lineIdx, false); rightCW > 0 {
+					if ov := lw - rightCW; ov > mx {
+						mx = ov
+					}
+				}
+			} else if codeW := a.unifiedCodeWidth(paneW, sr.oldLineIdx, sr.lineIdx); codeW > 0 {
+				if ov := lw - codeW; ov > mx {
+					mx = ov
+				}
+			}
 		}
+		drawn++
+		streamRowIdx++
 	}
-	if longest <= 4 {
+	return mx
+}
+
+func (a *App) visibleMaxScrollX(bodyH int) int {
+	if a.opts.Wrap {
 		return 0
 	}
-	return longest - 4
+	paneW := a.effectiveDiffPaneWidth(bodyH)
+	split := a.useSplit(paneW)
+	gSig := a.visGutterSig(paneW)
+	if a.lastVisRendered && a.lastVisPaneW == paneW && a.lastVisSplit == split &&
+		a.lastVisScrollY == a.scrollY && a.lastVisLayoutSeq == a.layout.seq &&
+		a.lastVisGutterSig == gSig {
+		return a.lastVisMaxScrollX
+	}
+	return a.computeStreamWindowMaxScrollX(paneW, bodyH, split)
+}
+
+func (a *App) maxScrollX() int {
+	return a.maxScrollXForBody(a.bodyH())
+}
+
+func (a *App) maxScrollXForBody(bodyH int) int {
+	if a.opts.Wrap {
+		return 0
+	}
+	paneW := a.effectiveDiffPaneWidth(bodyH)
+	split := a.useSplit(paneW)
+	gSig := a.visGutterSig(paneW)
+	mx := 0
+	if a.lastVisRendered && a.lastVisPaneW == paneW && a.lastVisSplit == split &&
+		a.lastVisLayoutSeq == a.layout.seq && a.lastVisGutterSig == gSig {
+		if a.lastVisMaxScrollX > mx {
+			mx = a.lastVisMaxScrollX
+		}
+	}
+	for _, r := range a.codeRows {
+		if !r.scrollable {
+			continue
+		}
+		rowW := r.endX - r.startX
+		if rowW <= 0 || (a.lastVisPaneW > 0 && a.lastVisPaneW != paneW) ||
+			(a.lastVisRendered && (a.lastVisSplit != split || a.lastVisGutterSig != gSig)) {
+			continue
+		}
+		if ov := codeDisplayWidth(r.text, a.tabWidthForFile(r.filePath)) - rowW; ov > mx {
+			mx = ov
+		}
+	}
+	vis := a.visibleFileRangeForBody(bodyH, 0)
+	for fi := vis.start; fi <= vis.end && fi < len(a.slots); fi++ {
+		if fi < 0 {
+			continue
+		}
+		if smx := a.slotMaxScrollX(&a.slots[fi], paneW, split); smx > mx {
+			mx = smx
+		}
+	}
+	if fi := a.activeFileIdx(); fi >= 0 && fi < len(a.slots) && (fi < vis.start || fi > vis.end) {
+		if smx := a.slotMaxScrollX(&a.slots[fi], paneW, split); smx > mx {
+			mx = smx
+		}
+	}
+	return mx
+}
+
+func (a *App) canClampScrollX(bodyH int) bool {
+	if a.opts.Wrap {
+		return true
+	}
+	if a.width <= 0 || (!a.hasRenderedDiff && len(a.codeRows) == 0) {
+		return false
+	}
+	if len(a.slots) == 0 {
+		return !a.commitsLoading && !a.commitResolving && a.commitLoadCancel == nil
+	}
+	vis := a.visibleFileRangeForBody(bodyH, 0)
+	hasLoaded := false
+	for fi := vis.start; fi <= vis.end && fi < len(a.slots); fi++ {
+		if fi < 0 {
+			continue
+		}
+		s := &a.slots[fi]
+		if s.collapsed || s.entry.Binary {
+			continue
+		}
+		if s.diff == nil || !s.diff.Loaded {
+			return false
+		}
+		hasLoaded = true
+	}
+	return hasLoaded || len(a.codeRows) > 0
+}
+
+func (a *App) scrollHoriz(delta, bodyH int) {
+	if a.opts.Wrap || delta == 0 {
+		return
+	}
+	if delta < 0 {
+		a.scrollX += delta
+		if a.scrollX < 0 {
+			a.scrollX = 0
+		}
+		return
+	}
+	visMax := a.visibleMaxScrollX(bodyH)
+	if a.scrollX >= visMax {
+		return
+	}
+	a.scrollX += delta
+	if a.scrollX > visMax {
+		a.scrollX = visMax
+	}
 }
 
 func (a *App) clampScroll(bodyH int) {
@@ -1538,8 +1850,8 @@ func (a *App) clampScroll(bodyH int) {
 	if a.scrollX < 0 {
 		a.scrollX = 0
 	}
-	if a.scrollX > 0 && len(a.codeRows) > 0 {
-		if mx := a.maxScrollX(); a.scrollX > mx {
+	if a.scrollX > 0 && a.canClampScrollX(bodyH) {
+		if mx := a.maxScrollXForBody(bodyH); a.scrollX > mx {
 			a.scrollX = mx
 		}
 	}
@@ -2066,13 +2378,9 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 	case tcell.KeyDown:
 		a.stepVertical(1, ev.Modifiers()&tcell.ModShift != 0)
 	case tcell.KeyLeft:
-		if !a.opts.Wrap {
-			a.scrollX -= 4
-		}
+		a.scrollHoriz(-4, bodyH)
 	case tcell.KeyRight:
-		if !a.opts.Wrap {
-			a.scrollX += 4
-		}
+		a.scrollHoriz(4, bodyH)
 	case tcell.KeyPgUp:
 		if a.focusSidebar {
 			a.stepFocusedSidebar(-a.sidebarPageStep(), ev.Modifiers()&tcell.ModShift != 0)
@@ -2210,15 +2518,9 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 				return false
 			}
 		case 'h':
-			if !a.opts.Wrap {
-				a.scrollX -= 4
-				a.clampScroll(bodyH)
-			}
+			a.scrollHoriz(-4, bodyH)
 		case 'l':
-			if !a.opts.Wrap {
-				a.scrollX += 4
-				a.clampScroll(bodyH)
-			}
+			a.scrollHoriz(4, bodyH)
 		case '1':
 			a.setMode(changeset.ModeUnified)
 		case '2':
@@ -2377,10 +2679,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	sidebarX, _, diffX, diffW := a.sidebarBounds(a.width)
 	inSidebar := sw > 0 && mx >= sidebarX && mx < sidebarX+sw
 	sbX := diffX + diffW - 1
-	wheel := a.opts.WheelScrollLines
-	if wheel <= 0 {
-		wheel = 3
-	}
+	wheel := a.wheelStepLines()
 
 	if a.showHelp {
 		if btns&tcell.Button1 != 0 {
@@ -2530,10 +2829,17 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			a.scrollCommitsBy(-1)
 			return
 		}
+		if !inSidebar && !a.allowWheelAxis(wheelAxisVertical, true) {
+			return
+		}
 		if !inSidebar && my >= a.diffTopY() && my < a.diffTopY()+a.bodyH() {
 			a.focusSidebar = false
 		}
-		a.scrollByWheel(-wheel, inSidebar)
+		if a.useDirectWheel() {
+			a.scrollDirectByWheel(-wheel, inSidebar)
+		} else {
+			a.scrollByWheel(-wheel, inSidebar)
+		}
 		return
 	}
 	if btns&tcell.WheelDown != 0 {
@@ -2548,27 +2854,48 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			a.scrollCommitsBy(1)
 			return
 		}
+		if !inSidebar && !a.allowWheelAxis(wheelAxisVertical, true) {
+			return
+		}
 		if !inSidebar && my >= a.diffTopY() && my < a.diffTopY()+a.bodyH() {
 			a.focusSidebar = false
 		}
-		a.scrollByWheel(wheel, inSidebar)
+		if a.useDirectWheel() {
+			a.scrollDirectByWheel(wheel, inSidebar)
+		} else {
+			a.scrollByWheel(wheel, inSidebar)
+		}
 		return
 	}
 	if btns&tcell.Button1 != 0 {
 		a.stopMomentum()
+		a.resetWheelAxisLock()
 	}
 	if btns&tcell.WheelLeft != 0 {
-		if !a.opts.Wrap {
-			a.scrollX -= 4
-			if a.scrollX < 0 {
-				a.scrollX = 0
+		if inSidebar {
+			return
+		}
+		bodyH := a.bodyH()
+		canLeft := !a.opts.Wrap && a.scrollX > 0
+		if a.allowWheelAxis(wheelAxisHorizontal, canLeft) {
+			if my >= a.diffTopY() && my < a.diffTopY()+bodyH {
+				a.focusSidebar = false
 			}
+			a.scrollHoriz(-a.horizWheelStepCols(), bodyH)
 		}
 		return
 	}
 	if btns&tcell.WheelRight != 0 {
-		if !a.opts.Wrap {
-			a.scrollX += 4
+		if inSidebar {
+			return
+		}
+		bodyH := a.bodyH()
+		canRight := !a.opts.Wrap && a.scrollX < a.visibleMaxScrollX(bodyH)
+		if a.allowWheelAxis(wheelAxisHorizontal, canRight) {
+			if my >= a.diffTopY() && my < a.diffTopY()+bodyH {
+				a.focusSidebar = false
+			}
+			a.scrollHoriz(a.horizWheelStepCols(), bodyH)
 		}
 		return
 	}

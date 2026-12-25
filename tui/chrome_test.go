@@ -1198,7 +1198,7 @@ func TestHorizontalScrollLeftRight(t *testing.T) {
 	app.screen = sim
 	app.width, app.height = 80, 14
 
-	longLine := "ABCDEFGHIJ_0123456789_KLMNOPQRST_0123456789_UVWXYZ_END_OF_LONG_LINE"
+	longLine := "ABCDEFGHIJ_0123456789_KLMNOPQRST_0123456789_UVWXYZ_0123456789_END_OF_VERY_LONG_LINE"
 	patch := []byte("diff --git a/long.go b/long.go\n--- a/long.go\n+++ b/long.go\n@@ -1,1 +1,1 @@\n+" + longLine + "\n")
 	e := changeset.FileEntry{Index: 0, Path: "long.go", Status: changeset.StatusModified, Added: 1}
 	app.applyEntries([]changeset.FileEntry{e})
@@ -1233,9 +1233,10 @@ func TestHorizontalScrollLeftRight(t *testing.T) {
 	}
 
 	// Horizontal wheel/trackpad swipe also scrolls scrollX when wrap is off.
+	wantStep := app.horizWheelStepCols()
 	app.handleMouse(tcell.NewEventMouse(40, 8, tcell.WheelRight, tcell.ModNone))
-	if app.scrollX != 4 {
-		t.Fatalf("expected WheelRight to set scrollX=4, got %d", app.scrollX)
+	if app.scrollX != wantStep {
+		t.Fatalf("expected WheelRight to set scrollX=%d, got %d", wantStep, app.scrollX)
 	}
 	app.handleMouse(tcell.NewEventMouse(40, 8, tcell.WheelLeft, tcell.ModNone))
 	if app.scrollX != 0 {
@@ -1489,12 +1490,13 @@ func TestSidebarWheelScrollImmediate(t *testing.T) {
 
 	// Wheel down over the sidebar (focusSidebar is false!) must scroll sidebarScroll immediately
 	// and must NOT snap back to activeFile=0 on render().
+	wantStep := app.wheelStepLines()
 	app.handleMouse(tcell.NewEventMouse(5, 10, tcell.WheelDown, tcell.ModNone))
-	if app.sidebarScroll != 3 {
-		t.Fatalf("expected first wheel down to set sidebarScroll=3, got %d", app.sidebarScroll)
+	if app.sidebarScroll != wantStep {
+		t.Fatalf("expected first wheel down to set sidebarScroll=%d, got %d", wantStep, app.sidebarScroll)
 	}
 	app.render()
-	if app.sidebarScroll != 3 {
+	if app.sidebarScroll != wantStep {
 		t.Fatalf("expected render() not to snap sidebarScroll back to active file, got %d", app.sidebarScroll)
 	}
 }

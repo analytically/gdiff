@@ -14,17 +14,19 @@ import (
 
 // Watcher monitors working-tree directories of changed files plus .git HEAD/index.
 type Watcher struct {
-	repoDir  string
-	gitDir   string
-	debounce time.Duration
+	repoDir     string
+	gitDir      string
+	debounce    time.Duration
+	maxDebounce time.Duration
 }
 
 // New creates a Watcher for repoDir and its gitDir.
 func New(repoDir, gitDir string) *Watcher {
 	return &Watcher{
-		repoDir:  repoDir,
-		gitDir:   gitDir,
-		debounce: 80 * time.Millisecond,
+		repoDir:     repoDir,
+		gitDir:      gitDir,
+		debounce:    80 * time.Millisecond,
+		maxDebounce: 500 * time.Millisecond,
 	}
 }
 
@@ -87,10 +89,26 @@ func (w *Watcher) Run(ctx context.Context, initialPaths []string, out chan<- Eve
 	full := false
 	var timer *time.Timer
 	var timerCh <-chan time.Time
+	var maxWaitEnd time.Time
+	maxDeb := w.maxDebounce
+	if maxDeb <= 0 {
+		maxDeb = 500 * time.Millisecond
+	}
 
 	schedule := func() {
+		now := time.Now()
+		if maxWaitEnd.IsZero() {
+			maxWaitEnd = now.Add(maxDeb)
+		}
+		wait := w.debounce
+		if rem := time.Until(maxWaitEnd); rem < wait {
+			if rem < 0 {
+				rem = 0
+			}
+			wait = rem
+		}
 		if timer == nil {
-			timer = time.NewTimer(w.debounce)
+			timer = time.NewTimer(wait)
 			timerCh = timer.C
 		} else {
 			if !timer.Stop() {
@@ -99,7 +117,7 @@ func (w *Watcher) Run(ctx context.Context, initialPaths []string, out chan<- Eve
 				default:
 				}
 			}
-			timer.Reset(w.debounce)
+			timer.Reset(wait)
 			timerCh = timer.C
 		}
 	}
@@ -152,6 +170,7 @@ func (w *Watcher) Run(ctx context.Context, initialPaths []string, out chan<- Eve
 
 		case <-timerCh:
 			timerCh = nil
+			maxWaitEnd = time.Time{}
 			ev := Event{FullRefresh: full}
 			if !full {
 				ev.Paths = make([]string, 0, len(pending))

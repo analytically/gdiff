@@ -1580,11 +1580,12 @@ func (a *App) handleAgentResponseMouse(ev *tcell.EventMouse) bool {
 			return false
 		}
 		maxS := a.maxAgentRespOverlayScroll()
+		step := a.wheelStepLines()
 		if btns&tcell.WheelUp != 0 {
-			a.agentRespScroll = max(0, a.agentRespScroll-3)
+			a.agentRespScroll = max(0, a.agentRespScroll-step)
 			a.agentRespAutoFollow = false
 		} else {
-			a.agentRespScroll = min(maxS, a.agentRespScroll+3)
+			a.agentRespScroll = min(maxS, a.agentRespScroll+step)
 			a.agentRespAutoFollow = a.agentRespScroll >= maxS
 		}
 		return true

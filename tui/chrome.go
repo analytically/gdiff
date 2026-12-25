@@ -707,7 +707,7 @@ func (a *App) drawMenuBar(w int) {
 		}
 		commitW := 0
 		if a.commitShort != "" && w-x-sumW > len(a.commitShort)+12 {
-			commitW = len(a.commitShort) + 2 // "<short> ⧉"
+			commitW = len(a.commitShort) + 3 // "<short> ⧉ " (⧉ renders 2 cells wide in symbol fallback fonts)
 			if label != "" {
 				commitW += 2
 			}
@@ -731,6 +731,7 @@ func (a *App) drawMenuBar(w int) {
 			copyStart := x
 			x = drawText(a.screen, x, 0, w-1-sumW, "⧉", st.Foreground(a.theme.Muted))
 			a.commitCopyHit = [2]int{copyStart - 1, x + 1}
+			x++ // reserve trailing cell for wide ⧉ glyph rendering
 		}
 		a.marqueeGap = [2]int{}
 		a.mu.Lock()

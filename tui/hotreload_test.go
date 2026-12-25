@@ -18,6 +18,9 @@ func TestHotReloadStateRoundTripAndCleanup(t *testing.T) {
 	if got := cleanExecutablePath("/usr/local/bin/gdiff"); got != "/usr/local/bin/gdiff" {
 		t.Fatalf("cleanExecutablePath unchanged got %q", got)
 	}
+	if exe := resolveExecutablePath(); exe == "" || !filepath.IsAbs(exe) {
+		t.Fatalf("expected absolute executable path from resolveExecutablePath, got %q", exe)
+	}
 
 	app := New(changeset.Options{Source: changeset.SourceWorkingTree})
 	app.showCommitsSidebar = true

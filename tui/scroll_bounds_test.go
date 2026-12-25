@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/analytically/gdiff/core/changeset"
@@ -103,8 +104,8 @@ func TestScrollBoundsAndClamps(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		app.handleKey(context.Background(), tcell.NewEventKey(tcell.KeyRune, 'l', tcell.ModNone))
 	}
-	if app.scrollX > 40 {
-		t.Fatalf("expected scrollX clamped on short lines, got %d", app.scrollX)
+	if app.scrollX != 0 {
+		t.Fatalf("expected scrollX=0 when all code fits in window, got %d", app.scrollX)
 	}
 
 	// 4. scrollbarMetricsWithMax honors explicit maxScroll.
@@ -167,15 +168,119 @@ func TestScrollBoundsPass2(t *testing.T) {
 		t.Fatalf("expected jumpSearch to stop momentum, got vel=%v target=%v scrollY=%d", app.scrollVel, app.scrollTarget, app.scrollY)
 	}
 
-	// 3. peekScrollX clamps against longest line in peekLines.
+	// 3. peekScrollX stays 0 when all lines fit in peek box, and clamps to exact overflow when wider.
 	app.peekOpen = true
 	app.peekLines = []string{"short line"}
 	app.peekScrollX = 0
 	for i := 0; i < 40; i++ {
 		app.handlePeekKey(tcell.NewEventKey(tcell.KeyRune, 'l', tcell.ModNone))
 	}
-	if app.peekScrollX > 10 {
-		t.Fatalf("expected peekScrollX clamped on short line, got %d", app.peekScrollX)
+	if app.peekScrollX != 0 {
+		t.Fatalf("expected peekScrollX=0 when all lines fit in peek window, got %d", app.peekScrollX)
+	}
+	app.handlePeekMouse(50, 10, tcell.WheelRight)
+	if app.peekScrollX != 0 {
+		t.Fatalf("expected WheelRight in peek to keep peekScrollX=0 when lines fit, got %d", app.peekScrollX)
+	}
+	widePeek := strings.Repeat("X", app.peekCodeWidth()+9)
+	app.peekLines = []string{widePeek}
+	for i := 0; i < 10; i++ {
+		app.handlePeekKey(tcell.NewEventKey(tcell.KeyRight, 0, tcell.ModNone))
+	}
+	if app.peekScrollX != 9 {
+		t.Fatalf("expected peekScrollX clamped to exact overflow 9, got %d", app.peekScrollX)
+	}
+}
+
+func TestHorizontalScrollDisabledWhenCodeFitsWindow(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(80, 14)
+
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: false,
+		LineNumbers: true,
+		HunkHeaders: true,
+		TabWidth:    4,
+		Theme:       "github-dark-default",
+	})
+	app.screen = sim
+	app.width, app.height = 80, 14
+	ctx := context.Background()
+
+	// Unified gutter on 80-col screen without scrollbar: 10 (line nums) + 2 ("+ ") = 12 -> codeW = 68.
+	// Exact-fit 68-col line (including leading tab = 4 cols + 64 chars = 68 cols) must NOT scroll right.
+	exactFit := "\t" + strings.Repeat("A", 64)
+	patch := []byte("diff --git a/fit.go b/fit.go\n--- a/fit.go\n+++ b/fit.go\n@@ -1,1 +1,1 @@\n+" + exactFit + "\n")
+	e := changeset.FileEntry{Index: 0, Path: "fit.go", Status: changeset.StatusModified, Added: 1}
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, diff.ParseSingleFile(patch, e))
+	app.render()
+
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyRight, 0, tcell.ModNone))
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyRune, 'l', tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(40, 5, tcell.WheelRight, tcell.ModNone))
+	if app.scrollX != 0 {
+		t.Fatalf("expected scrollX=0 when 68-col tab-expanded line fits in 68-col viewport, got %d", app.scrollX)
+	}
+
+	// Switch to Split mode on the same 80-col window: each half is 39 cols (codeW = 39 - 7 = 32),
+	// so the 68-col line overflows by 36 cols and CAN scroll right; switching back to Unified clamps to 0.
+	app.setMode(changeset.ModeSplit)
+	app.render()
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyRight, 0, tcell.ModNone))
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyRight, 0, tcell.ModNone))
+	if app.scrollX != 8 {
+		t.Fatalf("expected split mode overflow to allow scrollX=8, got %d", app.scrollX)
+	}
+	app.setMode(changeset.ModeUnified)
+	app.render()
+	if app.scrollX != 0 {
+		t.Fatalf("expected switching back to unified where line fits to clamp scrollX=0, got %d", app.scrollX)
+	}
+
+	// Off-screen wide line far below must not allow scrolling right while all visible lines fit;
+	// scrolling down to reveal the wide line enables scrolling right up to its exact overflow,
+	// and widening the terminal window clamps scrollX back to 0.
+	var sb strings.Builder
+	sb.WriteString("diff --git a/mixed.go b/mixed.go\n--- a/mixed.go\n+++ b/mixed.go\n@@ -1,1 +1,30 @@\n")
+	for i := 1; i <= 29; i++ {
+		fmt.Fprintf(&sb, "+short line %d\n", i)
+	}
+	// With 30 lines, vertical scrollbar takes 1 col -> paneW = 79, codeW = 67; 73-col line overflows by 6.
+	sb.WriteString("+" + strings.Repeat("W", 73) + "\n")
+	eMixed := changeset.FileEntry{Index: 0, Path: "mixed.go", Status: changeset.StatusModified, Added: 30}
+	app.applyEntries([]changeset.FileEntry{eMixed})
+	app.onPatchLoaded(0, diff.ParseSingleFile([]byte(sb.String()), eMixed))
+	app.scrollY = 0
+	app.render()
+
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyRight, 0, tcell.ModNone))
+	app.handleMouse(tcell.NewEventMouse(40, 5, tcell.WheelRight, tcell.ModNone))
+	if app.scrollX != 0 {
+		t.Fatalf("expected scrollX=0 at top where all visible lines fit, got %d", app.scrollX)
+	}
+
+	// Scroll to bottom so the 73-col line is visible; scroll-right caps cleanly at 73 - 67 = 6.
+	app.scrollY = app.maxDiffScroll(app.bodyH())
+	app.render()
+	for i := 0; i < 10; i++ {
+		app.handleMouse(tcell.NewEventMouse(40, 5, tcell.WheelRight, tcell.ModNone))
+	}
+	if app.scrollX != 6 {
+		t.Fatalf("expected WheelRight to cap at exact overflow 6, got %d", app.scrollX)
+	}
+
+	// Widening terminal so 73-col line fits immediately clamps scrollX back to 0 on render.
+	sim.SetSize(120, 14)
+	app.width = 120
+	app.render()
+	if app.scrollX != 0 {
+		t.Fatalf("expected widening terminal so all lines fit to clamp scrollX=0, got %d", app.scrollX)
 	}
 }
 

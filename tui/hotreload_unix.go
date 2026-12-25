@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"errors"
 	"os"
 	"os/signal"
 	"syscall"
@@ -49,15 +50,21 @@ func notifyHotReloadSignal() (<-chan os.Signal, func()) {
 	return ch, func() { signal.Stop(ch) }
 }
 
-func execHotReload(statePath string) error {
-	exe, err := os.Executable()
-	if err != nil {
+func execHotReload(cachedBinPath, statePath string) error {
+	binPath := cleanExecutablePath(cachedBinPath)
+	if binPath == "" {
+		binPath = resolveExecutablePath()
+	} else if _, err := os.Stat(binPath); err != nil {
+		if resolved := resolveExecutablePath(); resolved != "" {
+			binPath = resolved
+		}
+	}
+	if binPath == "" {
 		if statePath != "" {
 			_ = os.Remove(statePath)
 		}
-		return err
+		return errors.New("hot reload: unable to resolve executable path")
 	}
-	binPath := cleanExecutablePath(exe)
 	args := make([]string, len(os.Args))
 	copy(args, os.Args)
 	if len(args) > 0 {
@@ -66,7 +73,16 @@ func execHotReload(statePath string) error {
 		args = []string{binPath}
 	}
 	env := envWithReloadState(os.Environ(), statePath)
-	err = syscall.Exec(binPath, args, env)
+	var err error
+	for attempt := range 6 {
+		err = syscall.Exec(binPath, args, env)
+		if !errors.Is(err, syscall.ETXTBSY) && !errors.Is(err, syscall.ENOENT) {
+			break
+		}
+		if attempt < 5 {
+			time.Sleep(40 * time.Millisecond)
+		}
+	}
 	if statePath != "" {
 		_ = os.Remove(statePath)
 	}

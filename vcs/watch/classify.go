@@ -15,17 +15,23 @@ func classifyPath(repoDir, gitDir, rawPath string) (rel string, full bool, ok bo
 		return "", false, false
 	}
 	clean := filepath.Clean(rawPath)
+	base := filepath.Base(clean)
+	if base == ".DS_Store" {
+		return "", false, false
+	}
 	sep := string(filepath.Separator)
 
 	if gitDir != "" {
 		cleanGit := filepath.Clean(gitDir)
 		if clean == cleanGit || strings.HasPrefix(clean, cleanGit+sep) {
-			base := filepath.Base(clean)
 			if strings.HasSuffix(base, ".lock") {
 				return "", false, false
 			}
-			if base == "HEAD" || base == "index" || base == "packed-refs" ||
-				strings.Contains(clean, sep+"refs"+sep) {
+			switch base {
+			case "HEAD", "index", "packed-refs", "ORIG_HEAD", "MERGE_HEAD", "REBASE_HEAD", "CHERRY_PICK_HEAD":
+				return "", true, true
+			}
+			if strings.Contains(clean, sep+"refs"+sep) {
 				return "", true, true
 			}
 			return "", false, false

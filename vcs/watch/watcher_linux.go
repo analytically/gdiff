@@ -29,17 +29,19 @@ const linuxWatchMask = unix.IN_CLOSE_WRITE |
 // Watcher monitors working-tree directories of changed files plus .git metadata
 // using Linux inotify + epoll + eventfd for zero-polling wakeups and minimal kernel traffic.
 type Watcher struct {
-	repoDir  string
-	gitDir   string
-	debounce time.Duration
+	repoDir     string
+	gitDir      string
+	debounce    time.Duration
+	maxDebounce time.Duration
 }
 
 // New creates a Watcher for repoDir and its gitDir.
 func New(repoDir, gitDir string) *Watcher {
 	return &Watcher{
-		repoDir:  repoDir,
-		gitDir:   gitDir,
-		debounce: 80 * time.Millisecond,
+		repoDir:     repoDir,
+		gitDir:      gitDir,
+		debounce:    80 * time.Millisecond,
+		maxDebounce: 500 * time.Millisecond,
 	}
 }
 
@@ -176,11 +178,14 @@ func (w *Watcher) Run(ctx context.Context, initialPaths []string, out chan<- Eve
 		deadline   time.Time
 		maxWaitEnd time.Time
 	)
-	const maxDebounce = 500 * time.Millisecond
+	maxDeb := w.maxDebounce
+	if maxDeb <= 0 {
+		maxDeb = 500 * time.Millisecond
+	}
 	schedule := func() {
 		now := time.Now()
 		if maxWaitEnd.IsZero() {
-			maxWaitEnd = now.Add(maxDebounce)
+			maxWaitEnd = now.Add(maxDeb)
 		}
 		d := now.Add(w.debounce)
 		if d.After(maxWaitEnd) {

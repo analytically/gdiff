@@ -23,15 +23,16 @@ const (
 // screen row so mouse-drag selection extracts clean code without line numbers,
 // signs, or blame gutters — and stays locked to one side in split view.
 type renderedCodeRow struct {
-	y        int
-	startX   int
-	endX     int
-	side     byte
-	filePath string
-	lineNum  int
-	text     string
-	scroll   int // horizontal scrollX applied to this row
-	kind     changeset.LineKind
+	y          int
+	startX     int
+	endX       int
+	side       byte
+	filePath   string
+	lineNum    int
+	text       string
+	scroll     int // horizontal scrollX applied to this row
+	kind       changeset.LineKind
+	scrollable bool // true for horizontally scrollable diff code rows
 }
 
 type textSelection struct {

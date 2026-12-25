@@ -32,7 +32,7 @@ func notifyHotReloadSignal() (<-chan os.Signal, func()) {
 	return nil, func() {}
 }
 
-func execHotReload(statePath string) error {
+func execHotReload(_, statePath string) error {
 	if statePath != "" {
 		_ = os.Remove(statePath)
 	}

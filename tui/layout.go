@@ -34,17 +34,23 @@ type gapState struct {
 func (g gapState) revealed() int { return len(g.topLines) + len(g.bottomLines) }
 
 type fileSlot struct {
-	entry            changeset.FileEntry
-	rawDiff          *changeset.FileDiff
-	diff             *changeset.FileDiff
-	loading          bool
-	collapsed        bool
-	importsHidden    int
-	wordDiffs        map[uint64]wordPair
-	unifiedWordDiffs map[int]map[int][]changeset.Span
-	mdHunks          map[int]*renderedMDHunk
-	mdHunksTheme     string
-	rowCount         int
+	entry             changeset.FileEntry
+	rawDiff           *changeset.FileDiff
+	diff              *changeset.FileDiff
+	loading           bool
+	watchReload       bool
+	collapsed         bool
+	importsHidden     int
+	wordDiffs         map[uint64]wordPair
+	unifiedWordDiffs  map[int]map[int][]changeset.Span
+	mdHunks           map[int]*renderedMDHunk
+	mdHunksTheme      string
+	mdHunkTableWidths [][][]int
+	mdGapTopWidths    map[int][]int
+	mdGapBotWidths    map[int][]int
+	mdTableDiff       *changeset.FileDiff
+	mdTableGaps       int
+	rowCount          int
 	// Cached hunk start offsets relative to the file's start row.
 	hunkOffsets []int
 	// Expanded collapsed-context gaps keyed by hunk index:
@@ -63,6 +69,85 @@ type fileSlot struct {
 	// Inline agent explanation blocks embedded directly in the diff stream.
 	inlineBlock  inlineAgentBlock
 	inlineBlocks []inlineAgentBlock
+	// Cached max display widths (del/add/context) and max line numbers for O(1) horizontal scroll bounds.
+	widthCacheDiff  *changeset.FileDiff
+	widthCacheHunks int
+	widthCacheGaps  int
+	widthCacheTabW  int
+	maxDelCols      int
+	maxAddCols      int
+	maxCtxCols      int
+	maxOldLineNum   int
+	maxNewLineNum   int
+}
+
+func (s *fileSlot) lineWidths(tabW int) (delW, addW, ctxW, maxOldNum, maxNewNum int) {
+	if s == nil || s.diff == nil || !s.diff.Loaded {
+		return 0, 0, 0, 0, 0
+	}
+	if tabW <= 0 {
+		tabW = 4
+	}
+	gapCount := 0
+	for _, g := range s.expandedGaps {
+		gapCount += g.revealed()
+	}
+	if s.widthCacheDiff == s.diff &&
+		s.widthCacheHunks == len(s.diff.Hunks) &&
+		s.widthCacheGaps == gapCount &&
+		s.widthCacheTabW == tabW {
+		return s.maxDelCols, s.maxAddCols, s.maxCtxCols, s.maxOldLineNum, s.maxNewLineNum
+	}
+	for hi := range s.diff.Hunks {
+		for _, ln := range s.diff.Hunks[hi].Lines {
+			if ln.OldNum > maxOldNum {
+				maxOldNum = ln.OldNum
+			}
+			if ln.NewNum > maxNewNum {
+				maxNewNum = ln.NewNum
+			}
+			lw := codeDisplayWidth(ln.Text, tabW)
+			switch ln.Kind {
+			case changeset.LineDelete:
+				if lw > delW {
+					delW = lw
+				}
+			case changeset.LineAdd:
+				if lw > addW {
+					addW = lw
+				}
+			default:
+				if lw > ctxW {
+					ctxW = lw
+				}
+			}
+		}
+	}
+	for _, g := range s.expandedGaps {
+		for _, txt := range g.topLines {
+			if lw := codeDisplayWidth(txt, tabW); lw > ctxW {
+				ctxW = lw
+			}
+		}
+		for _, txt := range g.bottomLines {
+			if lw := codeDisplayWidth(txt, tabW); lw > ctxW {
+				ctxW = lw
+			}
+		}
+	}
+	if s.totalLines > maxNewNum {
+		maxNewNum = s.totalLines
+	}
+	s.widthCacheDiff = s.diff
+	s.widthCacheHunks = len(s.diff.Hunks)
+	s.widthCacheGaps = gapCount
+	s.widthCacheTabW = tabW
+	s.maxDelCols = delW
+	s.maxAddCols = addW
+	s.maxCtxCols = ctxW
+	s.maxOldLineNum = maxOldNum
+	s.maxNewLineNum = maxNewNum
+	return delW, addW, ctxW, maxOldNum, maxNewNum
 }
 
 type inlineAgentBlock struct {
@@ -125,14 +210,14 @@ func (s *fileSlot) getWordDiff(hunkIdx, rowIdx int, row changeset.SplitRow, hunk
 				newIdx = li
 			}
 		}
-		os, ns := computeMarkdownTableWordDiff(hunkLines, oldIdx, newIdx, row.OldText, row.NewText, pal)
+		os, ns := computeMarkdownTableWordDiffWithWidths(hunkLines, s.hunkMDTableWidths(hunkIdx, hunkLines), oldIdx, newIdx, row.OldText, row.NewText, pal)
 		wp := wordPair{oldSpans: os, newSpans: ns}
 		s.wordDiffs[key] = wp
 		return wp
 	}
 	oldText, newText := row.OldText, row.NewText
 	if mdRendered {
-		rh := buildRenderedMDHunk(changeset.Hunk{Lines: hunkLines}, pal, nil)
+		rh := buildRenderedMDHunkWithWidths(changeset.Hunk{Lines: hunkLines}, s.hunkMDTableWidths(hunkIdx, hunkLines), pal, nil)
 		if m, ok := rh.oldByLine[row.OldNum]; ok && row.OldNum > 0 {
 			oldText = m.text
 		} else {
@@ -155,7 +240,181 @@ func (s *fileSlot) getWordDiff(hunkIdx, rowIdx int, row changeset.SplitRow, hunk
 	return wp
 }
 
+func (s *fileSlot) ensureMDTableWidths() {
+	if s == nil || s.diff == nil {
+		return
+	}
+	gapCount := 0
+	for _, g := range s.expandedGaps {
+		gapCount += g.revealed()
+	}
+	if s.mdTableDiff == s.diff && s.mdTableGaps == gapCount && s.mdHunkTableWidths != nil {
+		return
+	}
+	if s.mdTableDiff == s.diff && s.mdTableGaps != gapCount {
+		s.mdHunks = nil
+		s.wordDiffs = nil
+		s.unifiedWordDiffs = nil
+	}
+	nh := len(s.diff.Hunks)
+	perHunk := make([][][]int, nh)
+	for hi := range nh {
+		perHunk[hi] = tableWidthsForLines(s.diff.Hunks[hi].Lines)
+	}
+	topMap := make(map[int][]int)
+	botMap := make(map[int][]int)
+
+	firstBlockW := func(hw [][]int) []int {
+		if len(hw) == 0 {
+			return nil
+		}
+		return hw[0]
+	}
+	lastBlockW := func(hw [][]int) []int {
+		if len(hw) == 0 {
+			return nil
+		}
+		return hw[len(hw)-1]
+	}
+	setLeadingBlockW := func(hw [][]int, w []int) {
+		for i := 0; i < len(hw) && len(hw[i]) > 0; i++ {
+			hw[i] = w
+		}
+	}
+	setTrailingBlockW := func(hw [][]int, w []int) {
+		for i := len(hw) - 1; i >= 0 && len(hw[i]) > 0; i-- {
+			hw[i] = w
+		}
+	}
+
+	if nh > 0 {
+		if w := firstBlockW(perHunk[0]); len(w) > 0 {
+			if st, ok := s.expandedGaps[0]; ok && len(st.bottomLines) > 0 {
+				k := len(st.bottomLines)
+				for k > 0 && isTableLine(st.bottomLines[k-1]) {
+					k--
+				}
+				if k < len(st.bottomLines) {
+					w = mergeTableWidths(w, computeTableBlockWidths(st.bottomLines[k:]))
+					setLeadingBlockW(perHunk[0], w)
+				}
+			}
+			botMap[0] = w
+		}
+		for g := 1; g < nh; g++ {
+			st := s.expandedGaps[g]
+			if prevW := lastBlockW(perHunk[g-1]); len(prevW) > 0 {
+				topN := 0
+				for topN < len(st.topLines) && isTableLine(st.topLines[topN]) {
+					topN++
+				}
+				if topN > 0 {
+					prevW = mergeTableWidths(prevW, computeTableBlockWidths(st.topLines[:topN]))
+					setTrailingBlockW(perHunk[g-1], prevW)
+				}
+				topMap[g] = prevW
+			}
+			if nextW := firstBlockW(perHunk[g]); len(nextW) > 0 {
+				botStart := len(st.bottomLines)
+				for botStart > 0 && isTableLine(st.bottomLines[botStart-1]) {
+					botStart--
+				}
+				if botStart < len(st.bottomLines) {
+					nextW = mergeTableWidths(nextW, computeTableBlockWidths(st.bottomLines[botStart:]))
+					setLeadingBlockW(perHunk[g], nextW)
+				}
+				botMap[g] = nextW
+			}
+		}
+		isConnectedGap := func(g int) bool {
+			prevW := lastBlockW(perHunk[g-1])
+			nextW := firstBlockW(perHunk[g])
+			if len(prevW) == 0 || len(prevW) != len(nextW) {
+				return false
+			}
+			st := s.expandedGaps[g]
+			for _, ln := range st.topLines {
+				if !isTableLine(ln) {
+					return false
+				}
+			}
+			for _, ln := range st.bottomLines {
+				if !isTableLine(ln) {
+					return false
+				}
+			}
+			return true
+		}
+		for g := 1; g < nh; g++ {
+			if isConnectedGap(g) {
+				m := mergeTableWidths(lastBlockW(perHunk[g-1]), firstBlockW(perHunk[g]))
+				setTrailingBlockW(perHunk[g-1], m)
+				setLeadingBlockW(perHunk[g], m)
+				topMap[g] = m
+				botMap[g] = m
+			}
+		}
+		for g := nh - 1; g >= 1; g-- {
+			if isConnectedGap(g) {
+				m := mergeTableWidths(lastBlockW(perHunk[g-1]), firstBlockW(perHunk[g]))
+				setTrailingBlockW(perHunk[g-1], m)
+				setLeadingBlockW(perHunk[g], m)
+				topMap[g] = m
+				botMap[g] = m
+			}
+		}
+		if w := lastBlockW(perHunk[nh-1]); len(w) > 0 {
+			if st, ok := s.expandedGaps[nh]; ok && len(st.topLines) > 0 {
+				k := 0
+				for k < len(st.topLines) && isTableLine(st.topLines[k]) {
+					k++
+				}
+				if k > 0 {
+					w = mergeTableWidths(w, computeTableBlockWidths(st.topLines[:k]))
+					setTrailingBlockW(perHunk[nh-1], w)
+				}
+			}
+			topMap[nh] = w
+		}
+	}
+
+	s.mdHunkTableWidths = perHunk
+	s.mdGapTopWidths = topMap
+	s.mdGapBotWidths = botMap
+	s.mdTableDiff = s.diff
+	s.mdTableGaps = gapCount
+}
+
+func (s *fileSlot) hunkMDTableWidths(hunkIdx int, fallbackLines []changeset.DiffLine) [][]int {
+	if s != nil && s.diff != nil && hunkIdx >= 0 && hunkIdx < len(s.diff.Hunks) {
+		s.ensureMDTableWidths()
+		if hunkIdx < len(s.mdHunkTableWidths) && len(s.mdHunkTableWidths[hunkIdx]) == len(fallbackLines) {
+			return s.mdHunkTableWidths[hunkIdx]
+		}
+	}
+	return tableWidthsForLines(fallbackLines)
+}
+
+func (s *fileSlot) gapMDTableWidths(gapKey, newLineNum int) []int {
+	if s == nil || s.diff == nil {
+		return nil
+	}
+	s.ensureMDTableWidths()
+	if gapKey == 0 {
+		return s.mdGapBotWidths[0]
+	}
+	if gapKey >= len(s.diff.Hunks) {
+		return s.mdGapTopWidths[len(s.diff.Hunks)]
+	}
+	st := s.expandedGaps[gapKey]
+	if len(st.bottomLines) > 0 && newLineNum >= s.diff.Hunks[gapKey].NewStart-len(st.bottomLines) {
+		return s.mdGapBotWidths[gapKey]
+	}
+	return s.mdGapTopWidths[gapKey]
+}
+
 func (s *fileSlot) getRenderedMDHunk(hunkIdx int, hk changeset.Hunk, themeName string, pal highlight.Palette, hl *highlight.Highlighter) *renderedMDHunk {
+	s.ensureMDTableWidths()
 	if s.mdHunksTheme != themeName {
 		s.mdHunks = nil
 		s.mdHunksTheme = themeName
@@ -167,7 +426,7 @@ func (s *fileSlot) getRenderedMDHunk(hunkIdx int, hk changeset.Hunk, themeName s
 	} else {
 		s.mdHunks = make(map[int]*renderedMDHunk)
 	}
-	rh := buildRenderedMDHunk(hk, pal, hl)
+	rh := buildRenderedMDHunkWithWidths(hk, s.hunkMDTableWidths(hunkIdx, hk.Lines), pal, hl)
 	s.mdHunks[hunkIdx] = rh
 	return rh
 }
@@ -190,9 +449,10 @@ func (s *fileSlot) getUnifiedWordDiff(hunkIdx, lineIdx int, lines []changeset.Di
 	}
 	hm, ok := s.unifiedWordDiffs[hunkIdx]
 	if !ok {
+		lineWidths := s.hunkMDTableWidths(hunkIdx, lines)
 		var mdHunk *renderedMDHunk
 		if mdRendered {
-			mdHunk = buildRenderedMDHunk(changeset.Hunk{Lines: lines}, pal, nil)
+			mdHunk = buildRenderedMDHunkWithWidths(changeset.Hunk{Lines: lines}, lineWidths, pal, nil)
 		}
 		hm = make(map[int][]changeset.Span)
 		i := 0
@@ -211,21 +471,28 @@ func (s *fileSlot) getUnifiedWordDiff(hunkIdx, lineIdx int, lines []changeset.Di
 				i++
 			}
 			addEnd := i
-			pairs := delEnd - delStart
-			if n := addEnd - addStart; n < pairs {
-				pairs = n
+			var pairIdxs [][2]int
+			if mdRendered || isMarkdownFile(s.entry.Path) {
+				pairIdxs = pairMarkdownTableDiffIndices(lines, delStart, delEnd, addStart, addEnd)
+			} else {
+				n := min(delEnd-delStart, addEnd-addStart)
+				pairIdxs = make([][2]int, n)
+				for p := range n {
+					pairIdxs[p] = [2]int{delStart + p, addStart + p}
+				}
 			}
-			for p := 0; p < pairs; p++ {
-				oldT := lines[delStart+p].Text
-				newT := lines[addStart+p].Text
+			for _, pr := range pairIdxs {
+				di, ai := pr[0], pr[1]
+				oldT := lines[di].Text
+				newT := lines[ai].Text
 				var os, ns []changeset.Span
 				if mdRendered && isTableLine(oldT) && isTableLine(newT) {
-					os, ns = computeMarkdownTableWordDiff(lines, delStart+p, addStart+p, oldT, newT, pal)
+					os, ns = computeMarkdownTableWordDiffWithWidths(lines, lineWidths, di, ai, oldT, newT, pal)
 				} else {
 					if mdRendered {
-						if mdHunk != nil && delStart+p < len(mdHunk.byIdx) && addStart+p < len(mdHunk.byIdx) {
-							oldT = mdHunk.byIdx[delStart+p].text
-							newT = mdHunk.byIdx[addStart+p].text
+						if mdHunk != nil && di < len(mdHunk.byIdx) && ai < len(mdHunk.byIdx) {
+							oldT = mdHunk.byIdx[di].text
+							newT = mdHunk.byIdx[ai].text
 						} else {
 							oldT, _, _ = renderMarkdownLine(oldT, pal)
 							newT, _, _ = renderMarkdownLine(newT, pal)
@@ -238,10 +505,10 @@ func (s *fileSlot) getUnifiedWordDiff(hunkIdx, lineIdx int, lines []changeset.Di
 					}
 				}
 				if len(os) > 0 {
-					hm[delStart+p] = os
+					hm[di] = os
 				}
 				if len(ns) > 0 {
-					hm[addStart+p] = ns
+					hm[ai] = ns
 				}
 			}
 		}
@@ -680,6 +947,7 @@ type layoutIndex struct {
 	fileGap   int
 	hunkGap   int
 	smart     bool
+	seq       uint64
 }
 
 func (l layoutIndex) clone() layoutIndex {
@@ -692,6 +960,7 @@ func (l layoutIndex) clone() layoutIndex {
 }
 
 func (l *layoutIndex) rebuild(slots []fileSlot, split, hunkHeaders bool) {
+	l.seq++
 	if cap(l.offsets) < len(slots) {
 		l.offsets = make([]int, len(slots))
 	} else {
@@ -709,6 +978,7 @@ func (l *layoutIndex) rebuild(slots []fileSlot, split, hunkHeaders bool) {
 
 // updateFile adjusts prefix sums after a single file's row count changes and returns the delta.
 func (l *layoutIndex) updateFile(slots []fileSlot, idx int, split, hunkHeaders bool) int {
+	l.seq++
 	oldCount := slots[idx].rowCount
 	newCount := computeFileRows(&slots[idx], splitForFile(&slots[idx], split, l.smart), hunkHeaders, l.fileGap, l.hunkGap)
 	slots[idx].rowCount = newCount

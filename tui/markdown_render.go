@@ -298,41 +298,7 @@ func splitTableCells(trimmed string) []string {
 }
 
 func displayCellWidth(s string) int {
-	w := 0
-	for i := 0; i < len(s); {
-		if s[i] < 0x80 {
-			w++
-			i++
-			continue
-		}
-		r, size := decodeRuneSimple(s[i:])
-		if r != 0 {
-			w++
-		}
-		i += size
-	}
-	return w
-}
-
-func decodeRuneSimple(s string) (rune, int) {
-	if len(s) == 0 {
-		return 0, 0
-	}
-	b := s[0]
-	if b < 0x80 {
-		return rune(b), 1
-	}
-	// Delegate multi-byte length cleanly.
-	size := 1
-	switch {
-	case b&0xE0 == 0xC0 && len(s) >= 2:
-		size = 2
-	case b&0xF0 == 0xE0 && len(s) >= 3:
-		size = 3
-	case b&0xF8 == 0xF0 && len(s) >= 4:
-		size = 4
-	}
-	return 1, size
+	return textDisplayWidth(s)
 }
 
 func renderMarkdownTableSep(indent, trimmed string, widths []int, pal highlight.Palette) string {
@@ -425,29 +391,10 @@ func renderMarkdownTableRowCells(indent, trimmed string, widths []int, isHeader 
 	return b.String(), spans, links, cellOut
 }
 
-func markdownTableColWidths(texts []string, idx int) ([]int, int, int) {
-	if idx < 0 || idx >= len(texts) {
-		return nil, 0, 0
-	}
-	start := idx
-	for start > 0 && isTableLine(texts[start-1]) {
-		start--
-	}
-	end := idx + 1
-	for end < len(texts) && isTableLine(texts[end]) {
-		end++
-	}
-	if end-start > 80 {
-		if start < idx-40 {
-			start = idx - 40
-		}
-		if end > idx+40 {
-			end = idx + 40
-		}
-	}
+func computeTableBlockWidths(texts []string) []int {
 	var widths []int
-	for i := start; i < end; i++ {
-		t := strings.TrimLeft(texts[i], " \t")
+	for _, raw := range texts {
+		t := strings.TrimLeft(raw, " \t")
 		if isTableSeparator(t) {
 			continue
 		}
@@ -466,7 +413,41 @@ func markdownTableColWidths(texts []string, idx int) ([]int, int, int) {
 			}
 		}
 	}
-	return widths, start, end
+	return widths
+}
+
+func mergeTableWidths(a, b []int) []int {
+	n := max(len(a), len(b))
+	if n == 0 {
+		return nil
+	}
+	out := make([]int, n)
+	for i := range n {
+		w := 3
+		if i < len(a) && a[i] > w {
+			w = a[i]
+		}
+		if i < len(b) && b[i] > w {
+			w = b[i]
+		}
+		out[i] = w
+	}
+	return out
+}
+
+func markdownTableColWidths(texts []string, idx int) ([]int, int, int) {
+	if idx < 0 || idx >= len(texts) {
+		return nil, 0, 0
+	}
+	start := idx
+	for start > 0 && isTableLine(texts[start-1]) {
+		start--
+	}
+	end := idx + 1
+	for end < len(texts) && isTableLine(texts[end]) {
+		end++
+	}
+	return computeTableBlockWidths(texts[start:end]), start, end
 }
 
 var palZero highlight.Palette
@@ -475,23 +456,47 @@ var palZero highlight.Palette
 // the rendered Markdown table rows so cross-row column padding never masks or pollutes
 // word-level highlights inside table cells.
 func computeMarkdownTableWordDiff(hunkLines []changeset.DiffLine, oldIdx, newIdx int, oldRaw, newRaw string, pal highlight.Palette) (oldSpans, newSpans []changeset.Span) {
+	return computeMarkdownTableWordDiffWithWidths(hunkLines, nil, oldIdx, newIdx, oldRaw, newRaw, pal)
+}
+
+func computeMarkdownTableWordDiffWithWidths(hunkLines []changeset.DiffLine, lineWidths [][]int, oldIdx, newIdx int, oldRaw, newRaw string, pal highlight.Palette) (oldSpans, newSpans []changeset.Span) {
 	oldTrim := strings.TrimLeft(oldRaw, " \t")
 	newTrim := strings.TrimLeft(newRaw, " \t")
 	if isTableSeparator(oldTrim) || isTableSeparator(newTrim) {
 		return nil, nil
 	}
-	texts := make([]string, len(hunkLines))
-	for i, l := range hunkLines {
-		texts[i] = l.Text
-		if oldIdx < 0 && l.Kind != changeset.LineAdd && l.Text == oldRaw {
-			oldIdx = i
-		}
-		if newIdx < 0 && l.Kind != changeset.LineDelete && l.Text == newRaw {
-			newIdx = i
+	if oldIdx < 0 || newIdx < 0 {
+		for i, l := range hunkLines {
+			if oldIdx < 0 && l.Kind != changeset.LineAdd && l.Text == oldRaw {
+				oldIdx = i
+			}
+			if newIdx < 0 && l.Kind != changeset.LineDelete && l.Text == newRaw {
+				newIdx = i
+			}
 		}
 	}
-	oldWidths, _, _ := markdownTableColWidths(texts, oldIdx)
-	newWidths, _, _ := markdownTableColWidths(texts, newIdx)
+	if lineWidths == nil {
+		lineWidths = tableWidthsForLines(hunkLines)
+	}
+	var oldWidths, newWidths []int
+	if oldIdx >= 0 && oldIdx < len(lineWidths) {
+		oldWidths = lineWidths[oldIdx]
+	}
+	if newIdx >= 0 && newIdx < len(lineWidths) {
+		newWidths = lineWidths[newIdx]
+	}
+	if len(oldWidths) == 0 || len(newWidths) == 0 {
+		texts := make([]string, len(hunkLines))
+		for i, l := range hunkLines {
+			texts[i] = l.Text
+		}
+		if len(oldWidths) == 0 {
+			oldWidths, _, _ = markdownTableColWidths(texts, oldIdx)
+		}
+		if len(newWidths) == 0 {
+			newWidths, _, _ = markdownTableColWidths(texts, newIdx)
+		}
+	}
 	oldIndent := oldRaw[:len(oldRaw)-len(oldTrim)]
 	newIndent := newRaw[:len(newRaw)-len(newTrim)]
 	_, _, _, oldCells := renderMarkdownTableRowCells(oldIndent, oldTrim, oldWidths, false, pal)
@@ -533,9 +538,115 @@ func computeMarkdownTableWordDiff(hunkLines []changeset.DiffLine, oldIdx, newIdx
 	return oldSpans, newSpans
 }
 
+// pairMarkdownTableDiffIndices aligns deleted and added rows of a Markdown table
+// change block using LCS on column-0 keys when row counts differ (e.g. inserting
+// a new row between two modified rows), falling back to positional pairing in gaps.
+func pairMarkdownTableDiffIndices(lines []changeset.DiffLine, delStart, delEnd, addStart, addEnd int) [][2]int {
+	delCount := delEnd - delStart
+	addCount := addEnd - addStart
+	if delCount <= 0 || addCount <= 0 {
+		return nil
+	}
+	extractKey := func(raw string) (string, bool) {
+		if !isTableLine(raw) {
+			return "", false
+		}
+		trimmed := strings.TrimLeft(raw, " \t")
+		if isTableSeparator(trimmed) {
+			return "", false
+		}
+		cells := splitTableCells(trimmed)
+		if len(cells) < 2 {
+			return "", false
+		}
+		k, _, _ := renderMarkdownInline(cells[0], palZero)
+		k = strings.TrimSpace(k)
+		return k, k != ""
+	}
+	if delCount != addCount && delCount*addCount <= 4096 {
+		delKeys := make([]string, delCount)
+		addKeys := make([]string, addCount)
+		allKeyed := true
+		for i := range delCount {
+			k, ok := extractKey(lines[delStart+i].Text)
+			if !ok {
+				allKeyed = false
+				break
+			}
+			delKeys[i] = k
+		}
+		if allKeyed {
+			for j := range addCount {
+				k, ok := extractKey(lines[addStart+j].Text)
+				if !ok {
+					allKeyed = false
+					break
+				}
+				addKeys[j] = k
+			}
+		}
+		if allKeyed {
+			dp := make([][]int, delCount+1)
+			for i := range dp {
+				dp[i] = make([]int, addCount+1)
+			}
+			for i := delCount - 1; i >= 0; i-- {
+				for j := addCount - 1; j >= 0; j-- {
+					if delKeys[i] == addKeys[j] {
+						dp[i][j] = 1 + dp[i+1][j+1]
+					} else {
+						dp[i][j] = max(dp[i+1][j], dp[i][j+1])
+					}
+				}
+			}
+			if dp[0][0] > 0 {
+				var anchors [][2]int
+				i, j := 0, 0
+				for i < delCount && j < addCount {
+					if delKeys[i] == addKeys[j] {
+						anchors = append(anchors, [2]int{i, j})
+						i++
+						j++
+					} else if dp[i+1][j] >= dp[i][j+1] {
+						i++
+					} else {
+						j++
+					}
+				}
+				anchors = append(anchors, [2]int{delCount, addCount})
+				var pairs [][2]int
+				prevD, prevA := 0, 0
+				for _, anc := range anchors {
+					gapPairs := min(anc[0]-prevD, anc[1]-prevA)
+					for p := range gapPairs {
+						pairs = append(pairs, [2]int{delStart + prevD + p, addStart + prevA + p})
+					}
+					if anc[0] < delCount && anc[1] < addCount {
+						pairs = append(pairs, [2]int{delStart + anc[0], addStart + anc[1]})
+					}
+					prevD = anc[0] + 1
+					prevA = anc[1] + 1
+				}
+				return pairs
+			}
+		}
+	}
+	n := min(delCount, addCount)
+	pairs := make([][2]int, n)
+	for p := range n {
+		pairs[p] = [2]int{delStart + p, addStart + p}
+	}
+	return pairs
+}
+
 // renderMarkdownTableLineWithContext renders a table row aligned against its
 // contiguous table block in texts (and bolds the header row directly above |---|).
 func renderMarkdownTableLineWithContext(texts []string, idx int, pal highlight.Palette) (string, []highlight.Span, []lineLink) {
+	widths, _, end := markdownTableColWidths(texts, idx)
+	return renderMarkdownTableLineWithWidths(texts, idx, end, widths, pal)
+}
+
+func renderMarkdownTableLineWithWidths(texts []string, idx, blockEnd int, widths []int, pal highlight.Palette) (string, []highlight.Span, []lineLink) {
 	text := texts[idx]
 	indentEnd := 0
 	for indentEnd < len(text) && (text[indentEnd] == ' ' || text[indentEnd] == '\t') {
@@ -544,12 +655,14 @@ func renderMarkdownTableLineWithContext(texts []string, idx int, pal highlight.P
 	indent := text[:indentEnd]
 	trimmed := text[indentEnd:]
 
-	widths, _, end := markdownTableColWidths(texts, idx)
+	if len(widths) == 0 {
+		widths, _, blockEnd = markdownTableColWidths(texts, idx)
+	}
 	if isTableSeparator(trimmed) {
 		out := renderMarkdownTableSep(indent, trimmed, widths, pal)
 		return out, []highlight.Span{{Start: len(indent), End: len(out), FG: pal.Muted}}, nil
 	}
-	isHeader := idx+1 < end && isTableSeparator(strings.TrimLeft(texts[idx+1], " \t"))
+	isHeader := idx+1 < blockEnd && idx+1 < len(texts) && isTableSeparator(strings.TrimLeft(texts[idx+1], " \t"))
 	return renderMarkdownTableRow(indent, trimmed, widths, isHeader, pal)
 }
 
@@ -959,17 +1072,7 @@ func renderJoinedMDParagraph(prefixes []string, prefixSpan0 highlight.Span, hasP
 	return out
 }
 
-func renderMarkdownStream(texts []string, pal highlight.Palette, hl *highlight.Highlighter) []renderedMDLine {
-	res := make([]renderedMDLine, len(texts))
-	inFence := false
-	fenceMarker := ""
-	fenceLang := ""
-	fenceWidth := 0
-
-	// If a diff hunk starts mid-fence, its first fence delimiter is a bare closing
-	// marker (no language tag) with an odd total count of matching fence lines in
-	// the hunk. Start inside the fence so that closing marker exits code mode
-	// instead of inverting the rest of the hunk into raw code.
+func initialFenceState(texts []string) (inFence bool, fenceMarker string) {
 	firstFenceMarker, firstFenceLang, fenceCount := "", "", 0
 	for _, raw := range texts {
 		_, trimmed := splitMDIndent(raw)
@@ -985,9 +1088,67 @@ func renderMarkdownStream(texts []string, pal highlight.Palette, hl *highlight.H
 		}
 	}
 	if firstFenceMarker != "" && firstFenceLang == "" && fenceCount%2 == 1 {
-		inFence = true
-		fenceMarker = firstFenceMarker
+		return true, firstFenceMarker
 	}
+	return false, ""
+}
+
+// tableWidthsForLines computes unified column widths for each contiguous Markdown
+// table block in lines (spanning Context, Deleted, and Added rows together so deleted
+// table rows align their vertical column borders with surviving/added rows).
+func tableWidthsForLines(lines []changeset.DiffLine) [][]int {
+	if len(lines) == 0 {
+		return nil
+	}
+	texts := make([]string, len(lines))
+	for i, ln := range lines {
+		texts[i] = ln.Text
+	}
+	out := make([][]int, len(texts))
+	inFence, fenceMarker := initialFenceState(texts)
+	for i := 0; i < len(texts); {
+		raw := texts[i]
+		_, trimmed := splitMDIndent(raw)
+		if inFence {
+			if strings.HasPrefix(trimmed, fenceMarker) && strings.TrimSpace(strings.TrimLeft(trimmed, fenceMarker[:1])) == "" {
+				inFence = false
+				fenceMarker = ""
+			}
+			i++
+			continue
+		}
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			fenceMarker = trimmed[:3]
+			inFence = true
+			i++
+			continue
+		}
+		if isTableLine(raw) {
+			end := i + 1
+			for end < len(texts) && isTableLine(texts[end]) {
+				end++
+			}
+			w := computeTableBlockWidths(texts[i:end])
+			for k := i; k < end; k++ {
+				out[k] = w
+			}
+			i = end
+			continue
+		}
+		i++
+	}
+	return out
+}
+
+func renderMarkdownStream(texts []string, pal highlight.Palette, hl *highlight.Highlighter) []renderedMDLine {
+	return renderMarkdownStreamWithWidths(texts, nil, pal, hl)
+}
+
+func renderMarkdownStreamWithWidths(texts []string, tableWidths [][]int, pal highlight.Palette, hl *highlight.Highlighter) []renderedMDLine {
+	res := make([]renderedMDLine, len(texts))
+	inFence, fenceMarker := initialFenceState(texts)
+	fenceLang := ""
+	fenceWidth := 0
 
 	for i := 0; i < len(texts); {
 		raw := texts[i]
@@ -1044,8 +1205,18 @@ func renderMarkdownStream(texts []string, pal highlight.Palette, hl *highlight.H
 			for end < len(texts) && isTableLine(texts[end]) {
 				end++
 			}
+			var fallbackW []int
 			for k := i; k < end; k++ {
-				t, sp, lk := renderMarkdownTableLineWithContext(texts, k, pal)
+				var w []int
+				if k < len(tableWidths) && len(tableWidths[k]) > 0 {
+					w = tableWidths[k]
+				} else {
+					if len(fallbackW) == 0 {
+						fallbackW = computeTableBlockWidths(texts[i:end])
+					}
+					w = fallbackW
+				}
+				t, sp, lk := renderMarkdownTableLineWithWidths(texts, k, end, w, pal)
 				res[k] = renderedMDLine{text: t, spans: sp, links: lk}
 			}
 			i = end
@@ -1097,22 +1268,37 @@ func renderMarkdownStream(texts []string, pal highlight.Palette, hl *highlight.H
 }
 
 func buildRenderedMDHunk(hk changeset.Hunk, pal highlight.Palette, hl *highlight.Highlighter) *renderedMDHunk {
+	return buildRenderedMDHunkWithWidths(hk, tableWidthsForLines(hk.Lines), pal, hl)
+}
+
+func buildRenderedMDHunkWithWidths(hk changeset.Hunk, lineWidths [][]int, pal highlight.Palette, hl *highlight.Highlighter) *renderedMDHunk {
+	if lineWidths == nil && len(hk.Lines) > 0 {
+		lineWidths = tableWidthsForLines(hk.Lines)
+	}
 	var oldTexts []string
 	var oldIdxs []int
+	var oldWidths [][]int
 	var newTexts []string
 	var newIdxs []int
+	var newWidths [][]int
 	for idx, ln := range hk.Lines {
+		var w []int
+		if idx < len(lineWidths) {
+			w = lineWidths[idx]
+		}
 		if ln.Kind != changeset.LineAdd {
 			oldTexts = append(oldTexts, ln.Text)
 			oldIdxs = append(oldIdxs, idx)
+			oldWidths = append(oldWidths, w)
 		}
 		if ln.Kind != changeset.LineDelete {
 			newTexts = append(newTexts, ln.Text)
 			newIdxs = append(newIdxs, idx)
+			newWidths = append(newWidths, w)
 		}
 	}
-	oldOut := renderMarkdownStream(oldTexts, pal, hl)
-	newOut := renderMarkdownStream(newTexts, pal, hl)
+	oldOut := renderMarkdownStreamWithWidths(oldTexts, oldWidths, pal, hl)
+	newOut := renderMarkdownStreamWithWidths(newTexts, newWidths, pal, hl)
 
 	rh := &renderedMDHunk{
 		byIdx:     make([]renderedMDLine, len(hk.Lines)),

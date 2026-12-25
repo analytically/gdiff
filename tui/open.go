@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/analytically/gdiff/core/changeset"
@@ -119,6 +121,43 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 		tabW = 4
 	}
 	scrollY, scrollX, sideScroll := 0, 0, 0
+	lastMaxScrollX := 0
+	lastSideW := 0
+	var openWheelAxis uint8
+	var openWheelAt time.Time
+	openCrossStreak := 0
+	allowOpenAxis := func(axis uint8, canScroll bool) bool {
+		now := time.Now()
+		if openWheelAt.IsZero() || now.Sub(openWheelAt) > wheelAxisLockWindow {
+			if canScroll {
+				openWheelAxis = axis
+				openWheelAt = now
+			} else {
+				openWheelAxis = wheelAxisNone
+			}
+			openCrossStreak = 0
+			return canScroll
+		}
+		if openWheelAxis == wheelAxisNone || openWheelAxis == axis {
+			if canScroll || openWheelAxis == axis {
+				openWheelAxis = axis
+				openWheelAt = now
+			}
+			openCrossStreak = 0
+			return canScroll
+		}
+		if !canScroll {
+			return false
+		}
+		openCrossStreak++
+		if openCrossStreak < wheelAxisBreakThreshold {
+			return false
+		}
+		openWheelAxis = axis
+		openWheelAt = now
+		openCrossStreak = 0
+		return true
+	}
 
 	render := func() {
 		w, h := screen.Size()
@@ -146,6 +185,7 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 				sideW = 38
 			}
 		}
+		lastSideW = sideW
 		if sideW > 0 {
 			sbg := tcell.StyleDefault.Background(th.SidebarBG).Foreground(th.FG)
 			for r := 0; r < bodyH; r++ {
@@ -198,6 +238,31 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 			if scrollY > len(lines)-1 {
 				scrollY = max(0, len(lines)-1)
 			}
+			gutterW := 0
+			if lineNumbers {
+				gutterW = max(5, uintWidth(len(lines))) + 2
+			}
+			codeW := contentW - gutterW
+			visMax := 0
+			if !wrap && codeW > 0 {
+				for r := 0; r < bodyH && scrollY+r < len(lines); r++ {
+					if ov := codeDisplayWidth(lines[scrollY+r], tabW) - codeW; ov > visMax {
+						visMax = ov
+					}
+				}
+				fileMax := visMax
+				for _, ln := range lines {
+					if ov := codeDisplayWidth(ln, tabW) - codeW; ov > fileMax {
+						fileMax = ov
+					}
+				}
+				if scrollX > fileMax {
+					scrollX = fileMax
+				}
+			} else if wrap {
+				scrollX = 0
+			}
+			lastMaxScrollX = visMax
 			hlPath := curPath
 			if filepath.Ext(curPath) == "" && len(lines) > 0 {
 				if syn := highlight.DetectLangByShebang(lines[0]); syn != "" {
@@ -262,6 +327,48 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 			return nil
 		case *tcell.EventResize:
 			screen.Sync()
+		case *tcell.EventMouse:
+			mx, _ := e.Position()
+			btns := e.Buttons()
+			inSide := lastSideW > 0 && mx < lastSideW
+			vStep := opts.WheelScrollLines
+			if vStep <= 0 {
+				if runtime.GOOS == "darwin" {
+					vStep = 1
+				} else {
+					vStep = 3
+				}
+			}
+			hStep := 4
+			if runtime.GOOS == "darwin" && opts.WheelScrollLines <= 0 {
+				hStep = 1
+			}
+			switch {
+			case btns&tcell.WheelUp != 0:
+				if inSide {
+					cursor = max(0, cursor-1)
+				} else if allowOpenAxis(wheelAxisVertical, true) {
+					scrollY = max(0, scrollY-vStep)
+				}
+			case btns&tcell.WheelDown != 0:
+				if inSide {
+					if len(entries) > 0 {
+						cursor = min(len(entries)-1, cursor+1)
+					}
+				} else if allowOpenAxis(wheelAxisVertical, true) {
+					scrollY = min(max(0, len(lines)-1), scrollY+vStep)
+				}
+			case btns&tcell.WheelLeft != 0:
+				if !inSide && allowOpenAxis(wheelAxisHorizontal, !wrap && scrollX > 0) {
+					scrollX = max(0, scrollX-hStep)
+				}
+			case btns&tcell.WheelRight != 0:
+				if !inSide && allowOpenAxis(wheelAxisHorizontal, !wrap && scrollX < lastMaxScrollX) {
+					scrollX = min(lastMaxScrollX, scrollX+hStep)
+				}
+			default:
+				continue
+			}
 		case *tcell.EventKey:
 			switch e.Key() {
 			case tcell.KeyCtrlC:
@@ -287,12 +394,12 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 					scrollY++
 				}
 			case tcell.KeyLeft:
-				if !wrap && scrollX >= 4 {
-					scrollX -= 4
+				if !wrap {
+					scrollX = max(0, scrollX-4)
 				}
 			case tcell.KeyRight:
-				if !wrap {
-					scrollX += 4
+				if !wrap && scrollX < lastMaxScrollX {
+					scrollX = min(lastMaxScrollX, scrollX+4)
 				}
 			case tcell.KeyPgUp:
 				if focusSidebar {
@@ -360,12 +467,12 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 						scrollY--
 					}
 				case 'h':
-					if !wrap && scrollX >= 4 {
-						scrollX -= 4
+					if !wrap {
+						scrollX = max(0, scrollX-4)
 					}
 				case 'l':
-					if !wrap {
-						scrollX += 4
+					if !wrap && scrollX < lastMaxScrollX {
+						scrollX = min(lastMaxScrollX, scrollX+4)
 					}
 				case 'g':
 					if focusSidebar {

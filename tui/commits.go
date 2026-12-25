@@ -695,7 +695,11 @@ func (a *App) handleCommitDeferredDiffs(e *commitDeferredDiffsEvent) bool {
 	}
 	updated := false
 	for k, idx := range e.indices {
-		if idx < 0 || idx >= len(a.slots) || k >= len(e.diffs) {
+		if idx < 0 || idx >= len(a.slots) {
+			continue
+		}
+		a.slots[idx].loading = false
+		if k >= len(e.diffs) {
 			continue
 		}
 		rawCopy := e.diffs[k]

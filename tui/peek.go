@@ -182,17 +182,39 @@ func (a *App) openPeekInEditor() {
 	}
 }
 
+func (a *App) peekCodeWidth() int {
+	w := a.width
+	if w <= 0 {
+		return 0
+	}
+	boxW := min(w-6, 140)
+	if boxW < 40 {
+		boxW = max(20, w-2)
+	}
+	innerW := boxW - 2
+	gutterW := 1 + max(5, uintWidth(len(a.peekLines))) + 1
+	return innerW - gutterW
+}
+
 func (a *App) maxPeekScrollX() int {
+	tabW := a.tabWidthForFile(a.peekFile)
 	longest := 0
 	for _, ln := range a.peekLines {
-		if lw := textDisplayWidth(ln); lw > longest {
+		if lw := codeDisplayWidth(ln, tabW); lw > longest {
 			longest = lw
 		}
 	}
-	if longest <= 4 {
+	codeW := a.peekCodeWidth()
+	if codeW <= 0 {
+		if longest <= 4 {
+			return 0
+		}
+		return longest - 4
+	}
+	if longest <= codeW {
 		return 0
 	}
-	return longest - 4
+	return longest - codeW
 }
 
 func (a *App) handlePeekKey(ev *tcell.EventKey) bool {
@@ -263,14 +285,33 @@ func (a *App) handlePeekMouse(mx, my int, btns tcell.ButtonMask) bool {
 	}
 	bx, by, bw, bh := a.peekBox[0], a.peekBox[1], a.peekBox[2], a.peekBox[3]
 	inside := bw > 0 && mx >= bx && mx < bx+bw && my >= by && my < by+bh
+	vStep := a.wheelStepLines()
+	hStep := a.horizWheelStepCols()
 	if btns&tcell.WheelUp != 0 {
-		a.peekScroll = max(0, a.peekScroll-3)
+		if a.allowWheelAxis(wheelAxisVertical, true) {
+			a.peekScroll = max(0, a.peekScroll-vStep)
+		}
 		return true
 	}
 	if btns&tcell.WheelDown != 0 {
-		vis := max(5, a.height-8)
-		maxScr := max(0, len(a.peekLines)-vis)
-		a.peekScroll = min(maxScr, a.peekScroll+3)
+		if a.allowWheelAxis(wheelAxisVertical, true) {
+			vis := max(5, a.height-8)
+			maxScr := max(0, len(a.peekLines)-vis)
+			a.peekScroll = min(maxScr, a.peekScroll+vStep)
+		}
+		return true
+	}
+	if btns&tcell.WheelLeft != 0 {
+		if a.allowWheelAxis(wheelAxisHorizontal, a.peekScrollX > 0) {
+			a.peekScrollX = max(0, a.peekScrollX-hStep)
+		}
+		return true
+	}
+	if btns&tcell.WheelRight != 0 {
+		maxScrX := a.maxPeekScrollX()
+		if a.allowWheelAxis(wheelAxisHorizontal, a.peekScrollX < maxScrX) {
+			a.peekScrollX = min(maxScrX, a.peekScrollX+hStep)
+		}
 		return true
 	}
 	if btns&tcell.Button1 != 0 && !inside {

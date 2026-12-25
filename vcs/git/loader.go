@@ -971,6 +971,23 @@ func RefreshEntriesStats(ctx context.Context, opts changeset.Options, paths []st
 	return out, nil
 }
 
+// HasUntrackedPaths reports whether any of paths is a non-ignored untracked file
+// when untracked files are included in opts.
+func HasUntrackedPaths(ctx context.Context, opts changeset.Options, paths []string) bool {
+	if len(paths) == 0 || opts.ExcludeUntracked || opts.Staged ||
+		(opts.Source != changeset.SourceWorkingTree && opts.Source != changeset.SourceRef) {
+		return false
+	}
+	args := make([]string, 0, 5+len(paths))
+	args = append(args, "ls-files", "--others", "--exclude-standard", "-z", "--")
+	args = append(args, paths...)
+	raw, err := runGitLiteral(ctx, opts.RepoDir, args...)
+	if err != nil {
+		return false
+	}
+	return len(bytes.TrimRight(raw, "\x00")) > 0
+}
+
 func loadFilesIndex(ctx context.Context, opts changeset.Options) ([]changeset.FileEntry, error) {
 	args := []string{"diff", "--no-index", "--no-color", "--no-ext-diff", "--numstat", "-z"}
 	args = appendIgnoreFlags(args, opts)

@@ -2,10 +2,12 @@ package tui
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/analytically/gdiff/core/changeset"
+	"github.com/gdamore/tcell/v2"
 )
 
 func makeScrollTestApp(t *testing.T, nLines int) *App {
@@ -178,4 +180,146 @@ func TestIntelliJWheelScrollHermiteGlideAndFlickCoasting(t *testing.T) {
 			t.Fatalf("expected reverse notch to settle at midCoastY-3 (%d), got %d", midCoastY-3, app2.scrollY)
 		}
 	})
+}
+
+func TestMacOSDirectTrackpadScrollAndAxisLock(t *testing.T) {
+	sim := newTestSimScreen(t, 80, 20)
+	app := New(changeset.Options{
+		Mode:             changeset.ModeUnified,
+		ShowSidebar:      false,
+		LineNumbers:      true,
+		HunkHeaders:      true,
+		WheelScrollLines: 0, // "auto" -> 1-line/1-col direct 1:1 on darwin
+	})
+	isDarwin := true
+	app.darwinWheelOverride = &isDarwin
+	app.screen = sim
+	app.width, app.height = 80, 20
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() {
+		cancel()
+		app.wg.Wait()
+	})
+	app.runCtx = ctx
+
+	now := time.Date(2026, 12, 25, 21, 35, 0, 0, time.UTC)
+	app.nowFn = func() time.Time { return now }
+
+	wideText := strings.Repeat("W", 100) // overflows 67-col code viewport by 33 cols
+	lines := make([]changeset.DiffLine, 120)
+	for i := range lines {
+		lines[i] = changeset.DiffLine{Kind: changeset.LineAdd, NewNum: i + 1, Text: wideText}
+	}
+	entry := changeset.FileEntry{Path: "mac.go", Status: changeset.StatusModified, Added: len(lines)}
+	app.applyEntries([]changeset.FileEntry{entry})
+	app.onPatchLoaded(0, changeset.FileDiff{
+		Entry:  entry,
+		Loaded: true,
+		Hunks:  []changeset.Hunk{{Header: "@@ -1,0 +1,120 @@", OldStart: 1, NewStart: 1, NewCount: len(lines), Lines: lines}},
+	})
+	app.render()
+
+	// 1. 120 Hz ProMotion trackpad swipe (10 ticks, 8ms apart): exact 1:1 10 rows, zero flick boost, zero synthetic post-release inertia.
+	for i := 0; i < 10; i++ {
+		if i > 0 {
+			now = now.Add(8 * time.Millisecond)
+		}
+		app.handleMouse(tcell.NewEventMouse(40, 8, tcell.WheelDown, tcell.ModNone))
+	}
+	if app.scrollY != 10 {
+		t.Fatalf("expected 10 ProMotion trackpad ticks to move exact 10 rows (1:1), got %d", app.scrollY)
+	}
+	if app.hasPendingScroll() {
+		t.Fatal("expected zero synthetic post-release Hermite inertia on macOS trackpad")
+	}
+
+	// 2. Dominant-axis lock: 1–2 stray WheelRight drift ticks during an active vertical scroll are suppressed.
+	now = now.Add(8 * time.Millisecond)
+	app.handleMouse(tcell.NewEventMouse(40, 8, tcell.WheelRight, tcell.ModNone))
+	now = now.Add(8 * time.Millisecond)
+	app.handleMouse(tcell.NewEventMouse(40, 8, tcell.WheelRight, tcell.ModNone))
+	if app.scrollX != 0 {
+		t.Fatalf("expected 2 stray horizontal drift ticks during vertical swipe to be suppressed, got scrollX=%d", app.scrollX)
+	}
+
+	// Continuing vertical swipe resets cross-axis drift streak; another stray horizontal tick stays suppressed.
+	now = now.Add(8 * time.Millisecond)
+	app.handleMouse(tcell.NewEventMouse(40, 8, tcell.WheelDown, tcell.ModNone))
+	now = now.Add(8 * time.Millisecond)
+	app.handleMouse(tcell.NewEventMouse(40, 8, tcell.WheelRight, tcell.ModNone))
+	if app.scrollY != 11 || app.scrollX != 0 {
+		t.Fatalf("expected vertical continuation to keep axis locked (Y=11, X=0), got Y=%d X=%d", app.scrollY, app.scrollX)
+	}
+
+	// 3. Deliberate mid-gesture turn (3 consecutive WheelRight ticks) unlocks horizontal scrolling at 1-col precision.
+	now = now.Add(8 * time.Millisecond)
+	app.handleMouse(tcell.NewEventMouse(40, 8, tcell.WheelRight, tcell.ModNone)) // streak 2 (suppressed)
+	now = now.Add(8 * time.Millisecond)
+	app.handleMouse(tcell.NewEventMouse(40, 8, tcell.WheelRight, tcell.ModNone)) // streak 3 -> unlocks (+1)
+	now = now.Add(8 * time.Millisecond)
+	app.handleMouse(tcell.NewEventMouse(40, 8, tcell.WheelRight, tcell.ModNone)) // +1 -> 2
+	if app.scrollX != 2 {
+		t.Fatalf("expected intentional horizontal turn to unlock at 1-col steps (scrollX=2), got %d", app.scrollX)
+	}
+
+	// While locked horizontally, a stray vertical tick does not jerk scrollY.
+	now = now.Add(8 * time.Millisecond)
+	app.handleMouse(tcell.NewEventMouse(40, 8, tcell.WheelDown, tcell.ModNone))
+	if app.scrollY != 11 {
+		t.Fatalf("expected stray vertical tick during horizontal pan to be suppressed (Y=11), got %d", app.scrollY)
+	}
+
+	// 4. After gesture pause (> 140ms), fresh horizontal or vertical gesture claims axis on tick 1.
+	now = now.Add(200 * time.Millisecond)
+	app.handleMouse(tcell.NewEventMouse(40, 8, tcell.WheelDown, tcell.ModNone))
+	if app.scrollY != 12 {
+		t.Fatalf("expected fresh vertical gesture after pause to scroll on tick 1 (Y=12), got %d", app.scrollY)
+	}
+
+	// 5. Touching/scrolling trackpad mid-jump immediately halts keyboard PgDn Hermite glide.
+	app.scrollToDiff(60)
+	if !app.hasPendingScroll() {
+		t.Fatal("expected keyboard scrollToDiff to start Hermite jump glide")
+	}
+	now = now.Add(16 * time.Millisecond)
+	app.onScrollTick(now)
+	midY := app.scrollY
+	app.handleMouse(tcell.NewEventMouse(40, 8, tcell.WheelUp, tcell.ModNone))
+	if app.hasPendingScroll() {
+		t.Fatal("expected trackpad wheel tick to immediately halt in-flight jump glide")
+	}
+	if app.scrollY != midY-1 {
+		t.Fatalf("expected trackpad WheelUp to step 1 row from halted glide (%d -> %d), got %d", midY, midY-1, app.scrollY)
+	}
+
+	// 6. When all code fits in window, a leading stray WheelRight never locks horizontal axis or blocks WheelDown.
+	shortLines := make([]changeset.DiffLine, 40)
+	for i := range shortLines {
+		shortLines[i] = changeset.DiffLine{Kind: changeset.LineAdd, NewNum: i + 1, Text: "short"}
+	}
+	app.onPatchLoaded(0, changeset.FileDiff{
+		Entry:  entry,
+		Loaded: true,
+		Hunks:  []changeset.Hunk{{Header: "@@ -1,0 +1,40 @@", OldStart: 1, NewStart: 1, NewCount: len(shortLines), Lines: shortLines}},
+	})
+	app.scrollY = 0
+	app.scrollX = 0
+	app.render()
+	now = now.Add(300 * time.Millisecond)
+	app.handleMouse(tcell.NewEventMouse(40, 8, tcell.WheelRight, tcell.ModNone))
+	now = now.Add(2 * time.Millisecond)
+	app.handleMouse(tcell.NewEventMouse(40, 8, tcell.WheelDown, tcell.ModNone))
+	if app.scrollX != 0 || app.scrollY != 1 {
+		t.Fatalf("expected no-op WheelRight on narrow code not to block WheelDown (want X=0 Y=1), got X=%d Y=%d", app.scrollX, app.scrollY)
+	}
+
+	// 7. Non-darwin ("auto") keeps 3-line Hermite smooth wheel glide.
+	notDarwin := false
+	app.darwinWheelOverride = &notDarwin
+	app.scrollY = 0
+	now = now.Add(300 * time.Millisecond)
+	app.handleMouse(tcell.NewEventMouse(40, 8, tcell.WheelDown, tcell.ModNone))
+	if !app.hasPendingScroll() {
+		t.Fatal("expected non-darwin wheel tick to start 3-row Hermite glide")
+	}
 }

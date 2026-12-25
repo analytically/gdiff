@@ -1169,7 +1169,7 @@ func TestCommitsModeReloadRefreshesAllCommitsAgesCachesAndSelection(t *testing.T
 		var sb strings.Builder
 		sb.WriteString("package p\n\n")
 		for line := 1; line <= 32; line++ {
-			fmt.Fprintf(&sb, "var V%02d = %d\n", line, v*100+line)
+			fmt.Fprintf(&sb, "var V%02d = %d // wide trailing comment so horizontal scroll offset remains valid inside the diff viewport\n", line, v*100+line)
 		}
 		return []byte(sb.String())
 	}
@@ -1306,7 +1306,7 @@ func TestCommitsModeReloadPathspecsWatchSessionAndShortcuts(t *testing.T) {
 		var sb strings.Builder
 		sb.WriteString("package p\n\n")
 		for line := 1; line <= 32; line++ {
-			fmt.Fprintf(&sb, "var V%02d = %d\n", line, v*100+line)
+			fmt.Fprintf(&sb, "var V%02d = %d // wide trailing comment so horizontal scroll offset remains valid inside the diff viewport\n", line, v*100+line)
 		}
 		return []byte(sb.String())
 	}
@@ -1928,7 +1928,7 @@ func TestNewCommitsMarkedUnreadAndScrollIntoView(t *testing.T) {
 		var sb strings.Builder
 		sb.WriteString("package p\n\n")
 		for line := 1; line <= 32; line++ {
-			fmt.Fprintf(&sb, "var V%02d = %d\n", line, v*100+line)
+			fmt.Fprintf(&sb, "var V%02d = %d // wide trailing comment so horizontal scroll offset remains valid inside the diff viewport\n", line, v*100+line)
 		}
 		return []byte(sb.String())
 	}
@@ -2185,8 +2185,8 @@ func TestSplitConventionalSubjectAndCardWrap(t *testing.T) {
 	app.render()
 
 	menuRow := readSimRow(sim, 0, 130)
-	if !strings.Contains(menuRow, "feat(qwen/cuda)") {
-		t.Fatalf("expected conventional prefix in top menu bar, got %q", menuRow)
+	if !strings.Contains(menuRow, "abc123 ⧉  feat(qwen/cuda)") {
+		t.Fatalf("expected spaced conventional prefix after ⧉ in top menu bar, got %q", menuRow)
 	}
 	hdrRow := readSimRow(sim, topBodyY, 130)
 	if !strings.Contains(hdrRow, "feat(qwen/cuda): reclaim interior FP16 pages") {
