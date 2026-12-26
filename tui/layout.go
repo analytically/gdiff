@@ -45,6 +45,7 @@ type fileSlot struct {
 	unifiedWordDiffs  map[int]map[int][]changeset.Span
 	mdHunks           map[int]*renderedMDHunk
 	mdHunksTheme      string
+	mdHunksPal        highlight.Palette
 	mdHunkTableWidths [][][]int
 	mdGapTopWidths    map[int][]int
 	mdGapBotWidths    map[int][]int
@@ -631,9 +632,10 @@ func (s *fileSlot) gapMDTableWidths(gapKey, newLineNum int) []int {
 
 func (s *fileSlot) getRenderedMDHunk(hunkIdx int, hk changeset.Hunk, themeName string, pal highlight.Palette, hl *highlight.Highlighter) *renderedMDHunk {
 	s.ensureMDTableWidths()
-	if s.mdHunksTheme != themeName {
+	if s.mdHunksTheme != themeName || s.mdHunksPal != pal {
 		s.mdHunks = nil
 		s.mdHunksTheme = themeName
+		s.mdHunksPal = pal
 	}
 	if s.mdHunks != nil {
 		if rh, ok := s.mdHunks[hunkIdx]; ok {

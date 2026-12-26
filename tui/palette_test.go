@@ -267,11 +267,11 @@ func TestHunkHeaderSyntaxContextCommentWordDiffAndGoConstants(t *testing.T) {
 			foundCommentWordDiff, foundHunkSyntax, foundModelRAP)
 	}
 
-	// Mixed code + trailing added comment ("+absent uint32 // note") keeps code in full AddStrongBG
-	// while softening both the space before "//" and the comment body; JSX pal.Muted ("+<Button />") keeps full AddStrongBG.
+	// Mixed unspanned code + trailing added comment ("+x := newVar // note") keeps code in full AddStrongBG
+	// while splitting cleanly before the space preceding "//" so the space and comment share softened pill BG.
 	trailPatch := []byte(
 		"diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1,1 +1,1 @@\n" +
-			"-\tabsent int64\n+\tabsent uint32 // how many runs\n",
+			"-\tlongerExistingPrefix := oldVar\n+\tlongerExistingPrefix := newVar // runs\n",
 	)
 	eGo := changeset.FileEntry{Index: 0, Path: "a.go", Status: changeset.StatusModified, Added: 1, Deleted: 1}
 	app.applyEntries([]changeset.FileEntry{eGo})
@@ -281,9 +281,9 @@ func TestHunkHeaderSyntaxContextCommentWordDiffAndGoConstants(t *testing.T) {
 	for y := 0; y < 20; y++ {
 		row := readSimRow(sim, y, 130)
 		runes := []rune(row)
-		if strings.Contains(row, "absent uint32 // how many runs") {
-			tyCol := runeSubIndex(runes, []rune("uint32"))
-			slashCol := runeSubIndex(runes, []rune("// how"))
+		if strings.Contains(row, "longerExistingPrefix := newVar // runs") {
+			tyCol := runeSubIndex(runes, []rune("newVar"))
+			slashCol := runeSubIndex(runes, []rune("// runs"))
 			if tyCol >= 0 && slashCol > 0 {
 				_, _, tySt, _ := sim.GetContent(tyCol, y)
 				_, _, spSt, _ := sim.GetContent(slashCol-1, y)
@@ -292,7 +292,7 @@ func TestHunkHeaderSyntaxContextCommentWordDiffAndGoConstants(t *testing.T) {
 				_, spBG, _ := spSt.Decompose()
 				_, slBG, _ := slSt.Decompose()
 				if tyBG != app.theme.AddStrongBG {
-					t.Fatalf("expected edited code token uint32 to keep full AddStrongBG (%v), got %v", app.theme.AddStrongBG, tyBG)
+					t.Fatalf("expected edited unspanned variable newVar to keep full AddStrongBG (%v), got %v", app.theme.AddStrongBG, tyBG)
 				}
 				if spBG == app.theme.AddStrongBG || spBG != slBG {
 					t.Fatalf("expected space before trailing // comment to share softened comment pill BG (%v), got %v", slBG, spBG)

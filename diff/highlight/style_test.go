@@ -508,6 +508,20 @@ func TestGoSemanticHighlighting(t *testing.T) {
 			want:    map[string]tcell.Color{"Client": pal.Type, "newClient": pal.Func},
 			plainFG: []string{"globalClient", "http"},
 		},
+		{
+			line:    "func WithHandlers(opts ...Option, handlers ...pkg.Handler) {",
+			want:    map[string]tcell.Color{"func": pal.Keyword, "WithHandlers": pal.Func, "Option": pal.Type, "Handler": pal.Type},
+			plainFG: []string{"opts", "handlers", "pkg"},
+		},
+		{
+			line:    "\tpkg.BaseModel `json:\",inline\"`",
+			want:    map[string]tcell.Color{"BaseModel": pal.Type, "`json:\",inline\"`": pal.Type},
+			plainFG: []string{"pkg"},
+		},
+		{
+			line: "\tEmbeddedMeta `yaml:\",inline\"`",
+			want: map[string]tcell.Color{"EmbeddedMeta": pal.Type, "`yaml:\",inline\"`": pal.Type},
+		},
 	}
 	for _, tc := range extraCases {
 		spans := h.Line("app.go", tc.line)

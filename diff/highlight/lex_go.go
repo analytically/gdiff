@@ -442,7 +442,7 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 				j++
 			}
 			word := text[i:j]
-			isSelector := i > 0 && text[i-1] == '.'
+			isSelector := i > 0 && text[i-1] == '.' && (i < 2 || text[i-2] != '.')
 			isCall := j < n && text[j] == '('
 			hasDotAfter := j < n && text[j] == '.'
 			hasBracketAfter := j < n && text[j] == '['
@@ -462,7 +462,7 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 					}
 					expectTypeExpr = false
 				case !hasDotAfter && (expectTypeExpr || topDelim == 'T' || topDelim == 'M' || inDeclTypeZone || inSig ||
-					isGoCompositeLitType(text, trimmed, i, j) ||
+					isGoCompositeLitType(text, trimmed, i, j) || isGoFollowedByStructTag(text, j) ||
 					(word[0] >= 'A' && word[0] <= 'Z' && (isTypeQualifiedSelector(text, i) || isGoParenPtrTypeConv(text, i, j) || isGoCasePtrType(text, i, word)))):
 					spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Type})
 					if hasBracketAfter {
@@ -540,7 +540,7 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
 			case expectTypeExpr || topDelim == 'T' || topDelim == 'M' || inDeclTypeZone ||
 				(inSig && topDelim != 'A' && isGoSigIdentTypeFast(text, funcSigStart, funcSigEnd, i, j, delimDepth, topDelim, &delimPos, &lastParenOpen, &lastParenHasNamed)) ||
-				isGoCompositeLitType(text, trimmed, i, j) ||
+				isGoCompositeLitType(text, trimmed, i, j) || isGoFollowedByStructTag(text, j) ||
 				(word[0] >= 'A' && word[0] <= 'Z' && (isGoParenPtrTypeConv(text, i, j) || isGoCasePtrType(text, i, word))):
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Type})
 				if hasBracketAfter {
@@ -2068,6 +2068,22 @@ func hasGoGenericFuncParams(text string, bracketStart int) bool {
 		j++
 	}
 	return j < n && text[j] == '('
+}
+
+func isGoFollowedByStructTag(text string, identEnd int) bool {
+	n := len(text)
+	k := identEnd
+	for k < n && (text[k] == ' ' || text[k] == '\t') {
+		k++
+	}
+	if k == identEnd || k >= n || text[k] != '`' {
+		return false
+	}
+	closeTick := strings.IndexByte(text[k+1:], '`')
+	if closeTick < 0 {
+		return false
+	}
+	return isGoStructTagContext(text, k, k+1+closeTick+1)
 }
 
 func isGoStructTagContext(text string, start, end int) bool {

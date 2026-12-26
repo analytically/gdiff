@@ -1835,10 +1835,20 @@ func (a *App) composeStyleRun(base tcell.Style, baseBG tcell.Color, text string,
 					pillCommentFG := commentFG
 					if !useCommentPill && ov.isWordDiff && !a.activeMDRendered && hasNextSyn &&
 						nextSyn.Start < sp.End && nextSyn.FG != tcell.ColorDefault &&
-						nextSyn.FG == paletteFromTheme(a.theme).Comment &&
-						isSpacesOrTabs(text[byteIdx:min(nextSyn.Start, len(text))]) {
-						useCommentPill = true
-						pillCommentFG = nextSyn.FG
+						nextSyn.FG == paletteFromTheme(a.theme).Comment {
+						wsStart := min(nextSyn.Start, len(text))
+						for wsStart > byteIdx && (text[wsStart-1] == ' ' || text[wsStart-1] == '\t') {
+							wsStart--
+						}
+						if wsStart == byteIdx && wsStart < nextSyn.Start {
+							useCommentPill = true
+							pillCommentFG = nextSyn.FG
+						} else if wsStart > byteIdx && wsStart < segEnd {
+							// Split run before the pre-comment whitespace so unspanned tokens
+							// (e.g. "newVar // note" or "foo(bar) // note") end their bright
+							// AddStrongBG pill right before the space preceding "//".
+							segEnd = wsStart
+						}
 					}
 					if useCommentPill {
 						pillBG := mixRGB(baseBG, ov.bg, 45)
@@ -2049,7 +2059,8 @@ func (a *App) drawBreadcrumbs(x, y, w int) {
 			}
 		}
 		hunkIdx = hi
-		ctxPrefix, ctxBody = formatBreadcrumbContextParts(slot.diff.Hunks[hi].Header)
+		hdrExpanded := expandTabs(slot.diff.Hunks[hi].Header, a.tabWidthForFile(slot.entry.Path))
+		ctxPrefix, ctxBody = formatBreadcrumbContextParts(hdrExpanded)
 	}
 
 	// Reserve right-aligned hunk counter and compact +/- stats when width permits.
@@ -2190,18 +2201,6 @@ func (a *App) drawBreadcrumbs(x, y, w int) {
 			drawText(a.screen, leftMaxX-1, y, leftMaxX, "…", st)
 		}
 	}
-}
-
-func isSpacesOrTabs(s string) bool {
-	if len(s) == 0 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] != ' ' && s[i] != '\t' {
-			return false
-		}
-	}
-	return true
 }
 
 func (a *App) drawSyntaxContext(x, y, maxX int, hlPath, ctx string, base tcell.Style, defaultFG tcell.Color) int {
