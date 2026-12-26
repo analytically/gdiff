@@ -122,6 +122,7 @@ func (w *Watcher) Run(ctx context.Context, initialPaths []string, out chan<- Eve
 		}
 	}
 
+	refFull := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -143,10 +144,17 @@ func (w *Watcher) Run(ctx context.Context, initialPaths []string, out chan<- Eve
 				if strings.HasSuffix(base, ".lock") {
 					continue
 				}
-				if base == "HEAD" || base == "index" || base == "packed-refs" || strings.Contains(clean, string(filepath.Separator)+"refs"+string(filepath.Separator)) {
+				if base == "index" {
 					full = true
 					schedule()
+				} else if base == "HEAD" || base == "packed-refs" || strings.Contains(clean, string(filepath.Separator)+"refs"+string(filepath.Separator)) {
+					full = true
+					refFull = true
+					schedule()
 				}
+				continue
+			}
+			if isTransientEditorArtifact(filepath.Base(clean)) {
 				continue
 			}
 			rel, err := filepath.Rel(w.repoDir, clean)
@@ -171,7 +179,7 @@ func (w *Watcher) Run(ctx context.Context, initialPaths []string, out chan<- Eve
 		case <-timerCh:
 			timerCh = nil
 			maxWaitEnd = time.Time{}
-			ev := Event{FullRefresh: full}
+			ev := Event{FullRefresh: full, IndexOnly: full && !refFull}
 			if !full {
 				ev.Paths = make([]string, 0, len(pending))
 				for p := range pending {
@@ -179,6 +187,7 @@ func (w *Watcher) Run(ctx context.Context, initialPaths []string, out chan<- Eve
 				}
 			}
 			full = false
+			refFull = false
 			clear(pending)
 			select {
 			case out <- ev:

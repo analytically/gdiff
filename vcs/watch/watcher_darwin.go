@@ -344,7 +344,7 @@ func buildDarwinExclusions(repoRoot, gitRoot string, initialPaths []string) []st
 		add(filepath.Join(gitRoot, "gdiff"))
 	}
 	if repoRoot != "" {
-		candidates := []string{"node_modules", ".next", ".build", ".cache", ".venv"}
+		candidates := []string{"node_modules", ".next", ".build", ".cache", ".venv", ".idea"}
 		if _, err := os.Stat(filepath.Join(repoRoot, "Cargo.toml")); err == nil {
 			candidates = append([]string{"target"}, candidates...)
 		} else if _, err := os.Stat(filepath.Join(repoRoot, "pom.xml")); err == nil {
@@ -384,7 +384,11 @@ func (w *Watcher) Run(ctx context.Context, initialPaths []string, out chan<- Eve
 		roots = append(roots, repoRoot)
 	}
 	if needsSeparateGitWatch(repoRoot, gitRoot) {
-		roots = append(roots, gitRoot)
+		if commonRoot := commonGitDir(gitRoot); commonRoot != "" && needsSeparateGitWatch(repoRoot, commonRoot) {
+			roots = append(roots, commonRoot)
+		} else {
+			roots = append(roots, gitRoot)
+		}
 	}
 	if len(roots) == 0 {
 		return errors.New("fsevents: no valid directory to watch")
@@ -564,12 +568,18 @@ func (w *Watcher) Run(ctx context.Context, initialPaths []string, out chan<- Eve
 				schedule()
 				continue
 			}
-			rel, full, ok := classifyPath(repoRoot, gitRoot, raw.path)
+			rel, full, refChange, ok := classifyPath(repoRoot, gitRoot, raw.path)
 			if !ok {
 				continue
 			}
-			if full || raw.dirMoved {
-				batch.markFull()
+			if full {
+				if refChange {
+					batch.markFull()
+				} else {
+					batch.markIndexFull()
+				}
+			} else if raw.dirMoved {
+				batch.markIndexFull()
 			} else {
 				batch.addPath(rel)
 			}

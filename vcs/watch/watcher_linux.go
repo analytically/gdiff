@@ -199,8 +199,9 @@ func (w *Watcher) Run(ctx context.Context, initialPaths []string, out chan<- Eve
 		gitPrefix = filepath.Clean(w.gitDir) + string(filepath.Separator)
 	}
 
+	refFull := false
 	flush := func() {
-		ev := Event{FullRefresh: full}
+		ev := Event{FullRefresh: full, IndexOnly: full && !refFull}
 		if !full {
 			ev.Paths = make([]string, 0, len(pending))
 			for p := range pending {
@@ -208,6 +209,7 @@ func (w *Watcher) Run(ctx context.Context, initialPaths []string, out chan<- Eve
 			}
 		}
 		full = false
+		refFull = false
 		clear(pending)
 		deadline = time.Time{}
 		maxWaitEnd = time.Time{}
@@ -277,6 +279,7 @@ func (w *Watcher) Run(ctx context.Context, initialPaths []string, out chan<- Eve
 					// Handle overflow cleanly with a single full refresh.
 					if raw.Mask&unix.IN_Q_OVERFLOW != 0 {
 						full = true
+						refFull = true
 						schedule()
 						offset += nameLen
 						continue
@@ -357,10 +360,18 @@ func (w *Watcher) Run(ctx context.Context, initialPaths []string, out chan<- Eve
 						if strings.HasSuffix(base, ".lock") {
 							continue
 						}
-						if base == "HEAD" || base == "index" || base == "packed-refs" || strings.Contains(fullPath, string(filepath.Separator)+"refs"+string(filepath.Separator)) {
+						if base == "index" {
 							full = true
 							schedule()
+						} else if base == "HEAD" || base == "packed-refs" || strings.Contains(fullPath, string(filepath.Separator)+"refs"+string(filepath.Separator)) {
+							full = true
+							refFull = true
+							schedule()
 						}
+						continue
+					}
+
+					if isTransientEditorArtifact(filepath.Base(fullPath)) {
 						continue
 					}
 
