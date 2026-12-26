@@ -130,6 +130,10 @@ Options:
   --no-hide-go-imports          show import blocks in Go diffs
   --collapse-generated          auto-collapse generated, lockfile, and vendored diffs
   --no-collapse-generated       expand generated, lockfile, and vendored diffs by default
+  --structural                  enable AST structural diffing for supported languages
+  --no-structural               disable AST structural diffing
+  --ignore-comments             ignore comment-only changes in AST structural diffs
+  --no-ignore-comments          show comment changes in AST structural diffs
   --render-markdown             render Markdown diffs as styled prose
   --no-render-markdown          show raw Markdown syntax in diffs
   --ignore-whitespace           ignore whitespace-only changes (git diff -w)
@@ -186,6 +190,10 @@ Options:
   --no-hide-go-imports          show import blocks in Go diffs
   --collapse-generated          auto-collapse generated, lockfile, and vendored diffs
   --no-collapse-generated       expand generated, lockfile, and vendored diffs by default
+  --structural                  enable AST structural diffing for supported languages
+  --no-structural               disable AST structural diffing
+  --ignore-comments             ignore comment-only changes in AST structural diffs
+  --no-ignore-comments          show comment changes in AST structural diffs
   --render-markdown             render Markdown diffs as styled prose
   --no-render-markdown          show raw Markdown syntax in diffs
   --ignore-whitespace           ignore whitespace-only changes (git diff -w)

@@ -342,6 +342,10 @@ func (a *App) menuItems(id menuID) []menuItem {
 				a.toggleStructural()
 				return false
 			}},
+			{label: "Ignore AST comments", checked: &a.opts.IgnoreComments, action: func(a *App) bool {
+				a.toggleIgnoreComments()
+				return false
+			}},
 			{label: "Render markdown", hint: "P", checked: &a.opts.RenderMarkdown, action: func(a *App) bool {
 				a.toggleRenderMarkdown()
 				return false
@@ -1258,6 +1262,14 @@ func (a *App) paletteCommands() []paletteCmd {
 		}},
 		{label: "View: Toggle moved-block indicators (S)", group: "View", action: func(a *App) bool {
 			a.toggleMovedBlocks()
+			return false
+		}},
+		{label: "View: Toggle structural AST diff (a)", group: "View", action: func(a *App) bool {
+			a.toggleStructural()
+			return false
+		}},
+		{label: "View: Toggle ignore AST comments", group: "View", action: func(a *App) bool {
+			a.toggleIgnoreComments()
 			return false
 		}},
 		{label: "View: Toggle hide mermaid diffs (M)", group: "View", action: func(a *App) bool {

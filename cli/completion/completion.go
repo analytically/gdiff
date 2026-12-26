@@ -34,7 +34,7 @@ _gdiff_complete() {
   fi
 
   local top_cmds="open diff show status log gh stash patch resume pager difftool review-pack reviews structural send session markup skill extension ext update feedback completion daemon"
-  local common_flags="--mode --cursor-line --theme --agent-context --coverage --no-coverage --hide-mermaid --no-hide-mermaid --hide-go-imports --no-hide-go-imports --render-markdown --no-render-markdown --ignore-whitespace --no-ignore-whitespace --ignore-all-space --pager --experimental --line-numbers --no-line-numbers -x --tab-width --file-gap --hunk-gap --wheel-scroll-lines --scroll-off --wrap --no-wrap --hunk-headers --no-hunk-headers --sidebar --no-sidebar --agent-notes --no-agent-notes --transparent-bg --no-transparent-bg --vcs --extension --no-extensions --disable-extension --enable-extension -h --help"
+  local common_flags="--mode --cursor-line --theme --agent-context --coverage --no-coverage --hide-mermaid --no-hide-mermaid --hide-go-imports --no-hide-go-imports --collapse-generated --no-collapse-generated --structural --no-structural --ignore-comments --no-ignore-comments --render-markdown --no-render-markdown --ignore-whitespace --no-ignore-whitespace --ignore-all-space --pager --experimental --line-numbers --no-line-numbers -x --tab-width --file-gap --hunk-gap --wheel-scroll-lines --scroll-off --wrap --no-wrap --hunk-headers --no-hunk-headers --sidebar --no-sidebar --agent-notes --no-agent-notes --transparent-bg --no-transparent-bg --vcs --extension --no-extensions --disable-extension --enable-extension -h --help"
 
   case "$prev" in
     --mode) COMPREPLY=( $(compgen -W "auto split unified smart" -- "$cur") ); return 0 ;;
@@ -111,7 +111,7 @@ _gdiff_complete() {
     reviews)
       COMPREPLY=( $(compgen -W "approve --json -h --help" -- "$cur") ) ;;
     structural)
-      COMPREPLY=( $(compgen -W "--difft --json -h --help" -- "$cur") ) ;;
+      COMPREPLY=( $(compgen -W "--difft --ignore-comments --json -h --help" -- "$cur") ) ;;
     send)
       COMPREPLY=( $(compgen -W "--list --to --session --commit --pointer --repo --json -h --help" -- "$cur") ) ;;
     *)
@@ -187,13 +187,13 @@ _gdiff() {
       fi ;;
     diff)
       if [[ "$PREFIX" == -* ]]; then
-        _values 'diff option' --mode --cursor-line --theme --agent-context --coverage --no-coverage --hide-mermaid --no-hide-mermaid --hide-go-imports --no-hide-go-imports --render-markdown --no-render-markdown --ignore-whitespace --no-ignore-whitespace --ignore-all-space --pager --experimental --line-numbers --no-line-numbers --tab-width --file-gap --hunk-gap --wheel-scroll-lines --scroll-off --wrap --no-wrap --hunk-headers --no-hunk-headers --sidebar --no-sidebar --agent-notes --no-agent-notes --transparent-bg --no-transparent-bg --vcs --web --no-open --files --staged --cached --exclude-untracked --no-exclude-untracked --benchmark --help
+        _values 'diff option' --mode --cursor-line --theme --agent-context --coverage --no-coverage --hide-mermaid --no-hide-mermaid --hide-go-imports --no-hide-go-imports --collapse-generated --no-collapse-generated --structural --no-structural --ignore-comments --no-ignore-comments --render-markdown --no-render-markdown --ignore-whitespace --no-ignore-whitespace --ignore-all-space --pager --experimental --line-numbers --no-line-numbers --tab-width --file-gap --hunk-gap --wheel-scroll-lines --scroll-off --wrap --no-wrap --hunk-headers --no-hunk-headers --sidebar --no-sidebar --agent-notes --no-agent-notes --transparent-bg --no-transparent-bg --vcs --web --no-open --files --staged --cached --exclude-untracked --no-exclude-untracked --benchmark --help
       else
         _files
       fi ;;
     show|patch)
       if [[ "$PREFIX" == -* ]]; then
-        _values 'review option' --mode --cursor-line --theme --agent-context --coverage --no-coverage --hide-mermaid --no-hide-mermaid --hide-go-imports --no-hide-go-imports --render-markdown --no-render-markdown --ignore-whitespace --no-ignore-whitespace --ignore-all-space --pager --experimental --line-numbers --no-line-numbers --tab-width --file-gap --hunk-gap --wheel-scroll-lines --scroll-off --wrap --no-wrap --hunk-headers --no-hunk-headers --sidebar --no-sidebar --agent-notes --no-agent-notes --transparent-bg --no-transparent-bg --vcs --web --no-open --benchmark --help
+        _values 'review option' --mode --cursor-line --theme --agent-context --coverage --no-coverage --hide-mermaid --no-hide-mermaid --hide-go-imports --no-hide-go-imports --collapse-generated --no-collapse-generated --structural --no-structural --ignore-comments --no-ignore-comments --render-markdown --no-render-markdown --ignore-whitespace --no-ignore-whitespace --ignore-all-space --pager --experimental --line-numbers --no-line-numbers --tab-width --file-gap --hunk-gap --wheel-scroll-lines --scroll-off --wrap --no-wrap --hunk-headers --no-hunk-headers --sidebar --no-sidebar --agent-notes --no-agent-notes --transparent-bg --no-transparent-bg --vcs --web --no-open --benchmark --help
       else
         _files
       fi ;;
@@ -211,7 +211,7 @@ _gdiff() {
       _values 'reviews command' approve --json --help ;;
     structural)
       if [[ "$PREFIX" == -* ]]; then
-        _values 'structural option' --difft --json --help
+        _values 'structural option' --difft --ignore-comments --json --help
       else
         _files
       fi ;;

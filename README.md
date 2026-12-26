@@ -53,6 +53,7 @@ Review massive diffs instantaneously with zero-lag lazy loading, IntelliJ-grade 
 ### 5. Structural AST Diffs (`a`) & Moved-Block Detection (`S`)
 - **Zero-dependency Go & JSON AST engine:** Built-in declaration-level diffing (`added`, `removed`, `modified`, `signature`, `renamed` via canonical AST body hashing) for `.go` and path-level structural diffing for `.json`.
 - **17+ languages via `difft` (difftastic):** Bundled in release archives for C, C++, OpenCL, CUDA, Metal, Rust, Python, JS/TS, Nix, Shell, TOML, and YAML—rendering enclosing function/kernel names, aligned ±2 context lines, OpenCL qualifier masking, and exact AST token change spans as word-diff pills.
+- **Optional comment filtering (`--ignore-comments`):** Suppresses comment-only edits across both the built-in Go AST engine (doc, inline, trailing, and multiline `/* … */` comments while preserving string/raw literals) and `difft --ignore-comments`, toggled live via **View → Ignore AST comments** or `ignore_comments = true` in `config.toml`.
 - **Moved-block detection (`S`):** Highlights relocated code blocks with `↪` origin/destination cross-references.
 
 ### 6. Commits Timeline & Rebase-Safe Review Rounds (`Shift+Tab`)
@@ -228,7 +229,7 @@ git -c core.pager="gdiff pager" log -p -n 3
 | `gdiff stash show [ref]` | Review a Git stash entry |
 | `gdiff review-pack [ref] [--record] [--coverage <path>] [--json]` | Print commit diff + structural + coverage + rebase bundle for an agent |
 | `gdiff reviews [--json]` / `approve <commit>` | List commit review rounds and branch totals / mark approved |
-| `gdiff structural [ref] [--json] [--difft <old> <new>]` | Analyze Go AST symbol changes and moved blocks |
+| `gdiff structural [ref] [--ignore-comments] [--json] [--difft <old> <new>]` | Analyze Go AST symbol changes and moved blocks |
 | `gdiff session <subcommand>` | Inspect or control a live session (`list`, `get`, `context`, `review`, `navigate`, `reload`, `comment`, `highlight`, `open`) |
 | `gdiff daemon <serve\|status\|restart>` | Manage the local loopback session daemon |
 | `gdiff markup <render\|guide>` | Preview experimental STML note markup |
@@ -286,7 +287,6 @@ go test -race -count=1 ./...
 
 - **No JS/TS extension runtime:** extension CLI flags and `gdiff extension install|list|update|remove` work, but Go does not execute dynamic JavaScript/TypeScript plugins.
 - **Optional external tools:** `difft` (for C/C++/OpenCL/CUDA/Rust/Python/JS/TS AST diffs), `jj`, and `sl` are invoked when installed on `PATH`.
-- **AST comment handling:** both the Go AST and `difft` backends surface comment changes (there is no option to hide comment-only edits or pass `--ignore-comments` yet).
 - **Daemon auth:** uses owner-private `0600` bearer tokens rather than Ed25519 signed grants.
 - **Web view:** `--web` serves a lightweight embedded review page rather than Hunk's React/`@pierre/diffs` web app.
 

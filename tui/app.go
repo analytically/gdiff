@@ -5014,7 +5014,7 @@ func (a *App) toggleMovedBlocks() {
 			loaded = append(loaded, *a.slots[i].diff)
 		}
 	}
-	a.movedBlocks = diff.DetectMovedBlocks(loaded, 3)
+	a.movedBlocks = diff.DetectMovedBlocksOpts(loaded, 3, a.opts.IgnoreComments)
 	a.movedLines = diff.IndexMovedLines(a.movedBlocks)
 	a.showMoved = true
 	a.savePref(func(p *config.Preferences) { p.ShowMoved = ptrBool(true) })

@@ -46,6 +46,12 @@ func FindDifft() (string, bool) {
 
 // RunDifft runs difftastic side-by-side structural diff on two files.
 func RunDifft(ctx context.Context, oldPath, newPath string, width int, color bool) (string, error) {
+	return RunDifftWithOptions(ctx, oldPath, newPath, width, color, DifftOptions{})
+}
+
+// RunDifftWithOptions runs difftastic side-by-side structural diff on two files
+// with optional CLI flags (such as --ignore-comments and --tab-width).
+func RunDifftWithOptions(ctx context.Context, oldPath, newPath string, width int, color bool, dopts DifftOptions) (string, error) {
 	bin, ok := FindDifft()
 	if !ok {
 		return "", fmt.Errorf("difft (difftastic) not found on PATH")
@@ -61,10 +67,14 @@ func RunDifft(ctx context.Context, oldPath, newPath string, width int, color boo
 		"--display", "side-by-side",
 		"--color=" + colorMode,
 		"--width=" + strconv.Itoa(width),
-		"--",
-		oldPath,
-		newPath,
 	}
+	if dopts.IgnoreComments {
+		args = append(args, "--ignore-comments")
+	}
+	if dopts.TabWidth > 0 {
+		args = append(args, "--tab-width="+strconv.Itoa(dopts.TabWidth))
+	}
+	args = append(args, "--", oldPath, newPath)
 	cmd := exec.CommandContext(ctx, bin, args...)
 	var out, errBuf bytes.Buffer
 	cmd.Stdout = &out

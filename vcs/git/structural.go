@@ -15,6 +15,12 @@ import (
 // declaration diffing for every changed .go file. If ref is empty, it inspects the
 // working tree against HEAD.
 func AnalyzeStructural(ctx context.Context, repoDir, ref string, pathspecs []string) (diff.StructuralReport, error) {
+	return AnalyzeStructuralWithOptions(ctx, repoDir, ref, pathspecs, false)
+}
+
+// AnalyzeStructuralWithOptions runs pure-Go moved-block detection and Go AST
+// declaration diffing, optionally suppressing comment-only moved blocks.
+func AnalyzeStructuralWithOptions(ctx context.Context, repoDir, ref string, pathspecs []string, ignoreComments bool) (diff.StructuralReport, error) {
 	if ref != "" {
 		if err := validateGitRef(ref); err != nil {
 			return diff.StructuralReport{}, err
@@ -33,7 +39,7 @@ func AnalyzeStructural(ctx context.Context, repoDir, ref string, pathspecs []str
 	if err != nil {
 		return diff.StructuralReport{}, err
 	}
-	return analyzeStructuralFromPatch(ctx, repoDir, ref, patchOut), nil
+	return analyzeStructuralFromPatchOpts(ctx, repoDir, ref, patchOut, ignoreComments), nil
 }
 
 func readSafeWorkFile(repoDir, rel string, maxBytes int64) []byte {
@@ -206,6 +212,10 @@ func ReadOldSideFile(ctx context.Context, opts changeset.Options, relPath string
 }
 
 func analyzeStructuralFromPatch(ctx context.Context, repoDir, ref string, patchOut []byte) diff.StructuralReport {
+	return analyzeStructuralFromPatchOpts(ctx, repoDir, ref, patchOut, false)
+}
+
+func analyzeStructuralFromPatchOpts(ctx context.Context, repoDir, ref string, patchOut []byte, ignoreComments bool) diff.StructuralReport {
 	slices := diff.IndexPatch(patchOut)
 	diffs := make([]changeset.FileDiff, 0, len(slices))
 	var rep diff.StructuralReport
@@ -240,7 +250,7 @@ func analyzeStructuralFromPatch(ctx context.Context, repoDir, ref string, patchO
 			rep.Symbols = append(rep.Symbols, changes...)
 		}
 	}
-	rep.Moved = diff.DetectMovedBlocks(diffs, 3)
+	rep.Moved = diff.DetectMovedBlocksOpts(diffs, 3, ignoreComments)
 	return rep
 }
 
@@ -253,6 +263,8 @@ func LoadFileStructuralDiff(ctx context.Context, opts changeset.Options, entry c
 	if opts.Source == changeset.SourcePatch || opts.Source == changeset.SourceStash {
 		return changeset.FileDiff{}, false
 	}
+	sopts := diff.StructuralOptions{IgnoreComments: opts.IgnoreComments}
+	dopts := diff.DifftOptions{TabWidth: opts.TabWidth, IgnoreComments: opts.IgnoreComments}
 	if opts.Source == changeset.SourceFiles {
 		oldInfo, err1 := os.Stat(opts.From)
 		newInfo, err2 := os.Stat(opts.To)
@@ -264,10 +276,10 @@ func LoadFileStructuralDiff(ctx context.Context, opts changeset.Options, entry c
 		if err1 != nil || err2 != nil {
 			return changeset.FileDiff{}, false
 		}
-		if fd, ok := diff.BuildStructuralFileDiff(entry, oldSrc, newSrc); ok {
+		if fd, ok := diff.BuildStructuralFileDiffWithOptions(entry, oldSrc, newSrc, sopts); ok {
 			return fd, true
 		}
-		return diff.BuildDifftStructuralDiffWithOptions(ctx, entry, oldSrc, newSrc, diff.DifftOptions{TabWidth: opts.TabWidth})
+		return diff.BuildDifftStructuralDiffWithOptions(ctx, entry, oldSrc, newSrc, dopts)
 	}
 	if opts.RepoDir == "" {
 		return changeset.FileDiff{}, false
@@ -347,8 +359,8 @@ func LoadFileStructuralDiff(ctx context.Context, opts changeset.Options, entry c
 			}
 		}
 	}
-	if fd, ok := diff.BuildStructuralFileDiff(entry, oldSrc, newSrc); ok {
+	if fd, ok := diff.BuildStructuralFileDiffWithOptions(entry, oldSrc, newSrc, sopts); ok {
 		return fd, true
 	}
-	return diff.BuildDifftStructuralDiffWithOptions(ctx, entry, oldSrc, newSrc, diff.DifftOptions{TabWidth: opts.TabWidth})
+	return diff.BuildDifftStructuralDiffWithOptions(ctx, entry, oldSrc, newSrc, dopts)
 }

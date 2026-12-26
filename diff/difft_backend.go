@@ -20,15 +20,17 @@ const difftCacheMax = 128
 
 // DifftOptions configures optional difft CLI flags.
 type DifftOptions struct {
-	TabWidth int
+	TabWidth       int
+	IgnoreComments bool
 }
 
 type difftCacheKey struct {
-	ext      string
-	status   changeset.ChangeStatus
-	tabWidth int
-	oldHash  [32]byte
-	newHash  [32]byte
+	ext            string
+	status         changeset.ChangeStatus
+	tabWidth       int
+	ignoreComments bool
+	oldHash        [32]byte
+	newHash        [32]byte
 }
 
 type difftCacheEntry struct {
@@ -232,11 +234,12 @@ func BuildDifftStructuralDiffWithOptions(ctx context.Context, entry changeset.Fi
 
 	ext := strings.ToLower(filepath.Ext(entry.Path))
 	ck := difftCacheKey{
-		ext:      ext,
-		status:   entry.Status,
-		tabWidth: dopts.TabWidth,
-		oldHash:  sha256.Sum256(oldSrc),
-		newHash:  sha256.Sum256(newSrc),
+		ext:            ext,
+		status:         entry.Status,
+		tabWidth:       dopts.TabWidth,
+		ignoreComments: dopts.IgnoreComments,
+		oldHash:        sha256.Sum256(oldSrc),
+		newHash:        sha256.Sum256(newSrc),
 	}
 	if cached, ok, hit := difftCacheGet(ck); hit {
 		cached.Entry.Path = entry.Path
@@ -266,6 +269,9 @@ func BuildDifftStructuralDiffWithOptions(ctx context.Context, entry changeset.Fi
 	}
 
 	baseArgs := []string{"--display=json", "--color=never", "--syntax-highlight=off"}
+	if dopts.IgnoreComments {
+		baseArgs = append(baseArgs, "--ignore-comments")
+	}
 	if dopts.TabWidth > 0 {
 		baseArgs = append(baseArgs, "--tab-width="+strconv.Itoa(dopts.TabWidth))
 	}

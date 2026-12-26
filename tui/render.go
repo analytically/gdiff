@@ -2420,6 +2420,10 @@ func (a *App) drawFooter(w, y int) {
 		lx = sep(lx)
 		lx = drawText(a.screen, lx, y, w-1, "no-imp", st)
 	}
+	if a.opts.Structural && a.opts.IgnoreComments {
+		lx = sep(lx)
+		lx = drawText(a.screen, lx, y, w-1, "no-cmt", st)
+	}
 	if a.opts.Blame {
 		lx = sep(lx)
 		lx = drawText(a.screen, lx, y, w-1, "blame", st)

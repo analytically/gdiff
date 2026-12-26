@@ -33,6 +33,8 @@ type Config struct {
 	IgnoreMode          string                    `toml:"ignore_mode"`
 	ShowWhitespaces     *bool                     `toml:"show_whitespaces"`
 	ItalicComments      *bool                     `toml:"italic_comments"`
+	Structural          *bool                     `toml:"structural"`
+	IgnoreComments      *bool                     `toml:"ignore_comments"`
 	Breadcrumbs         string                    `toml:"breadcrumbs"`
 	TransparentBG       *bool                     `toml:"transparent_bg"`
 	TransparentSidebar  *bool                     `toml:"transparent_sidebar"`

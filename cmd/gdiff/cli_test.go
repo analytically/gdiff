@@ -858,3 +858,85 @@ func TestRound2CLISubdirConfigResumeStagedRefAndReviewsBadge(t *testing.T) {
 		t.Fatalf("expected 'rev ✓' instead of 'rev×0 ✓', got:\n%s", out)
 	}
 }
+
+func TestCLIStructuralAndIgnoreComments(t *testing.T) {
+	bin := gdiffBin(t)
+	repo := createGitRepo(t)
+	stateHome := t.TempDir()
+	cfgHome := t.TempDir()
+	fakeBinDir := t.TempDir()
+	difftArgsLog := filepath.Join(fakeBinDir, "difft.args")
+	fakeDifft := filepath.Join(fakeBinDir, "difft")
+	difftScript := "#!/bin/sh\n" +
+		"printf '%s\\n' \"$*\" >> " + difftArgsLog + "\n" +
+		"printf 'difft-ok\\n'\n"
+	if err := os.WriteFile(fakeDifft, []byte(difftScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	env := []string{
+		"XDG_CONFIG_HOME=" + cfgHome,
+		"XDG_STATE_HOME=" + stateHome,
+		"GDIFF_MCP_DISABLE=1",
+		"PATH=" + fakeBinDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+	}
+	gitEnv := append(env,
+		"GIT_AUTHOR_NAME=Ada", "GIT_AUTHOR_EMAIL=a@b",
+		"GIT_COMMITTER_NAME=Ada", "GIT_COMMITTER_EMAIL=a@b",
+	)
+
+	// Commit a Go file, then commit a comment-only edit + moved comment block.
+	goA := filepath.Join(repo, "a.go")
+	goB := filepath.Join(repo, "b.go")
+	_ = os.WriteFile(goA, []byte("package p\n\n// banner 1\n// banner 2\n// banner 3\n// OldDoc.\nfunc Run() int { return 1 }\n"), 0o644)
+	_ = os.WriteFile(goB, []byte("package p\n\nfunc Other() int { return 2 }\n"), 0o644)
+	runCmd(t, repo, gitEnv, "", "git", "add", "a.go", "b.go")
+	runCmd(t, repo, gitEnv, "", "git", "commit", "-qm", "add go files")
+
+	_ = os.WriteFile(goA, []byte("package p\n\n// NewDoc.\nfunc Run() int {\n\t// inline comment\n\treturn 1\n}\n"), 0o644)
+	_ = os.WriteFile(goB, []byte("package p\n\n// banner 1\n// banner 2\n// banner 3\nfunc Other() int { return 2 }\n"), 0o644)
+	runCmd(t, repo, gitEnv, "", "git", "commit", "-qa", "-m", "comment-only go commit")
+
+	// 1. `gdiff show HEAD --structural` surfaces comment changes, while `--structural --ignore-comments` suppresses them.
+	code, outWith, errOut := runCmd(t, repo, env, "", bin, "show", "HEAD", "--structural", "--no-extensions")
+	if code != 0 || !strings.Contains(outWith, "NewDoc") {
+		t.Fatalf("show --structural expected comment diff, code=%d out=%q err=%q", code, outWith, errOut)
+	}
+	code, outIgn, errOut := runCmd(t, repo, env, "", bin, "show", "HEAD", "--structural", "--ignore-comments", "--no-extensions")
+	if code != 0 || strings.Contains(outIgn, "NewDoc") || strings.Contains(outIgn, "inline comment") || strings.Contains(outIgn, "banner 1") {
+		t.Fatalf("show --structural --ignore-comments expected 0 comment hunks, code=%d out=%q err=%q", code, outIgn, errOut)
+	}
+
+	// 2. `--no-ignore-comments` overrides config.toml `ignore_comments = true`.
+	cfgDir := filepath.Join(cfgHome, "gdiff")
+	_ = os.MkdirAll(cfgDir, 0o755)
+	_ = os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte("structural = true\nignore_comments = true\n"), 0o644)
+	code, outCfg, errOut := runCmd(t, repo, env, "", bin, "show", "HEAD", "--no-extensions")
+	if code != 0 || strings.Contains(outCfg, "NewDoc") {
+		t.Fatalf("config ignore_comments=true failed: code=%d out=%q err=%q", code, outCfg, errOut)
+	}
+	code, outOverride, errOut := runCmd(t, repo, env, "", bin, "show", "HEAD", "--no-ignore-comments", "--no-extensions")
+	if code != 0 || !strings.Contains(outOverride, "NewDoc") {
+		t.Fatalf("--no-ignore-comments failed to override config: code=%d out=%q err=%q", code, outOverride, errOut)
+	}
+
+	// 3. `gdiff structural HEAD --ignore-comments` suppresses moved comment-only blocks.
+	code, stWith, errOut := runCmd(t, repo, env, "", bin, "structural", "HEAD")
+	if code != 0 || !strings.Contains(stWith, "banner 1") {
+		t.Fatalf("structural HEAD expected moved comment banner without --ignore-comments, code=%d out=%q err=%q", code, stWith, errOut)
+	}
+	code, stIgn, errOut := runCmd(t, repo, env, "", bin, "structural", "HEAD", "--ignore-comments")
+	if code != 0 || strings.Contains(stIgn, "banner 1") {
+		t.Fatalf("structural HEAD --ignore-comments expected moved comment banner suppressed, code=%d out=%q err=%q", code, stIgn, errOut)
+	}
+
+	// 4. `gdiff structural --difft --ignore-comments <old> <new>` forwards --ignore-comments to difft.
+	code, dOut, errOut := runCmd(t, repo, env, "", bin, "structural", "--difft", "--ignore-comments", goA, goB)
+	if code != 0 || !strings.Contains(dOut, "difft-ok") {
+		t.Fatalf("structural --difft --ignore-comments failed: code=%d out=%q err=%q", code, dOut, errOut)
+	}
+	loggedArgs, _ := os.ReadFile(difftArgsLog)
+	if !strings.Contains(string(loggedArgs), "--ignore-comments") {
+		t.Fatalf("expected --ignore-comments forwarded to difft, got %q", string(loggedArgs))
+	}
+}

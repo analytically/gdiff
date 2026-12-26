@@ -309,3 +309,237 @@ func Run(c Config) int {
 		}
 	}
 }
+
+func TestGoStructuralDiffIgnoreComments(t *testing.T) {
+	entry := changeset.FileEntry{Path: "pkg/ignore_comments.go", Status: changeset.StatusModified}
+
+	// 1. Comment-only edits (package doc, free banner, type/const/func docs, struct field comments,
+	// standalone //, multiline /* ... */, and trailing comment on unchanged code) -> 0 hunks.
+	oldCommentOnly := []byte(`// Package sample old doc.
+package sample
+
+// === Old Section Banner ===
+
+// Opts old doc.
+type Opts struct {
+	// Limit old field doc.
+	Limit int // old trailing field comment
+}
+
+// DefaultLimit old const doc.
+const DefaultLimit = 10
+
+// Process old func doc.
+func Process(o Opts) int {
+	// old single-line comment
+	/* old multiline
+	   block comment */
+	v := o.Limit + DefaultLimit // old trailing note
+	return v /* old inline block */ + 1
+}
+`)
+	newCommentOnly := []byte(`// Package sample new doc with extra detail.
+// Second package doc line.
+package sample
+
+// === New Section Banner ===
+// Extra section comment line.
+
+// Opts new doc.
+type Opts struct {
+	// Limit new field doc.
+	Limit int // new trailing field comment
+}
+
+// DefaultLimit new const doc.
+const DefaultLimit = 10
+
+// Process new func doc.
+func Process(o Opts) int {
+	// new single-line comment
+	// second inline comment line
+	/* new multiline
+	   updated block comment
+	   third line */
+	v := o.Limit + DefaultLimit // new trailing note
+	return v /* new inline block */ + 1
+}
+`)
+
+	fdWithComments, ok := BuildStructuralFileDiffWithOptions(entry, oldCommentOnly, newCommentOnly, StructuralOptions{IgnoreComments: false})
+	if !ok || len(fdWithComments.Hunks) == 0 {
+		t.Fatalf("expected non-empty hunks when IgnoreComments=false, ok=%v hunks=%d", ok, len(fdWithComments.Hunks))
+	}
+
+	fdIgnored, ok := BuildStructuralFileDiffWithOptions(entry, oldCommentOnly, newCommentOnly, StructuralOptions{IgnoreComments: true})
+	if !ok {
+		t.Fatalf("expected BuildStructuralFileDiffWithOptions(IgnoreComments=true) to succeed")
+	}
+	if len(fdIgnored.Hunks) != 0 || fdIgnored.Entry.Added != 0 || fdIgnored.Entry.Deleted != 0 {
+		t.Fatalf("expected 0 hunks and +0/-0 for comment-only Go edits with IgnoreComments=true, got +%d/-%d hunks=%+v",
+			fdIgnored.Entry.Added, fdIgnored.Entry.Deleted, fdIgnored.Hunks)
+	}
+
+	// 2. Mixed code + comment edits inside a modified function and a renamed function:
+	// only real code edits surface, preserving exact 1-based OldNum/NewNum, with all
+	// pure-comment edits and trailing-comment-only edits suppressed.
+	oldMixed := []byte(`package sample
+
+// Compute v1 doc.
+func Compute(x int) int {
+	// step 1 old comment
+	y := x * 2 // trailing v1
+	/* old block
+	   comment */
+	z := y + 1
+	return z
+}
+
+// helperOld v1 doc.
+func helperOld(a int) int {
+	// old helper note
+	return a + 5
+}
+`)
+	newMixed := []byte(`package sample
+
+// Compute v2 doc.
+// Extra doc line shifting line numbers.
+func Compute(x int) int {
+	// step 1 new comment
+	y := x * 2 // trailing v2
+	/* new block
+	   comment
+	   extra */
+	z := y + 10
+	// brand new comment after edit
+	return z
+}
+
+// helperNew v2 doc.
+func helperNew(a int) int {
+	// new helper note
+	return a + 5
+}
+`)
+
+	fdMixed, ok := BuildGoStructuralDiffWithOptions(entry, oldMixed, newMixed, StructuralOptions{IgnoreComments: true})
+	if !ok {
+		t.Fatalf("expected mixed Go AST diff with IgnoreComments=true to succeed")
+	}
+	if len(fdMixed.Hunks) != 2 {
+		t.Fatalf("expected 2 hunks (Compute + renamed helper), got %d: %+v", len(fdMixed.Hunks), fdMixed.Hunks)
+	}
+
+	var sawCodeDel, sawCodeAdd, sawRenameDel, sawRenameAdd bool
+	for _, hk := range fdMixed.Hunks {
+		for _, ln := range hk.Lines {
+			trimmed := strings.TrimSpace(ln.Text)
+			if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "/*") || strings.HasPrefix(trimmed, "*") {
+				t.Fatalf("unexpected pure-comment line in IgnoreComments=true hunk %q: %+v", hk.Header, ln)
+			}
+			if ln.Kind == changeset.LineDelete || ln.Kind == changeset.LineAdd {
+				if strings.Contains(ln.Text, "y := x * 2") {
+					t.Fatalf("unchanged code line with edited trailing comment should be context, got diff line: %+v", ln)
+				}
+			}
+			if ln.Kind == changeset.LineDelete && strings.Contains(ln.Text, "z := y + 1") {
+				sawCodeDel = true
+				if ln.OldNum != 9 {
+					t.Fatalf("expected OldNum=9 for 'z := y + 1', got %d", ln.OldNum)
+				}
+			}
+			if ln.Kind == changeset.LineAdd && strings.Contains(ln.Text, "z := y + 10") {
+				sawCodeAdd = true
+				if ln.NewNum != 11 {
+					t.Fatalf("expected NewNum=11 for 'z := y + 10', got %d", ln.NewNum)
+				}
+			}
+			if ln.Kind == changeset.LineDelete && strings.Contains(ln.Text, "func helperOld") {
+				sawRenameDel = true
+				if ln.OldNum != 14 {
+					t.Fatalf("expected OldNum=14 for 'func helperOld', got %d", ln.OldNum)
+				}
+			}
+			if ln.Kind == changeset.LineAdd && strings.Contains(ln.Text, "func helperNew") {
+				sawRenameAdd = true
+				if ln.NewNum != 17 {
+					t.Fatalf("expected NewNum=17 for 'func helperNew', got %d", ln.NewNum)
+				}
+			}
+		}
+	}
+	if !sawCodeDel || !sawCodeAdd || !sawRenameDel || !sawRenameAdd {
+		t.Fatalf("missing expected code/rename diff lines: del=%v add=%v renDel=%v renAdd=%v hunks=%+v",
+			sawCodeDel, sawCodeAdd, sawRenameDel, sawRenameAdd, fdMixed.Hunks)
+	}
+
+	// 3. String literals, rune literals, and multiline raw backtick strings containing
+	// "//" and "/* ... */" must NEVER be treated as comments.
+	oldLiterals := []byte("package sample\n\nfunc Query() (string, string, rune) {\n\tu := \"https://example.com // v1\"\n\tq := `SELECT 1\n// raw line v1\n/* raw block v1 */\nFROM dual`\n\treturn u, q, '/'\n}\n")
+	newLiterals := []byte("package sample\n\nfunc Query() (string, string, rune) {\n\tu := \"https://example.com // v2\"\n\tq := `SELECT 1\n// raw line v2\n/* raw block v2 */\nFROM dual`\n\treturn u, q, '*'\n}\n")
+
+	fdLit, ok := BuildGoStructuralDiffWithOptions(entry, oldLiterals, newLiterals, StructuralOptions{IgnoreComments: true})
+	if !ok || len(fdLit.Hunks) == 0 {
+		t.Fatalf("expected literal edits containing comment tokens to produce hunks, ok=%v hunks=%+v", ok, fdLit.Hunks)
+	}
+	var addedLit strings.Builder
+	for _, hk := range fdLit.Hunks {
+		for _, ln := range hk.Lines {
+			if ln.Kind == changeset.LineAdd {
+				addedLit.WriteString(ln.Text + "\n")
+			}
+		}
+	}
+	for _, want := range []string{"// v2", "// raw line v2", "/* raw block v2 */", "'*'"} {
+		if !strings.Contains(addedLit.String(), want) {
+			t.Fatalf("expected literal edit %q preserved under IgnoreComments=true, got:\n%s", want, addedLit.String())
+		}
+	}
+}
+
+func TestDetectMovedBlocksIgnoreComments(t *testing.T) {
+	files := []changeset.FileDiff{
+		{
+			Entry:  changeset.FileEntry{Path: "a.go", Status: changeset.StatusModified},
+			Loaded: true,
+			Hunks: []changeset.Hunk{{
+				Lines: []changeset.DiffLine{
+					{Kind: changeset.LineDelete, OldNum: 1, Text: "// moved comment 1"},
+					{Kind: changeset.LineDelete, OldNum: 2, Text: "// moved comment 2"},
+					{Kind: changeset.LineDelete, OldNum: 3, Text: "// moved comment 3"},
+					{Kind: changeset.LineDelete, OldNum: 4, Text: "// moved comment 4"},
+					{Kind: changeset.LineContext, OldNum: 5, NewNum: 1, Text: "package a"},
+					{Kind: changeset.LineDelete, OldNum: 10, Text: "x := computeAlpha()"},
+					{Kind: changeset.LineDelete, OldNum: 11, Text: "y := computeBeta(x)"},
+					{Kind: changeset.LineDelete, OldNum: 12, Text: "return x + y"},
+				},
+			}},
+		},
+		{
+			Entry:  changeset.FileEntry{Path: "b.go", Status: changeset.StatusModified},
+			Loaded: true,
+			Hunks: []changeset.Hunk{{
+				Lines: []changeset.DiffLine{
+					{Kind: changeset.LineAdd, NewNum: 1, Text: "// moved comment 1"},
+					{Kind: changeset.LineAdd, NewNum: 2, Text: "// moved comment 2"},
+					{Kind: changeset.LineAdd, NewNum: 3, Text: "// moved comment 3"},
+					{Kind: changeset.LineAdd, NewNum: 4, Text: "// moved comment 4"},
+					{Kind: changeset.LineContext, OldNum: 1, NewNum: 5, Text: "package b"},
+					{Kind: changeset.LineAdd, NewNum: 20, Text: "x := computeAlpha()"},
+					{Kind: changeset.LineAdd, NewNum: 21, Text: "y := computeBeta(x)"},
+					{Kind: changeset.LineAdd, NewNum: 22, Text: "return x + y"},
+				},
+			}},
+		},
+	}
+
+	allMoved := DetectMovedBlocksOpts(files, 3, false)
+	if len(allMoved) != 2 {
+		t.Fatalf("expected 2 moved blocks when ignoreComments=false, got %d: %+v", len(allMoved), allMoved)
+	}
+	codeOnlyMoved := DetectMovedBlocksOpts(files, 3, true)
+	if len(codeOnlyMoved) != 1 || !strings.Contains(codeOnlyMoved[0].Preview, "computeAlpha") {
+		t.Fatalf("expected only real code moved block when ignoreComments=true, got %+v", codeOnlyMoved)
+	}
+}

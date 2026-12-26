@@ -26,14 +26,25 @@ func SupportsStructuralDiff(path string) bool {
 	return HasDifft() && isDifftLanguageExt(path)
 }
 
+// StructuralOptions configures optional AST structural diff filters.
+type StructuralOptions struct {
+	IgnoreComments bool
+}
+
 // BuildStructuralFileDiff returns a pure-Go AST-backed FileDiff for supported
 // languages (.go, .json). Returns (zero, false) when the language is unsupported
 // or either input fails to parse so callers fall back cleanly to the line diff.
 func BuildStructuralFileDiff(entry changeset.FileEntry, oldSrc, newSrc []byte) (changeset.FileDiff, bool) {
+	return BuildStructuralFileDiffWithOptions(entry, oldSrc, newSrc, StructuralOptions{})
+}
+
+// BuildStructuralFileDiffWithOptions returns a pure-Go AST-backed FileDiff for
+// supported languages (.go, .json) honoring opts (such as IgnoreComments).
+func BuildStructuralFileDiffWithOptions(entry changeset.FileEntry, oldSrc, newSrc []byte, opts StructuralOptions) (changeset.FileDiff, bool) {
 	low := strings.ToLower(entry.Path)
 	switch {
 	case strings.HasSuffix(low, ".go"):
-		return BuildGoStructuralDiff(entry, oldSrc, newSrc)
+		return BuildGoStructuralDiffWithOptions(entry, oldSrc, newSrc, opts)
 	case strings.HasSuffix(low, ".json"):
 		return BuildJSONStructuralDiff(entry, oldSrc, newSrc)
 	default:
@@ -67,6 +78,13 @@ type numberedGoLine struct {
 // source lines so all doc, inline, field, and file-level Go comments render
 // verbatim with exact file line numbers and real tab indentation.
 func BuildGoStructuralDiff(entry changeset.FileEntry, oldSrc, newSrc []byte) (changeset.FileDiff, bool) {
+	return BuildGoStructuralDiffWithOptions(entry, oldSrc, newSrc, StructuralOptions{})
+}
+
+// BuildGoStructuralDiffWithOptions parses oldSrc and newSrc with go/parser + go/ast
+// and emits semantic per-symbol hunks, optionally suppressing comment-only changes
+// when opts.IgnoreComments is true.
+func BuildGoStructuralDiffWithOptions(entry changeset.FileEntry, oldSrc, newSrc []byte, opts StructuralOptions) (changeset.FileDiff, bool) {
 	if entry.Status == changeset.StatusAdded || entry.Status == changeset.StatusDeleted || entry.Status == changeset.StatusUntracked {
 		return changeset.FileDiff{}, false
 	}
@@ -82,18 +100,19 @@ func BuildGoStructuralDiff(entry changeset.FileEntry, oldSrc, newSrc []byte) (ch
 	var hunks []changeset.Hunk
 	var addedCnt, deletedCnt int
 
-	// Compare unclaimed file-level / section / build-tag comments so standalone
-	// Go comments outside declarations never disappear in AST mode.
-	for _, chk := range diffFreeGoComments(oldFree, newFree) {
-		for _, ln := range chk.Lines {
-			switch ln.Kind {
-			case changeset.LineAdd:
-				addedCnt++
-			case changeset.LineDelete:
-				deletedCnt++
+	// Compare unclaimed file-level / section / build-tag comments unless comments are ignored.
+	if !opts.IgnoreComments {
+		for _, chk := range diffFreeGoComments(oldFree, newFree) {
+			for _, ln := range chk.Lines {
+				switch ln.Kind {
+				case changeset.LineAdd:
+					addedCnt++
+				case changeset.LineDelete:
+					deletedCnt++
+				}
 			}
+			hunks = append(hunks, chk)
 		}
-		hunks = append(hunks, chk)
 	}
 
 	// Compare imports as a canonical sorted set (reordering/regrouping produces zero noise),
@@ -122,7 +141,7 @@ func BuildGoStructuralDiff(entry changeset.FileEntry, oldSrc, newSrc []byte) (ch
 		if od.sigHash != nd.sigHash {
 			odCopy, ndCopy := od, nd
 			items = append(items, pairKind{kind: SymbolSignature, oldD: &odCopy, newD: &ndCopy, order: nd.startLine})
-		} else if od.bodyHash != nd.bodyHash || od.commentHash != nd.commentHash {
+		} else if od.bodyHash != nd.bodyHash || (!opts.IgnoreComments && od.commentHash != nd.commentHash) {
 			odCopy, ndCopy := od, nd
 			items = append(items, pairKind{kind: SymbolModified, oldD: &odCopy, newD: &ndCopy, order: nd.startLine})
 		}
@@ -176,19 +195,19 @@ func BuildGoStructuralDiff(entry changeset.FileEntry, oldSrc, newSrc []byte) (ch
 		switch it.kind {
 		case SymbolRenamed:
 			suffix = fmt.Sprintf("⇄ renamed %s %s → %s", it.newD.decl, it.oldD.name, it.newD.name)
-			declHunks = buildSourceDeclHunks(it.oldD.rawLines, it.newD.rawLines, it.oldD.startLine, it.newD.startLine, suffix)
+			declHunks = buildSourceDeclHunksOpts(it.oldD.rawLines, it.newD.rawLines, it.oldD.startLine, it.newD.startLine, suffix, opts.IgnoreComments)
 		case SymbolSignature:
 			suffix = fmt.Sprintf("⚡ signature %s %s", it.newD.decl, it.newD.name)
-			declHunks = buildSourceDeclHunks(it.oldD.rawLines, it.newD.rawLines, it.oldD.startLine, it.newD.startLine, suffix)
+			declHunks = buildSourceDeclHunksOpts(it.oldD.rawLines, it.newD.rawLines, it.oldD.startLine, it.newD.startLine, suffix, opts.IgnoreComments)
 		case SymbolModified:
 			suffix = fmt.Sprintf("~ modified %s %s", it.newD.decl, it.newD.name)
-			declHunks = buildSourceDeclHunks(it.oldD.rawLines, it.newD.rawLines, it.oldD.startLine, it.newD.startLine, suffix)
+			declHunks = buildSourceDeclHunksOpts(it.oldD.rawLines, it.newD.rawLines, it.oldD.startLine, it.newD.startLine, suffix, opts.IgnoreComments)
 		case SymbolAdded:
 			suffix = fmt.Sprintf("✦ added %s %s", it.newD.decl, it.newD.name)
-			declHunks = buildSourceDeclHunks(nil, it.newD.rawLines, 0, it.newD.startLine, suffix)
+			declHunks = buildSourceDeclHunksOpts(nil, it.newD.rawLines, 0, it.newD.startLine, suffix, opts.IgnoreComments)
 		case SymbolRemoved:
 			suffix = fmt.Sprintf("✕ removed %s %s", it.oldD.decl, it.oldD.name)
-			declHunks = buildSourceDeclHunks(it.oldD.rawLines, nil, it.oldD.startLine, 0, suffix)
+			declHunks = buildSourceDeclHunksOpts(it.oldD.rawLines, nil, it.oldD.startLine, 0, suffix, opts.IgnoreComments)
 		}
 		for _, hk := range declHunks {
 			for _, ln := range hk.Lines {
@@ -640,53 +659,190 @@ func normalizeGoASTLine(s string) string {
 	return b.String()
 }
 
+// extractNumberedGoLines pairs each declaration line with its 1-based file line
+// number and normalized comparison text. When ignoreComments is true, pure-comment
+// lines (// and /* ... */, tracked safely across multiline raw backtick strings)
+// are omitted and trailing/inline comments are stripped from normalized code.
+func extractNumberedGoLines(rawLines []string, startLine int, ignoreComments bool) []numberedGoLine {
+	if len(rawLines) == 0 {
+		return nil
+	}
+	out := make([]numberedGoLine, 0, len(rawLines))
+	if !ignoreComments {
+		for i, s := range rawLines {
+			out = append(out, numberedGoLine{
+				num:  startLine + i,
+				text: s,
+				norm: normalizeGoASTLine(s),
+			})
+		}
+		return out
+	}
+
+	inRawString := false
+	inBlockComment := false
+	prevBlankCodeLine := false
+	skippedCommentSinceLastLine := false
+
+	for idx, s := range rawLines {
+		hasCode := inRawString
+		hasComment := inBlockComment
+		var b strings.Builder
+		b.Grow(len(s))
+		inSpace := false
+
+		for i := 0; i < len(s); {
+			if inBlockComment {
+				if s[i] == '*' && i+1 < len(s) && s[i+1] == '/' {
+					inBlockComment = false
+					inSpace = true
+					i += 2
+					continue
+				}
+				i++
+				continue
+			}
+			if inRawString {
+				b.WriteByte(s[i])
+				if s[i] == '`' {
+					inRawString = false
+				}
+				i++
+				continue
+			}
+			ch := s[i]
+			if ch == ' ' || ch == '\t' || ch == '\r' {
+				inSpace = true
+				i++
+				continue
+			}
+			if ch == '/' && i+1 < len(s) {
+				if s[i+1] == '/' {
+					hasComment = true
+					break
+				}
+				if s[i+1] == '*' {
+					hasComment = true
+					inBlockComment = true
+					inSpace = true
+					i += 2
+					continue
+				}
+			}
+			if ch == '`' {
+				hasCode = true
+				if inSpace && b.Len() > 0 {
+					b.WriteByte(' ')
+					inSpace = false
+				}
+				b.WriteByte('`')
+				inRawString = true
+				i++
+				continue
+			}
+			if ch == '"' || ch == '\'' {
+				hasCode = true
+				if inSpace && b.Len() > 0 {
+					b.WriteByte(' ')
+					inSpace = false
+				}
+				q := ch
+				b.WriteByte(ch)
+				i++
+				for i < len(s) {
+					if s[i] == '\\' && i+1 < len(s) {
+						b.WriteByte(s[i])
+						b.WriteByte(s[i+1])
+						i += 2
+						continue
+					}
+					b.WriteByte(s[i])
+					if s[i] == q {
+						i++
+						break
+					}
+					i++
+				}
+				continue
+			}
+			hasCode = true
+			if inSpace && b.Len() > 0 {
+				b.WriteByte(' ')
+				inSpace = false
+			}
+			b.WriteByte(ch)
+			i++
+		}
+
+		if !hasCode && hasComment {
+			skippedCommentSinceLastLine = true
+			continue
+		}
+		isBlankCodeLine := !hasCode && !hasComment
+		if isBlankCodeLine && prevBlankCodeLine && skippedCommentSinceLastLine {
+			continue
+		}
+		prevBlankCodeLine = isBlankCodeLine
+		skippedCommentSinceLastLine = false
+		out = append(out, numberedGoLine{
+			num:  startLine + idx,
+			text: s,
+			norm: b.String(),
+		})
+	}
+	return out
+}
+
 // buildSourceDeclHunks aligns the real old/new source lines of a declaration
 // (preserving real tabs, comments, and 1-based file line numbers) and splits
 // disjoint change clusters into compact hunks with 2 context lines around each change.
 func buildSourceDeclHunks(oldLines, newLines []string, oldStart, newStart int, suffix string) []changeset.Hunk {
+	return buildSourceDeclHunksOpts(oldLines, newLines, oldStart, newStart, suffix, false)
+}
+
+func buildSourceDeclHunksOpts(oldLines, newLines []string, oldStart, newStart int, suffix string, ignoreComments bool) []changeset.Hunk {
+	oldNum := extractNumberedGoLines(oldLines, oldStart, ignoreComments)
+	newNum := extractNumberedGoLines(newLines, newStart, ignoreComments)
 	var all []changeset.DiffLine
 	switch {
-	case len(oldLines) == 0 && len(newLines) == 0:
+	case len(oldNum) == 0 && len(newNum) == 0:
 		return nil
-	case len(oldLines) == 0:
-		all = make([]changeset.DiffLine, len(newLines))
-		for i, s := range newLines {
-			all[i] = changeset.DiffLine{Kind: changeset.LineAdd, NewNum: newStart + i, Text: s}
+	case len(oldNum) == 0:
+		all = make([]changeset.DiffLine, len(newNum))
+		for i, ln := range newNum {
+			all[i] = changeset.DiffLine{Kind: changeset.LineAdd, NewNum: ln.num, Text: ln.text}
 		}
-	case len(newLines) == 0:
-		all = make([]changeset.DiffLine, len(oldLines))
-		for i, s := range oldLines {
-			all[i] = changeset.DiffLine{Kind: changeset.LineDelete, OldNum: oldStart + i, Text: s}
+	case len(newNum) == 0:
+		all = make([]changeset.DiffLine, len(oldNum))
+		for i, ln := range oldNum {
+			all[i] = changeset.DiffLine{Kind: changeset.LineDelete, OldNum: ln.num, Text: ln.text}
 		}
 	default:
-		oldNorm := make([]string, len(oldLines))
-		for i, s := range oldLines {
-			oldNorm[i] = normalizeGoASTLine(s)
-		}
-		newNorm := make([]string, len(newLines))
-		for i, s := range newLines {
-			newNorm[i] = normalizeGoASTLine(s)
-		}
 		prefix := 0
-		for prefix < len(oldNorm) && prefix < len(newNorm) && oldNorm[prefix] == newNorm[prefix] {
+		for prefix < len(oldNum) && prefix < len(newNum) && oldNum[prefix].norm == newNum[prefix].norm {
 			prefix++
 		}
-		oldEnd, newEnd := len(oldNorm), len(newNorm)
-		for oldEnd > prefix && newEnd > prefix && oldNorm[oldEnd-1] == newNorm[newEnd-1] {
+		oldEnd, newEnd := len(oldNum), len(newNum)
+		for oldEnd > prefix && newEnd > prefix && oldNum[oldEnd-1].norm == newNum[newEnd-1].norm {
 			oldEnd--
 			newEnd--
 		}
 		for i := 0; i < prefix; i++ {
-			all = append(all, changeset.DiffLine{Kind: changeset.LineContext, OldNum: oldStart + i, NewNum: newStart + i, Text: newLines[i]})
+			all = append(all, changeset.DiffLine{
+				Kind:   changeset.LineContext,
+				OldNum: oldNum[i].num,
+				NewNum: newNum[i].num,
+				Text:   newNum[i].text,
+			})
 		}
-		om, nm := oldNorm[prefix:oldEnd], newNorm[prefix:newEnd]
+		om, nm := oldNum[prefix:oldEnd], newNum[prefix:newEnd]
 		const maxLCS = 350
 		if len(om)*len(nm) > maxLCS*maxLCS {
-			for i := range om {
-				all = append(all, changeset.DiffLine{Kind: changeset.LineDelete, OldNum: oldStart + prefix + i, Text: oldLines[prefix+i]})
+			for _, ln := range om {
+				all = append(all, changeset.DiffLine{Kind: changeset.LineDelete, OldNum: ln.num, Text: ln.text})
 			}
-			for i := range nm {
-				all = append(all, changeset.DiffLine{Kind: changeset.LineAdd, NewNum: newStart + prefix + i, Text: newLines[prefix+i]})
+			for _, ln := range nm {
+				all = append(all, changeset.DiffLine{Kind: changeset.LineAdd, NewNum: ln.num, Text: ln.text})
 			}
 		} else {
 			m, n := len(om), len(nm)
@@ -694,7 +850,7 @@ func buildSourceDeclHunks(oldLines, newLines []string, oldStart, newStart int, s
 			dp := make([]int, (m+1)*stride)
 			for i := m - 1; i >= 0; i-- {
 				for j := n - 1; j >= 0; j-- {
-					if om[i] == nm[j] {
+					if om[i].norm == nm[j].norm {
 						dp[i*stride+j] = dp[(i+1)*stride+j+1] + 1
 					} else if dp[(i+1)*stride+j] >= dp[i*stride+j+1] {
 						dp[i*stride+j] = dp[(i+1)*stride+j]
@@ -705,30 +861,40 @@ func buildSourceDeclHunks(oldLines, newLines []string, oldStart, newStart int, s
 			}
 			oi, ni := 0, 0
 			for oi < m && ni < n {
-				if om[oi] == nm[ni] {
-					all = append(all, changeset.DiffLine{Kind: changeset.LineContext, OldNum: oldStart + prefix + oi, NewNum: newStart + prefix + ni, Text: newLines[prefix+ni]})
+				if om[oi].norm == nm[ni].norm {
+					all = append(all, changeset.DiffLine{
+						Kind:   changeset.LineContext,
+						OldNum: om[oi].num,
+						NewNum: nm[ni].num,
+						Text:   nm[ni].text,
+					})
 					oi++
 					ni++
 				} else if dp[(oi+1)*stride+ni] >= dp[oi*stride+ni+1] {
-					all = append(all, changeset.DiffLine{Kind: changeset.LineDelete, OldNum: oldStart + prefix + oi, Text: oldLines[prefix+oi]})
+					all = append(all, changeset.DiffLine{Kind: changeset.LineDelete, OldNum: om[oi].num, Text: om[oi].text})
 					oi++
 				} else {
-					all = append(all, changeset.DiffLine{Kind: changeset.LineAdd, NewNum: newStart + prefix + ni, Text: newLines[prefix+ni]})
+					all = append(all, changeset.DiffLine{Kind: changeset.LineAdd, NewNum: nm[ni].num, Text: nm[ni].text})
 					ni++
 				}
 			}
 			for oi < m {
-				all = append(all, changeset.DiffLine{Kind: changeset.LineDelete, OldNum: oldStart + prefix + oi, Text: oldLines[prefix+oi]})
+				all = append(all, changeset.DiffLine{Kind: changeset.LineDelete, OldNum: om[oi].num, Text: om[oi].text})
 				oi++
 			}
 			for ni < n {
-				all = append(all, changeset.DiffLine{Kind: changeset.LineAdd, NewNum: newStart + prefix + ni, Text: newLines[prefix+ni]})
+				all = append(all, changeset.DiffLine{Kind: changeset.LineAdd, NewNum: nm[ni].num, Text: nm[ni].text})
 				ni++
 			}
 		}
-		for i := oldEnd; i < len(oldLines); i++ {
+		for i := oldEnd; i < len(oldNum); i++ {
 			delta := i - oldEnd
-			all = append(all, changeset.DiffLine{Kind: changeset.LineContext, OldNum: oldStart + i, NewNum: newStart + newEnd + delta, Text: newLines[newEnd+delta]})
+			all = append(all, changeset.DiffLine{
+				Kind:   changeset.LineContext,
+				OldNum: oldNum[i].num,
+				NewNum: newNum[newEnd+delta].num,
+				Text:   newNum[newEnd+delta].text,
+			})
 		}
 	}
 	return windowDiffLinesToHunks(all, suffix, 2)

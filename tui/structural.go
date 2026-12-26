@@ -35,10 +35,14 @@ func (a *App) toggleStructural() {
 		a.syncSidebarToFile(activeBefore)
 	}
 	if a.opts.Structural {
+		suffix := ""
+		if a.opts.IgnoreComments {
+			suffix = ", comments ignored"
+		}
 		if diff.HasDifft() {
-			a.statusMsg = "structural AST diff: on (.go, .json, +17 langs via difft)"
+			a.statusMsg = "structural AST diff: on (.go, .json, +17 langs via difft" + suffix + ")"
 		} else {
-			a.statusMsg = "structural AST diff: on (.go, .json)"
+			a.statusMsg = "structural AST diff: on (.go, .json" + suffix + ")"
 		}
 		a.enqueueStructuralVisible()
 	} else {
@@ -47,8 +51,52 @@ func (a *App) toggleStructural() {
 	a.refreshActiveFindIfNeeded()
 }
 
+func (a *App) toggleIgnoreComments() {
+	a.opts.IgnoreComments = !a.opts.IgnoreComments
+	a.savePref(func(p *config.Preferences) { p.IgnoreComments = ptrBool(a.opts.IgnoreComments) })
+	a.stopMomentum()
+	a.clearSelection()
+	a.commitCache = nil
+	a.commitCacheOrder = nil
+	activeBefore := a.activeFileIdx()
+	for i := range a.slots {
+		a.slots[i].structuralReady = false
+		a.slots[i].structuralDiff = nil
+		a.applySlotFilters(&a.slots[i])
+	}
+	a.layout.rebuild(a.slots, a.currentSplit(), a.opts.HunkHeaders)
+	if activeBefore >= 0 && activeBefore < len(a.slots) {
+		a.scrollY = a.streamCommitHeaderHeight() + a.layout.offsets[activeBefore]
+		a.clampScroll(a.bodyH())
+		a.syncSidebarToFile(activeBefore)
+	}
+	if a.showMoved {
+		var loaded []changeset.FileDiff
+		for i := range a.slots {
+			if a.slots[i].diff != nil && a.slots[i].diff.Loaded {
+				loaded = append(loaded, *a.slots[i].diff)
+			}
+		}
+		a.movedBlocks = diff.DetectMovedBlocksOpts(loaded, 3, a.opts.IgnoreComments)
+		a.movedLines = diff.IndexMovedLines(a.movedBlocks)
+	}
+	if a.opts.IgnoreComments {
+		if a.opts.Structural {
+			a.statusMsg = "AST ignore comments: on"
+		} else {
+			a.statusMsg = "AST ignore comments: on (press 'a' to enable AST diff)"
+		}
+	} else {
+		a.statusMsg = "AST ignore comments: off"
+	}
+	if a.opts.Structural {
+		a.enqueueStructuralVisible()
+	}
+	a.refreshActiveFindIfNeeded()
+}
+
 func (a *App) enqueueStructuralVisible() {
-	if !a.opts.Structural || a.opts.RepoDir == "" || a.runCtx == nil || a.screen == nil || len(a.slots) == 0 {
+	if !a.opts.Structural || (a.opts.RepoDir == "" && a.opts.Source != changeset.SourceFiles) || a.runCtx == nil || a.screen == nil || len(a.slots) == 0 {
 		return
 	}
 	rng := a.visibleFileRange(1)
@@ -117,4 +165,5 @@ func (a *App) onStructuralLoaded(idx int, fd changeset.FileDiff, ok bool) {
 		a.scrollY += delta
 		a.clampScroll(a.bodyH())
 	}
+	a.refreshActiveFindIfNeeded()
 }

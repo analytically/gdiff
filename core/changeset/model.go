@@ -309,6 +309,7 @@ type Options struct {
 	Breadcrumbs         string // "off" (default), "top", "bottom"
 	Blame               bool
 	Structural          bool
+	IgnoreComments      bool
 	PersistPrefs        bool
 	ShowMoved           bool
 	TransparentBG       bool

@@ -1505,13 +1505,14 @@ type cachedCommitReview struct {
 }
 
 func (a *App) commitOptionsSig() string {
-	return fmt.Sprintf("%s|%t|%t|%t|%t|%t|%t|%t|%d",
+	return fmt.Sprintf("%s|%t|%t|%t|%t|%t|%t|%t|%t|%d",
 		a.opts.IgnoreMode.Effective(a.opts.IgnoreWhitespace),
 		a.opts.IgnoreWhitespace,
 		a.opts.HideMermaid,
 		a.opts.HideGoImports,
 		a.opts.CollapseGenerated,
 		a.opts.Structural,
+		a.opts.IgnoreComments,
 		a.opts.RenderMarkdown,
 		a.opts.HunkHeaders,
 		a.opts.Mode,

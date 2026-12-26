@@ -423,3 +423,91 @@ func TestResolveDifftPathPrefersPATHAndFallsBackToBundled(t *testing.T) {
 		t.Fatalf("expected PATH difft to win, got (%q, %v)", p, ok)
 	}
 }
+
+func TestDifftIgnoreCommentsFlagCacheAndRunDifft(t *testing.T) {
+	dir := t.TempDir()
+	argsLog := filepath.Join(dir, "difft-args.log")
+	fakeDifft := filepath.Join(dir, "difft")
+	script := "#!/bin/sh\n" +
+		"printf '%s\\n' \"$*\" >> " + argsLog + "\n" +
+		"for a in \"$@\"; do\n" +
+		"  if [ \"$a\" = \"side-by-side\" ]; then\n" +
+		"    printf 'side-by-side-ok\\n'\n" +
+		"    exit 0\n" +
+		"  fi\n" +
+		"done\n" +
+		"printf '{\"language\":\"C\",\"status\":\"unchanged\",\"chunks\":[]}'\n"
+	if err := os.WriteFile(fakeDifft, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Ensure difftOnce has executed before temporarily overriding difftPath.
+	_ = HasDifft()
+	origPath := difftPath
+	difftPath = fakeDifft
+	t.Cleanup(func() {
+		difftPath = origPath
+		difftCacheMu.Lock()
+		difftCache = make(map[difftCacheKey]difftCacheEntry, 32)
+		difftCacheOrder = nil
+		difftCacheMu.Unlock()
+	})
+
+	ctx := context.Background()
+	entry := changeset.FileEntry{Path: "comment_only.c", Status: changeset.StatusModified}
+	oldSrc := []byte("int f(void) {\n    // old comment\n    return 1;\n}\n")
+	newSrc := []byte("int f(void) {\n    // new comment\n    return 1;\n}\n")
+
+	// 1. IgnoreComments: false -> must NOT pass --ignore-comments.
+	fdFalse, ok := BuildDifftStructuralDiffWithOptions(ctx, entry, oldSrc, newSrc, DifftOptions{
+		TabWidth:       4,
+		IgnoreComments: false,
+	})
+	if !ok || len(fdFalse.Hunks) != 0 {
+		t.Fatalf("expected fake difft call (IgnoreComments=false) to succeed, ok=%v", ok)
+	}
+
+	// 2. IgnoreComments: true on identical inputs -> must NOT collide with cached IgnoreComments=false
+	// entry and MUST pass --ignore-comments before "--".
+	fdTrue, ok := BuildDifftStructuralDiffWithOptions(ctx, entry, oldSrc, newSrc, DifftOptions{
+		TabWidth:       4,
+		IgnoreComments: true,
+	})
+	if !ok || len(fdTrue.Hunks) != 0 {
+		t.Fatalf("expected fake difft call (IgnoreComments=true) to succeed, ok=%v", ok)
+	}
+
+	rawLog, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatalf("read fake difft log: %v", err)
+	}
+	invocations := strings.Split(strings.TrimSpace(string(rawLog)), "\n")
+	if len(invocations) != 2 {
+		t.Fatalf("expected 2 distinct difft invocations (cache separated by IgnoreComments), got %d:\n%s", len(invocations), string(rawLog))
+	}
+	if strings.Contains(invocations[0], "--ignore-comments") {
+		t.Fatalf("did not expect --ignore-comments when IgnoreComments=false: %q", invocations[0])
+	}
+	ignIdx := strings.Index(invocations[1], "--ignore-comments")
+	sepIdx := strings.Index(invocations[1], " -- ")
+	if ignIdx < 0 || (sepIdx >= 0 && ignIdx > sepIdx) {
+		t.Fatalf("expected --ignore-comments before '--' when IgnoreComments=true: %q", invocations[1])
+	}
+
+	// 3. RunDifftWithOptions passes --ignore-comments before "--" when IgnoreComments=true.
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	oldFile := filepath.Join(dir, "old.c")
+	newFile := filepath.Join(dir, "new.c")
+	_ = os.WriteFile(oldFile, oldSrc, 0o600)
+	_ = os.WriteFile(newFile, newSrc, 0o600)
+	out, err := RunDifftWithOptions(ctx, oldFile, newFile, 100, false, DifftOptions{IgnoreComments: true})
+	if err != nil || !strings.Contains(out, "side-by-side-ok") {
+		t.Fatalf("RunDifftWithOptions failed: err=%v out=%q", err, out)
+	}
+	rawLog2, _ := os.ReadFile(argsLog)
+	lines2 := strings.Split(strings.TrimSpace(string(rawLog2)), "\n")
+	lastCall := lines2[len(lines2)-1]
+	if !strings.Contains(lastCall, "--ignore-comments") {
+		t.Fatalf("expected RunDifftWithOptions to pass --ignore-comments, got %q", lastCall)
+	}
+}

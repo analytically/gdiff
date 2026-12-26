@@ -66,6 +66,13 @@ type diffRun struct {
 // matching contiguous blocks of at least minLines normalized lines.
 // Pure Go, linear in typical diff size via rolling window hashing.
 func DetectMovedBlocks(files []changeset.FileDiff, minLines int) []MovedBlock {
+	return DetectMovedBlocksOpts(files, minLines, false)
+}
+
+// DetectMovedBlocksOpts scans deleted and added line runs across files and finds
+// matching contiguous blocks of at least minLines normalized lines, optionally
+// ignoring comment-only lines when ignoreComments is true.
+func DetectMovedBlocksOpts(files []changeset.FileDiff, minLines int, ignoreComments bool) []MovedBlock {
 	if minLines < 2 {
 		minLines = 3
 	}
@@ -76,6 +83,7 @@ func DetectMovedBlocks(files []changeset.FileDiff, minLines int) []MovedBlock {
 		}
 		for hi, hk := range f.Hunks {
 			var curDel, curAdd []changeset.DiffLine
+			var inBlockDel, inBlockAdd bool
 			flushDel := func() {
 				if len(curDel) >= minLines {
 					dels = append(dels, makeRun(f.Entry.Path, hi, curDel))
@@ -91,12 +99,26 @@ func DetectMovedBlocks(files []changeset.FileDiff, minLines int) []MovedBlock {
 			for _, ln := range hk.Lines {
 				switch ln.Kind {
 				case changeset.LineDelete:
+					if ignoreComments && isCommentOnlyMovedLine(f.Entry.Path, ln.Text, &inBlockDel) {
+						flushDel()
+						flushAdd()
+						continue
+					}
 					curDel = append(curDel, ln)
 					flushAdd()
 				case changeset.LineAdd:
+					if ignoreComments && isCommentOnlyMovedLine(f.Entry.Path, ln.Text, &inBlockAdd) {
+						flushAdd()
+						flushDel()
+						continue
+					}
 					curAdd = append(curAdd, ln)
 					flushDel()
 				default:
+					if ignoreComments {
+						_ = isCommentOnlyMovedLine(f.Entry.Path, ln.Text, &inBlockDel)
+						_ = isCommentOnlyMovedLine(f.Entry.Path, ln.Text, &inBlockAdd)
+					}
 					flushDel()
 					flushAdd()
 				}
@@ -205,6 +227,103 @@ func makeRun(file string, hunkIdx int, lines []changeset.DiffLine) diffRun {
 		norms[i] = strings.TrimSpace(ln.Text)
 	}
 	return diffRun{file: file, hunkIdx: hunkIdx, lines: cp, norms: norms}
+}
+
+func commentSyntaxForMovedPath(path string) (slashLine, hashLine, dashLine, cBlock bool) {
+	low := strings.ToLower(path)
+	base := low
+	if idx := strings.LastIndexByte(low, '/'); idx >= 0 {
+		base = low[idx+1:]
+	}
+	if base == "dockerfile" || strings.HasPrefix(base, "dockerfile.") || base == "makefile" || base == "gnumakefile" {
+		return false, true, false, false
+	}
+	dot := strings.LastIndexByte(base, '.')
+	if dot < 0 {
+		return false, false, false, false
+	}
+	switch base[dot:] {
+	case ".go", ".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx",
+		".cu", ".cuh", ".cl", ".metal", ".glsl", ".rs", ".js", ".jsx", ".mjs", ".cjs",
+		".ts", ".tsx", ".java", ".kt", ".kts", ".swift", ".zig", ".proto", ".jsonc":
+		return true, false, false, true
+	case ".css", ".scss":
+		return true, false, false, true
+	case ".hcl", ".tf", ".tfvars":
+		return true, true, false, true
+	case ".py", ".pyi", ".sh", ".bash", ".zsh", ".rb", ".yml", ".yaml", ".toml", ".nix",
+		".gitignore", ".gitattributes":
+		return false, true, false, false
+	case ".sql":
+		return false, false, true, true
+	case ".lua":
+		return false, false, true, false
+	default:
+		return false, false, false, false
+	}
+}
+
+func isCommentOnlyMovedLine(path, text string, inBlock *bool) bool {
+	slashLine, hashLine, dashLine, cBlock := commentSyntaxForMovedPath(path)
+	if !slashLine && !hashLine && !dashLine && !cBlock {
+		return false
+	}
+	hasCode := false
+	hasComment := cBlock && *inBlock
+	for i := 0; i < len(text); {
+		if cBlock && *inBlock {
+			if text[i] == '*' && i+1 < len(text) && text[i+1] == '/' {
+				*inBlock = false
+				i += 2
+				continue
+			}
+			i++
+			continue
+		}
+		ch := text[i]
+		if ch == ' ' || ch == '\t' || ch == '\r' {
+			i++
+			continue
+		}
+		if slashLine && ch == '/' && i+1 < len(text) && text[i+1] == '/' {
+			hasComment = true
+			break
+		}
+		if cBlock && ch == '/' && i+1 < len(text) && text[i+1] == '*' {
+			hasComment = true
+			*inBlock = true
+			i += 2
+			continue
+		}
+		if hashLine && ch == '#' {
+			hasComment = true
+			break
+		}
+		if dashLine && ch == '-' && i+1 < len(text) && text[i+1] == '-' {
+			hasComment = true
+			break
+		}
+		if ch == '"' || ch == '\'' || ch == '`' {
+			hasCode = true
+			q := ch
+			i++
+			for i < len(text) {
+				if q != '`' && text[i] == '\\' && i+1 < len(text) {
+					i += 2
+					continue
+				}
+				if text[i] == q {
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		}
+		hasCode = true
+		i++
+	}
+	return hasComment && !hasCode
 }
 
 func isMeaningfulWindow(norms []string) bool {

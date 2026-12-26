@@ -351,6 +351,8 @@ func isReviewFlag(flag string) bool {
 	case "--mode", "--cursor-line", "--theme", "--agent-context", "--coverage", "--no-coverage",
 		"--hide-mermaid", "--no-hide-mermaid", "--hide-go-imports", "--no-hide-go-imports",
 		"--collapse-generated", "--no-collapse-generated",
+		"--structural", "--no-structural",
+		"--ignore-comments", "--no-ignore-comments",
 		"--render-markdown", "--no-render-markdown",
 		"--italic-comments", "--no-italic-comments",
 		"--ignore-whitespace", "--no-ignore-whitespace", "--ignore-all-space", "--pager",
@@ -1198,14 +1200,16 @@ func runReviews(ctx context.Context, args []string) int {
 func runStructural(ctx context.Context, args []string) int {
 	if hasFlag(args, "-h") || hasFlag(args, "--help") {
 		fmt.Fprint(os.Stdout, `Usage:
-  gdiff structural [ref] [--json] [-- <pathspec...>]
-  gdiff structural --difft <old> <new>
+  gdiff structural [ref] [--ignore-comments] [--json] [-- <pathspec...>]
+  gdiff structural --difft [--ignore-comments] <old> <new>
 
 Analyze AST symbol changes (Go) and moved code blocks (all languages).
+With --ignore-comments, suppresses comment-only changes and moved comment blocks.
 With --difft, runs difftastic (difft) side-by-side when installed.
 `)
 		return 0
 	}
+	ignoreComments := hasFlag(args, "--ignore-comments")
 	if hasFlag(args, "--difft") {
 		var files []string
 		for _, a := range args {
@@ -1214,14 +1218,16 @@ With --difft, runs difftastic (difft) side-by-side when installed.
 			}
 		}
 		if len(files) != 2 {
-			fmt.Fprintln(os.Stderr, "Usage: gdiff structural --difft <old> <new>")
+			fmt.Fprintln(os.Stderr, "Usage: gdiff structural --difft [--ignore-comments] <old> <new>")
 			return 2
 		}
 		width := 120
 		if w, _, err := term.GetSize(int(os.Stdout.Fd())); err == nil && w > 60 {
 			width = w
 		}
-		out, err := diff.RunDifft(ctx, files[0], files[1], width, term.IsTerminal(int(os.Stdout.Fd())))
+		out, err := diff.RunDifftWithOptions(ctx, files[0], files[1], width, term.IsTerminal(int(os.Stdout.Fd())), diff.DifftOptions{
+			IgnoreComments: ignoreComments,
+		})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
@@ -1253,7 +1259,7 @@ With --difft, runs difftastic (difft) side-by-side when installed.
 		return 1
 	}
 	pathspecs = rebasePathspecsToRoot(cwd, root, pathspecs)
-	rep, err := git.AnalyzeStructural(ctx, root, ref, pathspecs)
+	rep, err := git.AnalyzeStructuralWithOptions(ctx, root, ref, pathspecs, ignoreComments)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -1495,6 +1501,14 @@ func runReview(ctx context.Context, cmd string, args []string, experimental bool
 			opts.CollapseGenerated = true
 		case a == "--no-collapse-generated":
 			opts.CollapseGenerated = false
+		case a == "--structural":
+			opts.Structural = true
+		case a == "--no-structural":
+			opts.Structural = false
+		case a == "--ignore-comments":
+			opts.IgnoreComments = true
+		case a == "--no-ignore-comments":
+			opts.IgnoreComments = false
 		case a == "--render-markdown":
 			opts.RenderMarkdown = true
 		case a == "--no-render-markdown":
@@ -1884,6 +1898,12 @@ func defaultOptions(repoDir string) changeset.Options {
 		opts.ItalicComments = *cfg.ItalicComments
 		opts.NoItalicComments = !*cfg.ItalicComments
 	}
+	if cfg.Structural != nil {
+		opts.Structural = *cfg.Structural
+	}
+	if cfg.IgnoreComments != nil {
+		opts.IgnoreComments = *cfg.IgnoreComments
+	}
 	if cfg.Breadcrumbs != "" {
 		opts.Breadcrumbs = cfg.Breadcrumbs
 	}
@@ -1999,6 +2019,9 @@ func defaultOptions(repoDir string) changeset.Options {
 	if prefs.Structural != nil {
 		opts.Structural = *prefs.Structural
 	}
+	if prefs.IgnoreComments != nil {
+		opts.IgnoreComments = *prefs.IgnoreComments
+	}
 	if prefs.ShowCoverage != nil {
 		v := *prefs.ShowCoverage
 		opts.ShowCoverage = &v
@@ -2063,6 +2086,14 @@ func applyReviewFlags(opts *changeset.Options, args []string) error {
 			opts.CollapseGenerated = true
 		case a == "--no-collapse-generated":
 			opts.CollapseGenerated = false
+		case a == "--structural":
+			opts.Structural = true
+		case a == "--no-structural":
+			opts.Structural = false
+		case a == "--ignore-comments":
+			opts.IgnoreComments = true
+		case a == "--no-ignore-comments":
+			opts.IgnoreComments = false
 		case a == "--render-markdown":
 			opts.RenderMarkdown = true
 		case a == "--no-render-markdown":
@@ -2160,8 +2191,20 @@ func printStaticReview(w io.Writer, ctx context.Context, opts changeset.Options,
 				displayPath = displayPath[idx+1:]
 			}
 		}
+		var fd changeset.FileDiff
+		var haveStructural bool
+		if opts.Structural {
+			if sfd, ok := git.LoadFileStructuralDiff(ctx, opts, e); ok {
+				fd = sfd
+				e.Added = sfd.Entry.Added
+				e.Deleted = sfd.Entry.Deleted
+				haveStructural = true
+			}
+		}
 		fmt.Fprintf(w, "%s %s +%d -%d\n", displayPath, status, e.Added, e.Deleted)
-		fd := git.LoadFileDiff(ctx, opts, e)
+		if !haveStructural {
+			fd = git.LoadFileDiff(ctx, opts, e)
+		}
 		if fd.LoadErr != nil {
 			return fd.LoadErr
 		}

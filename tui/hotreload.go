@@ -43,6 +43,7 @@ type reloadState struct {
 	ScrollX             int      `json:"scroll_x,omitempty"`
 	SidebarFilter       string   `json:"sidebar_filter,omitempty"`
 	Structural          bool     `json:"structural,omitempty"`
+	IgnoreComments      bool     `json:"ignore_comments,omitempty"`
 	UnreadCommits       []string `json:"unread_commits,omitempty"`
 }
 
@@ -89,6 +90,7 @@ func (a *App) captureReloadState() reloadState {
 		ScrollX:             a.scrollX,
 		SidebarFilter:       a.sidebarFilter,
 		Structural:          a.opts.Structural,
+		IgnoreComments:      a.opts.IgnoreComments,
 	}
 	if len(a.slots) > 0 && len(a.layout.offsets) > 0 {
 		cur := a.activeFileIdx()
@@ -192,6 +194,7 @@ func (a *App) applyReloadState(st *reloadState) {
 	a.scrollY = st.ScrollY
 	a.scrollX = st.ScrollX
 	a.opts.Structural = st.Structural
+	a.opts.IgnoreComments = st.IgnoreComments
 	if st.FocusSidebar != nil {
 		a.focusSidebar = *st.FocusSidebar
 	}

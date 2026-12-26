@@ -31,6 +31,7 @@ type Preferences struct {
 	Breadcrumbs        string `json:"breadcrumbs,omitempty"`
 	Blame              *bool  `json:"blame,omitempty"`
 	Structural         *bool  `json:"structural,omitempty"`
+	IgnoreComments     *bool  `json:"ignoreComments,omitempty"`
 	ShowCoverage       *bool  `json:"showCoverage,omitempty"`
 	ShowMoved          *bool  `json:"showMoved,omitempty"`
 	ModelVerbosity     string `json:"modelVerbosity,omitempty"`
