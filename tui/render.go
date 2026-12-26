@@ -833,13 +833,22 @@ func (a *App) drawCleanHunkHeaderText(x, y, maxX int, hlPath, hdr string, baseSt
 			if ctx == "" || cx >= maxX {
 				return cx
 			}
-			if hlPath != "" && !isMarkdownFile(hlPath) {
+			if hlPath != "" && !isMarkdownFile(hlPath) && !isASTHunkContextLabel(ctx) {
 				return a.drawSyntaxContext(cx, y, maxX, hlPath, ctx, baseSt, mixRGB(a.theme.FG, a.theme.Muted, 25))
 			}
 			return drawText(a.screen, cx, y, maxX, ctx, baseSt.Foreground(a.theme.Muted))
 		}
 	}
 	return drawText(a.screen, x, y, maxX, hdr, baseSt.Foreground(a.theme.Muted))
+}
+
+func isASTHunkContextLabel(ctx string) bool {
+	t := strings.TrimLeft(ctx, " \t")
+	return strings.HasPrefix(t, "~ ") ||
+		strings.HasPrefix(t, "⚡ ") ||
+		strings.HasPrefix(t, "⇄ ") ||
+		strings.HasPrefix(t, "✦ ") ||
+		strings.HasPrefix(t, "✕ ")
 }
 
 func isAssemblyFile(filePath string) bool {
@@ -1584,7 +1593,7 @@ func (a *App) drawCodeSlice(x, y, maxW int, text string, skipCols int, baseSt tc
 	tabW := a.effectiveTabWidth()
 
 	for byteIdx := 0; byteIdx < len(text); {
-		st, linkURL, segEnd := a.composeStyleRun(baseSt, baseBG, byteIdx, len(text), syn, &synIdx, wd, searchSpans, &searchIdx, links)
+		st, linkURL, segEnd := a.composeStyleRun(baseSt, baseBG, text, byteIdx, len(text), syn, &synIdx, wd, searchSpans, &searchIdx, links)
 		if fs != nil {
 			fs.setActiveURL(linkURL)
 		}
@@ -1699,7 +1708,7 @@ func (a *App) drawCodeByteRange(x, y, maxW int, text string, startByte, endByte 
 	searchIdx := 0
 	tabW := a.effectiveTabWidth()
 	for byteIdx := startByte; byteIdx < endByte; {
-		st, linkURL, segEnd := a.composeStyleRun(baseSt, baseBG, byteIdx, endByte, syn, &synIdx, wd, searchSpans, &searchIdx, links)
+		st, linkURL, segEnd := a.composeStyleRun(baseSt, baseBG, text, byteIdx, endByte, syn, &synIdx, wd, searchSpans, &searchIdx, links)
 		if fs != nil {
 			fs.setActiveURL(linkURL)
 		}
@@ -1771,12 +1780,14 @@ func (a *App) drawCodeByteRange(x, y, maxW int, text string, startByte, endByte 
 // byteIdx and the furthest byte offset (<= limit) where all style layers remain
 // constant, so callers can emit entire runs via PutStrStyled with one style
 // lookup per token instead of one per byte.
-func (a *App) composeStyleRun(base tcell.Style, baseBG tcell.Color, byteIdx, limit int, syn []highlight.Span, synIdx *int, wd []wordOverlay, search []changeset.Span, searchIdx *int, links []lineLink) (tcell.Style, string, int) {
+func (a *App) composeStyleRun(base tcell.Style, baseBG tcell.Color, text string, byteIdx, limit int, syn []highlight.Span, synIdx *int, wd []wordOverlay, search []changeset.Span, searchIdx *int, links []lineLink) (tcell.Style, string, int) {
 	st := base
 	linkURL := ""
 	segEnd := limit
 	inCommentSpan := false
 	var commentFG tcell.Color
+	var nextSyn highlight.Span
+	hasNextSyn := false
 
 	if len(syn) > 0 {
 		for *synIdx < len(syn) && syn[*synIdx].End <= byteIdx {
@@ -1804,8 +1815,12 @@ func (a *App) composeStyleRun(base tcell.Style, baseBG tcell.Color, byteIdx, lim
 				if sp.End < segEnd {
 					segEnd = sp.End
 				}
-			} else if sp.Start < segEnd {
-				segEnd = sp.Start
+			} else {
+				nextSyn = sp
+				hasNextSyn = true
+				if sp.Start < segEnd {
+					segEnd = sp.Start
+				}
 			}
 		}
 	}
@@ -1816,11 +1831,20 @@ func (a *App) composeStyleRun(base tcell.Style, baseBG tcell.Color, byteIdx, lim
 					continue
 				}
 				if sp.Start <= byteIdx {
-					if ov.isWordDiff && inCommentSpan {
+					useCommentPill := ov.isWordDiff && inCommentSpan
+					pillCommentFG := commentFG
+					if !useCommentPill && ov.isWordDiff && !a.activeMDRendered && hasNextSyn &&
+						nextSyn.Start < sp.End && nextSyn.FG != tcell.ColorDefault &&
+						nextSyn.FG == paletteFromTheme(a.theme).Comment &&
+						isSpacesOrTabs(text[byteIdx:min(nextSyn.Start, len(text))]) {
+						useCommentPill = true
+						pillCommentFG = nextSyn.FG
+					}
+					if useCommentPill {
 						pillBG := mixRGB(baseBG, ov.bg, 45)
-						pillFG := commentFG
+						pillFG := pillCommentFG
 						if ov.fg != tcell.ColorDefault {
-							pillFG = ensureCommentContrast(mixRGB(commentFG, ov.fg, 25), pillBG, a.theme.Light, 3.6)
+							pillFG = ensureCommentContrast(mixRGB(pillCommentFG, ov.fg, 25), pillBG, a.theme.Light, 3.6)
 						}
 						st = st.Background(pillBG).Foreground(pillFG)
 					} else {
@@ -2168,11 +2192,16 @@ func (a *App) drawBreadcrumbs(x, y, w int) {
 	}
 }
 
-// drawBreadcrumbGoContext paints Go declaration headers in the breadcrumb bar
-// with syntax-matched colors: purple keyword, muted receiver parens, sky-blue
-// receiver type, bold accent method/function name, and calm signature tail.
-func (a *App) drawBreadcrumbGoContext(x, y, maxX int, ctx string, base tcell.Style) int {
-	return a.drawSyntaxContext(x, y, maxX, "breadcrumb.go", ctx, base, a.theme.Muted)
+func isSpacesOrTabs(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] != ' ' && s[i] != '\t' {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *App) drawSyntaxContext(x, y, maxX int, hlPath, ctx string, base tcell.Style, defaultFG tcell.Color) int {

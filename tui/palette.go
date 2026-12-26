@@ -324,6 +324,11 @@ func calibrateSyntaxPalette(p highlight.Palette, th Theme) highlight.Palette {
 			}
 		}
 	}
+	// Keep Muted distinct from Comment by 1 imperceptible LSB when they share the same hex
+	// so word-diff rendering never mistakes pal.Muted punctuation (e.g. JSX < />, =>) for comments.
+	if r, g, b := p.Muted.RGB(); r >= 0 && p.Muted == p.Comment {
+		p.Muted = tcell.NewRGBColor(r, g, b^1)
+	}
 	return p
 }
 

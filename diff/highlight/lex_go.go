@@ -1352,7 +1352,7 @@ func isGoMutableIdentContext(text string, identStart, identEnd int) bool {
 	if identStart > 0 {
 		switch text[identStart-1] {
 		case '&':
-			if identStart < 2 || text[identStart-2] != '&' {
+			if identStart < 2 || (text[identStart-2] != '&' && !isIdentChar(text[identStart-2]) && text[identStart-2] != ')' && text[identStart-2] != ']') {
 				return true
 			}
 		case '*':

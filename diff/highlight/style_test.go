@@ -499,9 +499,9 @@ func TestGoSemanticHighlighting(t *testing.T) {
 			plainFG: []string{"Server", "httptest", "h", "i", "N"},
 		},
 		{
-			line:    "\tFlags |= FlagAsync; Count++; Ch <- EventOK; use(&Config, *ResultPtr, 2*MaxItems)",
-			want:    map[string]tcell.Color{"FlagAsync": pal.Number, "EventOK": pal.Number, "use": pal.Func, "2": pal.Number, "MaxItems": pal.Number},
-			plainFG: []string{"Flags", "Count", "Ch", "Config", "ResultPtr"},
+			line:    "\tFlags |= FlagAsync; Count++; Ch <- EventOK; use(&Config, *ResultPtr, 2*MaxItems, flags&FlagMask)",
+			want:    map[string]tcell.Color{"FlagAsync": pal.Number, "EventOK": pal.Number, "use": pal.Func, "2": pal.Number, "MaxItems": pal.Number, "FlagMask": pal.Number},
+			plainFG: []string{"Flags", "Count", "Ch", "Config", "ResultPtr", "flags"},
 		},
 		{
 			line:    "\tglobalClient *http.Client = newClient()",
