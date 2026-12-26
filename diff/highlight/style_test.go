@@ -120,7 +120,7 @@ func TestGoSemanticHighlighting(t *testing.T) {
 		t.Fatalf("expected composite literal key (%v) and selector (%v) highlighted in Number color, got %+v", hasLitKey, hasSelector, sel)
 	}
 
-	// GoLand semantic highlighting: function & method call sites highlight in Func color,
+	// Semantic Go highlighting: function & method call sites highlight in Func color,
 	// composite literal keys & field accesses highlight in Number color, while receivers stay default FG.
 	callLine := "Items: checklistInstanceItemsToDB(c.Items, client.Fetch(ctx)),"
 	callSpans := h.Line("app.go", callLine)
@@ -141,7 +141,7 @@ func TestGoSemanticHighlighting(t *testing.T) {
 		}
 	}
 	if !hasCallKey || !hasDirectCall || !hasMethodCall {
-		t.Fatalf("expected GoLand call-site & struct-key highlighting (key=%v direct=%v method=%v), got %+v", hasCallKey, hasDirectCall, hasMethodCall, callSpans)
+		t.Fatalf("expected call-site & struct-key highlighting (key=%v direct=%v method=%v), got %+v", hasCallKey, hasDirectCall, hasMethodCall, callSpans)
 	}
 
 	// Struct field names highlight in Number color while qualified types (unsafe.Pointer) highlight in Type color (with package prefix plain FG).
@@ -177,7 +177,7 @@ func TestGoSemanticHighlighting(t *testing.T) {
 	for _, sp := range stmtSpans {
 		tok := stmtLine[sp.Start:sp.End]
 		if tok == "=" || tok == "!=" {
-			t.Fatalf("expected operator %q to stay quiet default FG in GoLand style, got %+v", tok, stmtSpans)
+			t.Fatalf("expected operator %q to stay quiet default FG, got %+v", tok, stmtSpans)
 		}
 		if wantFG, ok := wantSemantic[tok]; ok && sp.FG == wantFG {
 			gotSemantic[tok] = true

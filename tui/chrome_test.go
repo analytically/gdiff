@@ -1170,9 +1170,6 @@ func TestThemeSyntaxPalettes(t *testing.T) {
 		{"github-light-default", tcell.NewRGBColor(0xcf, 0x22, 0x2e), tcell.NewRGBColor(0x0a, 0x30, 0x69)},
 		{"tokyo-night", tcell.NewRGBColor(0xbb, 0x9a, 0xf7), tcell.NewRGBColor(0x9e, 0xce, 0x6a)},
 		{"catppuccin-mocha", tcell.NewRGBColor(0xcb, 0xa6, 0xf7), tcell.NewRGBColor(0xa6, 0xe3, 0xa1)},
-		{"goland-dark", tcell.NewRGBColor(0xcf, 0x8e, 0x6d), tcell.NewRGBColor(0x6a, 0xab, 0x73)},
-		{"goland-light", tcell.NewRGBColor(0x00, 0x33, 0xb3), tcell.NewRGBColor(0x06, 0x7d, 0x17)},
-		{"goland", tcell.NewRGBColor(0xcf, 0x8e, 0x6d), tcell.NewRGBColor(0x6a, 0xab, 0x73)},
 	} {
 		app := New(changeset.Options{Theme: tc.themeName})
 		pal := paletteFromTheme(app.theme)
