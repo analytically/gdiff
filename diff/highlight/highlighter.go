@@ -548,7 +548,7 @@ func (h *Highlighter) collectChromaSpansLocked(it iter.Seq[chroma.Token], textLe
 		if end <= offset {
 			break
 		}
-		if tok.Type == chroma.TextWhitespace {
+		if tok.Type == chroma.TextWhitespace || isWhitespaceOnly(tok.Value) {
 			offset = end
 			continue
 		}
@@ -571,6 +571,16 @@ func (h *Highlighter) collectChromaSpansLocked(it iter.Seq[chroma.Token], textLe
 		offset = end
 	}
 	return spans
+}
+
+func isWhitespaceOnly(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c != ' ' && c != '\t' && c != '\n' && c != '\r' {
+			return false
+		}
+	}
+	return true
 }
 
 func chromaMatchAlias(ext string) string {
@@ -620,19 +630,33 @@ func (h *Highlighter) resolveStyle(tt chroma.TokenType) (tcell.Color, bool, bool
 		switch {
 		case tt.InCategory(chroma.Comment) && h.palette.Comment != 0:
 			col = h.palette.Comment
+		case (tt == chroma.LiteralStringEscape || tt == chroma.LiteralStringInterpol || tt == chroma.LiteralStringAffix) && h.palette.Warning != 0:
+			col = h.palette.Warning
 		case tt.InSubCategory(chroma.LiteralNumber) && h.palette.Number != 0:
 			col = h.palette.Number
 		case tt.InSubCategory(chroma.LiteralString) && h.palette.String != 0:
 			col = h.palette.String
+		case tt == chroma.KeywordConstant && h.palette.Number != 0:
+			col = h.palette.Number
 		case tt == chroma.KeywordType && h.palette.Type != 0:
 			col = h.palette.Type
 		case tt.InCategory(chroma.Keyword) && h.palette.Keyword != 0:
 			col = h.palette.Keyword
-		case tt == chroma.NameClass && h.palette.Type != 0:
+		case (tt == chroma.NameFunction || tt == chroma.NameFunctionMagic) && h.palette.Func != 0:
+			col = h.palette.Func
+		case (tt == chroma.NameBuiltin || tt == chroma.NameBuiltinPseudo) && h.palette.Warning != 0:
+			col = h.palette.Warning
+		case (tt == chroma.NameClass || tt == chroma.NameException) && h.palette.Type != 0:
 			col = h.palette.Type
-		case tt == chroma.NameNamespace && h.palette.FG != 0:
-			col = h.palette.FG
-		case tt == chroma.Text && h.palette.FG != 0:
+		case tt == chroma.NameConstant && h.palette.Number != 0:
+			col = h.palette.Number
+		case tt == chroma.NameDecorator && h.palette.Accent != 0:
+			col = h.palette.Accent
+		case tt == chroma.NameTag && h.palette.Keyword != 0:
+			col = h.palette.Keyword
+		case (tt == chroma.NameAttribute || tt == chroma.NameProperty) && h.palette.Type != 0:
+			col = h.palette.Type
+		case (tt == chroma.NameNamespace || tt == chroma.Text || tt.InCategory(chroma.Punctuation) || tt.InCategory(chroma.Operator) || tt.InSubCategory(chroma.Name)) && h.palette.FG != 0:
 			col = h.palette.FG
 		}
 	}

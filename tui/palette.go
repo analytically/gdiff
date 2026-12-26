@@ -53,7 +53,7 @@ var themeSyntaxSpecs = map[string]syntaxSpec{
 	"one-light":    {0x383a42, 0xa626a4, 0x8a5d00, 0x275fe4, 0x2f752e, 0x9e4f00, 0x006c9c, 0x696c77},
 
 	// Nord
-	"nord": {0xd8dee9, 0x81a1c1, 0x8fbcbb, 0x88c0d0, 0xa3be8c, 0xb48ead, 0xebcb8b, 0x7b88a1},
+	"nord": {0xd8dee9, 0x81a1c1, 0xebcb8b, 0x88c0d0, 0xa3be8c, 0xb48ead, 0xd08770, 0x7b88a1},
 
 	// Solarized family
 	"solarized-dark":  {0x93a1a1, 0x859900, 0xb58900, 0x268bd2, 0x2aa198, 0xd33682, 0xe0622b, 0x657b83},
@@ -65,13 +65,13 @@ var themeSyntaxSpecs = map[string]syntaxSpec{
 
 	// Kanagawa family
 	"kanagawa-wave":   {0xdcd7ba, 0x957fb8, 0x7aa89f, 0x7fb4ca, 0x98bb6c, 0xd27e99, 0xffa066, 0x7a7970},
-	"kanagawa-dragon": {0xc5c9c5, 0xc4746e, 0x8ea4a2, 0x8ba4b0, 0x87a987, 0xa292a3, 0xb6927b, 0x737c73},
-	"kanagawa-lotus":  {0x43436c, 0x624c83, 0x326660, 0x36558c, 0x44662f, 0x99365c, 0x9e4811, 0x696963},
+	"kanagawa-dragon": {0xc5c9c5, 0xc4746e, 0xc4b28a, 0x7fb4ca, 0x87a987, 0xa292a3, 0xffa066, 0x737c73},
+	"kanagawa-lotus":  {0x43436c, 0x624c83, 0x1f6b64, 0x265496, 0x3f6b24, 0x99365c, 0xa3490e, 0x696963},
 
 	// Rosé Pine family
 	"rose-pine":      {0xe0def4, 0x5fb3d4, 0x9ccfd8, 0xebbcba, 0xf6c177, 0xc4a7e7, 0xeb6f92, 0x908caa},
 	"rose-pine-moon": {0xe0def4, 0x63b8d9, 0x9ccfd8, 0xea9a97, 0xf6c177, 0xc4a7e7, 0xeb6f92, 0x908caa},
-	"rose-pine-dawn": {0x464261, 0x24627a, 0x2d6c78, 0x9e4c52, 0x94570e, 0x7350a1, 0xad3658, 0x716d8a},
+	"rose-pine-dawn": {0x464261, 0x1d588a, 0x1f7068, 0x9e4c52, 0x94570e, 0x7350a1, 0xb82e56, 0x716d8a},
 
 	// Ayu family
 	"ayu-dark":   {0xbfbdb6, 0xff8f40, 0x59c2ff, 0xffb454, 0xaad94c, 0xd2a6ff, 0x95e6cb, 0x6c7685},
@@ -115,30 +115,63 @@ var themeSyntaxSpecs = map[string]syntaxSpec{
 	"red":             {0xf8f8f8, 0xf1fa8c, 0x8be9fd, 0x9ecbff, 0x7ee787, 0xd2a8ff, 0xffb86c, 0xb38b8b},
 }
 
+type cachedThemePalette struct {
+	bg, addBG, delBG, muted, accent, delFG tcell.Color
+	pal                                    highlight.Palette
+}
+
+// builtInSyntaxPalettes precomputes contrast-calibrated 8-slot palettes for all
+// built-in themes once at startup so per-row TUI rendering is an O(1) lookup.
+var builtInSyntaxPalettes = func() map[string]cachedThemePalette {
+	out := make(map[string]cachedThemePalette, len(themeSyntaxSpecs))
+	for id, sp := range themeSyntaxSpecs {
+		th := resolveTheme(id)
+		out[id] = cachedThemePalette{
+			bg:     th.BG,
+			addBG:  th.AddBG,
+			delBG:  th.DelBG,
+			muted:  th.Muted,
+			accent: th.Accent,
+			delFG:  th.DelFG,
+			pal:    buildSpecPalette(sp, th),
+		}
+	}
+	return out
+}()
+
+func buildSpecPalette(sp syntaxSpec, th Theme) highlight.Palette {
+	muted := th.Muted
+	switch th.Name {
+	case "github-dark-default", "github-light-default", "tokyo-night", "catppuccin-mocha":
+		muted = tcell.NewHexColor(sp.comment)
+	}
+	p := highlight.Palette{
+		FG:      tcell.NewHexColor(sp.fg),
+		Muted:   muted,
+		Accent:  th.Accent,
+		Keyword: tcell.NewHexColor(sp.keyword),
+		Type:    tcell.NewHexColor(sp.typ),
+		Func:    tcell.NewHexColor(sp.fn),
+		String:  tcell.NewHexColor(sp.str),
+		Number:  tcell.NewHexColor(sp.num),
+		Warning: tcell.NewHexColor(sp.warn),
+		Error:   th.DelFG,
+		Comment: tcell.NewHexColor(sp.comment),
+	}
+	return calibrateSyntaxPalette(p, th)
+}
+
 func paletteFromTheme(th Theme) highlight.Palette {
 	if th.Name == "mono" {
 		return highlight.Palette{}
 	}
+	if cp, ok := builtInSyntaxPalettes[th.Name]; ok &&
+		cp.bg == th.BG && cp.addBG == th.AddBG && cp.delBG == th.DelBG &&
+		cp.muted == th.Muted && cp.accent == th.Accent && cp.delFG == th.DelFG {
+		return cp.pal
+	}
 	if sp, ok := themeSyntaxSpecs[th.Name]; ok {
-		muted := th.Muted
-		switch th.Name {
-		case "github-dark-default", "github-light-default", "tokyo-night", "catppuccin-mocha":
-			muted = tcell.NewHexColor(sp.comment)
-		}
-		p := highlight.Palette{
-			FG:      tcell.NewHexColor(sp.fg),
-			Muted:   muted,
-			Accent:  th.Accent,
-			Keyword: tcell.NewHexColor(sp.keyword),
-			Type:    tcell.NewHexColor(sp.typ),
-			Func:    tcell.NewHexColor(sp.fn),
-			String:  tcell.NewHexColor(sp.str),
-			Number:  tcell.NewHexColor(sp.num),
-			Warning: tcell.NewHexColor(sp.warn),
-			Error:   th.DelFG,
-			Comment: tcell.NewHexColor(sp.comment),
-		}
-		return calibrateSyntaxPalette(p, th)
+		return buildSpecPalette(sp, th)
 	}
 	return calibrateSyntaxPalette(deriveDynamicSyntaxPalette(th), th)
 }
@@ -150,9 +183,7 @@ func newThemeHighlighter(th Theme, opts changeset.Options) *highlight.Highlighte
 	}
 	hl := highlight.New(th.ChromaStyle)
 	hl.SetItalicComments(italicComments)
-	if th.Name != "mono" {
-		hl.SetPalette(paletteFromTheme(th))
-	}
+	hl.SetPalette(paletteFromTheme(th))
 	return hl
 }
 
@@ -221,43 +252,76 @@ func calibrateSyntaxPalette(p highlight.Palette, th Theme) highlight.Palette {
 	p.Warning = ensureSyntaxContrast(p.Warning, th, 4.5, 3.0)
 	p.Comment = ensureCommentContrast(p.Comment, th.BG, th.Light, 2.5)
 
-	// Guarantee pairwise distinctness across all 8 semantic slots even after contrast clamping.
-	anchors := [7]tcell.Color{
-		tcell.NewHexColor(0xe0e6f0),
-		tcell.NewHexColor(0xff6b8b),
-		tcell.NewHexColor(0x2ac3de),
-		tcell.NewHexColor(0x58a6ff),
-		tcell.NewHexColor(0x7ee787),
-		tcell.NewHexColor(0xff9e64),
-		tcell.NewHexColor(0xe3b341),
+	// Guarantee pairwise distinctness and >= 22 perceptual RGB separation across all
+	// 7 foreground semantic slots, re-checking all prior slots whenever nudged.
+	anchors := [7][3]tcell.Color{
+		{tcell.NewHexColor(0xe6ecf5), tcell.NewHexColor(0xd0d8e8), tcell.NewHexColor(0xffffff)},
+		{tcell.NewHexColor(0xff6b8b), tcell.NewHexColor(0xd282ff), tcell.NewHexColor(0xff8f5e)},
+		{tcell.NewHexColor(0x2ac3de), tcell.NewHexColor(0x5de4c7), tcell.NewHexColor(0xffcb6b)},
+		{tcell.NewHexColor(0x58a6ff), tcell.NewHexColor(0x82aaff), tcell.NewHexColor(0x74dfc4)},
+		{tcell.NewHexColor(0x7ee787), tcell.NewHexColor(0xa6e3a1), tcell.NewHexColor(0xa5d6ff)},
+		{tcell.NewHexColor(0xff9e64), tcell.NewHexColor(0xc77dba), tcell.NewHexColor(0x79c0ff)},
+		{tcell.NewHexColor(0xe3b341), tcell.NewHexColor(0xf5c2e7), tcell.NewHexColor(0x56d4dd)},
 	}
 	if th.Light {
-		anchors = [7]tcell.Color{
-			tcell.NewHexColor(0x1f2328),
-			tcell.NewHexColor(0xb81d3a),
-			tcell.NewHexColor(0x00707d),
-			tcell.NewHexColor(0x145cc4),
-			tcell.NewHexColor(0x1c7830),
-			tcell.NewHexColor(0xb34700),
-			tcell.NewHexColor(0x7d5600),
+		anchors = [7][3]tcell.Color{
+			{tcell.NewHexColor(0x1f2328), tcell.NewHexColor(0x2e3440), tcell.NewHexColor(0x000000)},
+			{tcell.NewHexColor(0xb81d3a), tcell.NewHexColor(0x8230c9), tcell.NewHexColor(0xa63a00)},
+			{tcell.NewHexColor(0x006e7a), tcell.NewHexColor(0x1b6e53), tcell.NewHexColor(0x875800)},
+			{tcell.NewHexColor(0x145cc4), tcell.NewHexColor(0x005a8c), tcell.NewHexColor(0x5c36b3)},
+			{tcell.NewHexColor(0x1c7830), tcell.NewHexColor(0x3b6e14), tcell.NewHexColor(0x0a3069)},
+			{tcell.NewHexColor(0xb34700), tcell.NewHexColor(0x8f2478), tcell.NewHexColor(0x0550ae)},
+			{tcell.NewHexColor(0x7d5600), tcell.NewHexColor(0x9e2a5b), tcell.NewHexColor(0x0b6e75)},
 		}
 	}
 	slots := []*tcell.Color{&p.FG, &p.Keyword, &p.Type, &p.Func, &p.String, &p.Number, &p.Warning}
-	for idx, slot := range slots {
+	tooCloseToPrior := func(idx int, cand tcell.Color, minDist float64) bool {
 		for prev := 0; prev < idx; prev++ {
-			if *slot == *slots[prev] || (idx >= 1 && prev >= 1 && rgbDist(*slot, *slots[prev]) < 14) {
-				cand := ensureSyntaxContrast(mixRGB(*slot, anchors[idx], 45), th, 4.5, 3.0)
-				if cand == *slots[prev] {
-					cand = ensureSyntaxContrast(anchors[idx], th, 4.5, 3.0)
+			if cand == *slots[prev] || rgbDist(cand, *slots[prev]) < minDist {
+				return true
+			}
+		}
+		return false
+	}
+	for idx, slot := range slots {
+		if !tooCloseToPrior(idx, *slot, 22) {
+			continue
+		}
+		resolved := false
+		for _, minDist := range []float64{22, 14, 1} {
+			for _, anc := range anchors[idx] {
+				for _, pct := range []int32{35, 55, 75, 100} {
+					cand := ensureSyntaxContrast(mixRGB(*slot, anc, pct), th, 4.5, 3.0)
+					if !tooCloseToPrior(idx, cand, minDist) {
+						*slot = cand
+						resolved = true
+						break
+					}
 				}
-				*slot = cand
+				if resolved {
+					break
+				}
+			}
+			if resolved {
+				break
 			}
 		}
 	}
-	for _, slot := range slots {
-		if p.Comment == *slot {
-			r, g, b := p.Comment.RGB()
-			p.Comment = tcell.NewRGBColor(max(0, min(255, r^4)), g, b)
+	commentCollides := func(c tcell.Color) bool {
+		for _, slot := range slots {
+			if c == *slot {
+				return true
+			}
+		}
+		return false
+	}
+	if commentCollides(p.Comment) {
+		for step := int32(6); step <= 48; step += 6 {
+			cand := ensureCommentContrast(mixRGB(p.Comment, th.BG, step), th.BG, th.Light, 2.5)
+			if !commentCollides(cand) && wcagContrast(cand, th.BG) >= 2.5 {
+				p.Comment = cand
+				break
+			}
 		}
 	}
 	return p

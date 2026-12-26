@@ -3,6 +3,7 @@ package tui
 import (
 	"testing"
 
+	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/core/theme"
 	"github.com/analytically/gdiff/diff/highlight"
 	"github.com/gdamore/tcell/v2"
@@ -61,6 +62,12 @@ func TestAllThemesHave8DistinctReadableSyntaxSlots(t *testing.T) {
 				if s.col == named[j].col {
 					t.Fatalf("theme %q slots %s and %s collided on %v", id, named[j].name, s.name, s.col)
 				}
+				if s.name != "Comment" && named[j].name != "Comment" {
+					if d := rgbDist(s.col, named[j].col); d < 22 {
+						t.Fatalf("theme %q slots %s (%v) and %s (%v) perceptual distance %.1f < 22",
+							id, named[j].name, named[j].col, s.name, s.col, d)
+					}
+				}
 			}
 		}
 	}
@@ -73,6 +80,57 @@ func TestAllThemesHave8DistinctReadableSyntaxSlots(t *testing.T) {
 			continue
 		}
 		checkPalette8(id, theme.Resolve(id), id != theme.OmarchyThemeID)
+	}
+
+	// Switching live from a colored theme to "mono" must clear all RGB syntax colors.
+	app := New(changeset.Options{Theme: "tokyo-night"})
+	app.applyTheme("mono")
+	for _, sp := range app.hl.Line("app.go", `func Run() string { return "ok" } // cmt`) {
+		if r, _, _ := sp.FG.RGB(); r >= 0 && sp.FG != tcell.ColorDefault {
+			t.Fatalf("expected mono theme switch to emit no RGB syntax colors, got %+v", sp)
+		}
+	}
+
+	// Chroma fallback languages (.lua / .ex) must map functions, types, escapes, strings, numbers, keywords, FG, and comments to all 8 theme slots without emitting whitespace spans.
+	vesperApp := New(changeset.Options{Theme: "vesper"})
+	vPal := paletteFromTheme(vesperApp.theme)
+	luaLine := `local function run() return "x\ny", 42, true end -- note`
+	wantLua := map[string]tcell.Color{
+		"local":   vPal.Keyword,
+		"run":     vPal.Func,
+		`"x`:      vPal.String,
+		`\n`:      vPal.Warning,
+		"42":      vPal.Number,
+		"true":    vPal.Number,
+		"-- note": vPal.Comment,
+	}
+	luaSpans := vesperApp.hl.Line("init.lua", luaLine)
+	for _, sp := range luaSpans {
+		if luaLine[sp.Start:sp.End] == " " {
+			t.Fatalf("expected no whitespace-only Chroma spans, got %+v", sp)
+		}
+	}
+	for tok, wantFG := range wantLua {
+		found := false
+		for _, sp := range luaSpans {
+			if luaLine[sp.Start:sp.End] == tok && sp.FG == wantFG {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("vesper Chroma Lua remap: expected %q colored %v, got spans=%+v", tok, wantFG, luaSpans)
+		}
+	}
+	exTypeLine := `defmodule Plug.Conn do`
+	foundExType := false
+	for _, sp := range vesperApp.hl.Line("lib/app.ex", exTypeLine) {
+		if exTypeLine[sp.Start:sp.End] == "Plug.Conn" && sp.FG == vPal.Type {
+			foundExType = true
+		}
+	}
+	if !foundExType {
+		t.Fatalf("vesper Chroma Elixir remap: expected Plug.Conn colored Type %v", vPal.Type)
 	}
 
 	darkOmarchy, ok := theme.ThemeFromOmarchyColors([]byte("background = \"#1a1b26\"\nforeground = \"#c0caf5\"\naccent = \"#7aa2f7\"\n"))
