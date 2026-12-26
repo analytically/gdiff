@@ -2,7 +2,10 @@ package highlight
 
 import "testing"
 
-var benchSink []Span
+var (
+	benchSink      []Span
+	benchStateSink LexState
+)
 
 func BenchmarkLexersCold(b *testing.B) {
 	pal := defaultPalette()
@@ -115,6 +118,60 @@ func BenchmarkChromaFallbackCold(b *testing.B) {
 					delete(fc.lines, tc.line)
 				}
 				benchSink = h.Line(tc.file, tc.line)
+			}
+		})
+	}
+}
+
+var all23FastLexBenchCases = []struct {
+	name string
+	file string
+	line string
+}{
+	{"Go", "app.go", `	func Map[T ~int](ctx context.Context, s []T) ([]T, error) { return fmt.Errorf("n=%d\n: %w", len(s), nil) }`},
+	{"Markdown", "README.md", "### Highlighting **bold**, ~~old~~, `fast_lex.go`, and [gdiff](https://github.com/analytically/gdiff)"},
+	{"C_CUDA", "kernel.cu", `	[[nodiscard]] __global__ void gemm(const __nv_fp8_e4m3* __restrict__ A, float* C, int N) { if (threadIdx.x < N) C[0] = 1.5e-3f; }`},
+	{"Rust", "lib.rs", `#[inline] pub fn parse<'a>(input: &'a str, count: usize) -> Option<Result<String, Error>> { println!("n={count}"); None }`},
+	{"TSX", "view.tsx", "export const Row = ({ item }: Props): JSX.Element => <div className={`row-${item.id}`} onClick={save}>{/ok/gi.test(item.name)}</div>;"},
+	{"Python", "train.py", `@torch.no_grad() def run_step(self, x: float, limit: int = 10) -> list[str]: return [f"v={x:.3f}\n" for _ in range(limit)]`},
+	{"Zig", "alloc.zig", `pub fn allocBuf(allocator: std.mem.Allocator, bits: u12, len: usize) ![]u8 { return try allocator.alloc(u8, len); }`},
+	{"SQL", "query.sql", `SELECT u.id, COALESCE(o.payload::jsonb, '{}'::jsonb) AS data FROM "users" u LEFT JOIN orders o ON o.user_id = u.id WHERE u.active = TRUE; -- ok`},
+	{"Java", "Service.java", `@Override public final CompletableFuture<Response<User>> fetchUser(final String id, int timeoutMs) { return client.get("/users/%s\n", 2500); }`},
+	{"Swift", "ViewModel.swift", `@MainActor public func refreshItems(limit: Int = 50) async throws -> [FeedItem] { try await api.fetch(path: "/v1/\(limit)", raw: #"ok"#) }`},
+	{"Kotlin", "Repository.kt", `suspend fun loadProfile(userId: String, force: Boolean = false): Result<UserProfile> = withContext(Dispatchers.IO) { api.get("u=$userId") }`},
+	{"Ruby", "worker.rb", `def self.perform(id, tags: %i[fast safe]) Account.where(active: true, id: id).find_each { |a| SyncJob.perform_later("acc=#{a.id}") } end # run`},
+	{"HTML", "index.html", `<div class="card-header" data-id="42" @click="open"><span class="badge">{{ user.name }} &amp; Active</span><!-- status --></div>`},
+	{"CSS", "theme.scss", `&[data-theme="dark"]:hover > .title { --fg: #7aa2f7; color: var(--fg); margin: -0.75rem 1rem !important; /* highlight */ }`},
+	{"Terraform", "main.tf", `resource "aws_s3_bucket" "artifacts" { bucket = "prod-${var.region}-builds" force_destroy = false tags = { env = "prod", count = 3 } }`},
+	{"Protobuf", "service.proto", `rpc Search (SearchRequest) returns (stream SearchResponse) [deprecated = true]; // streaming search`},
+	{"Dockerfile", "Dockerfile", `RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GOOS=linux go build -trimpath -o /out/app "${SRC_DIR}/cmd/app" \`},
+	{"JSONC", "tsconfig.json", `  "compilerOptions": { "target": "ES2024", "strict": true, "maxNodeModuleJsDepth": -1, "out": "dist\n" } /* ts */`},
+	{"YAML", "ci.yml", `  "on": { push: &main { ref: "${{ github.sha }}", retries: 3, active: true } } # workflow`},
+	{"TOML", "config.toml", `ui.display.mode = "split\n" # view mode`},
+	{"Shell", "build.sh", `FOO="hi ${USER:-guest} $(uname -s)" printf -- '%s\n' "$FOO" && exit 0 # done`},
+	{"Nix", "flake.nix", `let msg = "hi ${pkgs.stdenv.name}"; src = ./pkgs/app; in pkgs.mkShell { inherit msg src; } # nix`},
+	{"ASM", "gates_amd64.s", `	VFMADD231PS rnnClampHi<>(SB), Y14, Z15 {k1}{z} // fused clamp`},
+	{"PTX_SASS", "kernel.ptx", `	@!%p6 selp.f32	%f1, 0fBF800000, 0f3F800000, %p6;`},
+	{"Ignore", ".gitattributes", `**/testdata/[0-9]*.go linguist-generated=true eol=lf`},
+}
+
+func BenchmarkAll25FastLexDirect(b *testing.B) {
+	pal := defaultPalette()
+	for _, tc := range all23FastLexBenchCases {
+		b.Run(tc.name, func(b *testing.B) {
+			ext := fastExtLower(tc.file)
+			isMD := isMarkdownExt(ext)
+			lang := detectFastLangPath(tc.file, ext)
+			b.ReportAllocs()
+			for b.Loop() {
+				switch {
+				case ext == ".go":
+					benchSink, benchStateSink = enhanceGoLineState(tc.line, nil, pal, StateNormal)
+				case isMD:
+					benchSink = highlightMarkdownLine(tc.line, pal)
+				default:
+					benchSink, benchStateSink = highlightFastLineState(lang, tc.line, pal, StateNormal)
+				}
 			}
 		})
 	}

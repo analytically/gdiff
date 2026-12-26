@@ -1,10 +1,67 @@
 package highlight
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/gdamore/tcell/v2"
+)
+
+const maxInterpDepth = 8
+
+const (
+	ccIdentStart uint8 = 1 << iota
+	ccIdentPart
+	ccHex
+	ccDigit
+	ccGoOp
+)
+
+var asciiClassLUT = func() [256]uint8 {
+	var t [256]uint8
+	for c := byte('a'); c <= 'z'; c++ {
+		t[c] |= ccIdentStart | ccIdentPart
+	}
+	for c := byte('A'); c <= 'Z'; c++ {
+		t[c] |= ccIdentStart | ccIdentPart
+	}
+	t['_'] |= ccIdentStart | ccIdentPart
+	for c := byte('0'); c <= '9'; c++ {
+		t[c] |= ccIdentPart | ccHex | ccDigit
+	}
+	for c := byte('a'); c <= 'f'; c++ {
+		t[c] |= ccHex
+	}
+	for c := byte('A'); c <= 'F'; c++ {
+		t[c] |= ccHex
+	}
+	for _, c := range []byte{'=', '<', '>', '+', '-', '*', '/', '%', '&', '|', '^', '!', '~', ':', '.'} {
+		t[c] |= ccGoOp
+	}
+	return t
+}()
+
+func shiftSpansFrom(spans []Span, mark, offset int) {
+	for i := mark; i < len(spans); i++ {
+		spans[i].Start += offset
+		spans[i].End += offset
+	}
+}
+
+func hasASCIIUpper(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			return true
+		}
+	}
+	return false
+}
 
 // appendSpan lazily allocates a right-sized slice on the first emitted span so
 // plain/blank lines do zero allocations and typical code lines do 1 instead of 5.
 func appendSpan(spans []Span, lineLen int, sp Span) []Span {
+	if sp.End <= sp.Start || (sp.FG == tcell.ColorDefault && !sp.Bold && !sp.Italic && !sp.Underline) {
+		return spans
+	}
 	if spans == nil {
 		capHint := lineLen/6 + 2
 		if capHint < 4 {

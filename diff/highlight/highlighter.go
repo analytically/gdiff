@@ -32,9 +32,16 @@ const (
 	StateRawString
 	StatePyTripleDouble
 	StatePyTripleSingle
+	StatePyRawTripleDouble
+	StatePyRawTripleSingle
 	StateElixirRawTripleDouble
 	StateElixirRawTripleSingle
 	StateHTMLComment
+	StateHTMLTag
+	StateRustRaw
+	StateSQLDollarQuote
+	StateNixMultilineString
+	StateDockerCont
 	StateShellHeredoc
 	StateShellHeredocDash
 )
@@ -219,12 +226,16 @@ func (h *Highlighter) Line(filePath, text string) []Span {
 // syntax spans or acquiring the highlighter cache lock.
 func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState {
 	if len(text) == 0 {
+		if in == StateDockerCont {
+			return StateNormal
+		}
 		return in
 	}
 	ext := fastExtLower(filePath)
 	isGo := ext == ".go"
 	fastL := detectFastLangPath(filePath, ext)
-	if fastL == langShell {
+	switch fastL {
+	case langShell:
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		if in != StateNormal {
@@ -240,21 +251,48 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 			return h.internHeredocLocked(spec)
 		}
 		return StateNormal
-	}
-	if fastL == langHTML {
+	case langHTML:
 		return nextHTMLLexState(text, in)
+	case langC:
+		return nextCLexState(text, in)
+	case langRust:
+		return nextRustLexState(text, in)
+	case langJS:
+		return nextJSLexState(text, in)
+	case langPy:
+		return nextPyLexState(text, in)
+	case langSQL:
+		return nextSQLLexState(text, in)
+	case langJava, langSwift, langKotlin, langZig:
+		return nextJVMOrSwiftLexState(fastL, text, in)
+	case langHCL:
+		return nextHCLLexState(text, in)
+	case langCSS:
+		return nextCSSLexState(text, in)
+	case langProto:
+		return nextProtoLexState(text, in)
+	case langJSON:
+		return nextJSONLexState(text, in)
+	case langTOML:
+		return nextTOMLLexState(text, in)
+	case langNix:
+		return nextNixLexState(text, in)
+	case langDockerfile:
+		return nextDockerfileLexState(text, in)
+	case langAsm:
+		return nextAsmLexState(text, in)
+	case langPTX:
+		return nextPTXLexState(text, in)
+	case langYAML, langRuby, langIgnore, langGitAttributes:
+		return StateNormal
 	}
 	isElixir := ext == ".ex" || ext == ".exs"
-	hasTriple := fastLangHasTripleQuote(fastL) || isElixir
-	hasHashComment := fastL == langPy || fastL == langHCL || isElixir
-	hasDashComment := fastL == langSQL
-	hasBlockComment := isGo || fastLangHasBlockComment(fastL)
-	if !hasBlockComment && !hasTriple {
+	if !isGo && !isElixir {
 		return StateNormal
 	}
 	n := len(text)
 	i := 0
-	if in == StateBlockComment && hasBlockComment {
+	if in == StateBlockComment && isGo {
 		if idx := strings.Index(text, "*/"); idx < 0 {
 			return StateBlockComment
 		} else {
@@ -266,16 +304,6 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 		} else {
 			i = idx + 1
 		}
-	} else if fastLangHasTripleQuote(fastL) && (in == StatePyTripleDouble || (fastL == langPy && in == StatePyTripleSingle)) {
-		q := byte('"')
-		if in == StatePyTripleSingle {
-			q = '\''
-		}
-		end, closed := scanPyTripleQuote(text, 0, q)
-		if !closed {
-			return in
-		}
-		i = end
 	} else if isElixir {
 		if q, raw, ok := elixirTripleStateParams(in); ok {
 			end, closed := scanTripleQuote(text, 0, q, raw)
@@ -285,19 +313,15 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 			i = end
 		}
 	}
-	out := StateNormal
 	for i < n {
 		ch := text[i]
-		if hasHashComment && ch == '#' {
+		if isElixir && ch == '#' {
 			break
 		}
-		if hasDashComment && ch == '-' && i+1 < n && text[i+1] == '-' {
+		if isGo && ch == '/' && i+1 < n && text[i+1] == '/' {
 			break
 		}
-		if hasBlockComment && fastL != langSQL && ch == '/' && i+1 < n && text[i+1] == '/' {
-			break
-		}
-		if hasBlockComment && ch == '/' && i+1 < n && text[i+1] == '*' {
+		if isGo && ch == '/' && i+1 < n && text[i+1] == '*' {
 			j := i + 2
 			for j+1 < n && (text[j] != '*' || text[j+1] != '/') {
 				j++
@@ -308,8 +332,8 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 			}
 			return StateBlockComment
 		}
-		if hasTriple && (ch == '"' || (ch == '\'' && (fastL == langPy || isElixir))) && i+2 < n && text[i+1] == ch && text[i+2] == ch && !(isElixir && i > 0 && text[i-1] == '?') {
-			raw := isElixir && isRawElixirHeredoc(text, i)
+		if isElixir && (ch == '"' || ch == '\'') && i+2 < n && text[i+1] == ch && text[i+2] == ch && !(i > 0 && text[i-1] == '?') {
+			raw := isRawElixirHeredoc(text, i)
 			end, closed := scanTripleQuote(text, i+3, ch, raw)
 			if !closed {
 				if raw {
@@ -326,47 +350,9 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 			i = end
 			continue
 		}
-		if ch == '"' || (ch == '\'' && fastL != langHCL) {
+		if ch == '"' || ch == '\'' {
 			if isElixir && i > 0 && text[i-1] == '?' {
 				i++
-				continue
-			}
-			if fastL == langRust && ch == '\'' {
-				if endChar, ok := scanRustCharLiteral(text, i); ok {
-					i = endChar
-					continue
-				}
-				i++
-				continue
-			}
-			if fastL == langSQL {
-				if ch == '\'' {
-					escaped := i > 0 && (text[i-1] == 'E' || text[i-1] == 'e') && (i == 1 || !isFastIdentPart(text[i-2]))
-					i++
-					for i < n {
-						if escaped && text[i] == '\\' && i+1 < n {
-							i += 2
-							continue
-						}
-						if text[i] == '\'' {
-							if i+1 < n && text[i+1] == '\'' {
-								i += 2
-								continue
-							}
-							i++
-							break
-						}
-						i++
-					}
-				} else {
-					i++
-					for i < n && text[i] != '"' {
-						i++
-					}
-					if i < n {
-						i++
-					}
-				}
 				continue
 			}
 			q := ch
@@ -384,7 +370,7 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 			}
 			continue
 		}
-		if (isGo || fastL == langJS || fastL == langKotlin || fastL == langSQL) && ch == '`' {
+		if isGo && ch == '`' {
 			j := i + 1
 			for j < n && text[j] != '`' {
 				j++
@@ -393,20 +379,20 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 				i = j + 1
 				continue
 			}
-			if isGo {
-				return StateRawString
-			}
-			return StateNormal
+			return StateRawString
 		}
 		i++
 	}
-	return out
+	return StateNormal
 }
 
 // LineState highlights a single line starting from lexical state in and returns
 // the resulting spans and ending lexical state for multiline constructs.
 func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, LexState) {
 	if len(text) == 0 {
+		if in == StateDockerCont {
+			return nil, StateNormal
+		}
 		return nil, in
 	}
 	if len(text) > maxLineBytes {
@@ -423,23 +409,32 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 		switch {
 		case fastL == langShell:
 			return h.highlightShellHeredocLineLocked(text, in)
-		case ext == ".go":
-			return enhanceGoLineState(text, nil, h.effectivePalette(), in)
 		case fastL == langC:
 			return highlightCLineState(text, h.effectivePalette(), in)
 		case fastL != langNone:
 			return highlightFastLineState(fastL, text, h.effectivePalette(), in)
+		case ext == ".go":
+			return enhanceGoLineState(text, nil, h.effectivePalette(), in)
 		case isElixir:
 			if q, raw, ok := elixirTripleStateParams(in); ok {
 				end, closed := scanTripleQuote(text, 0, q, raw)
 				head := Span{Start: 0, End: end, FG: h.effectivePalette().String}
 				if !closed {
-					return []Span{head}, in
+					return appendSpan(nil, len(text), head), in
 				}
 				if end >= len(text) {
-					return []Span{head}, StateNormal
+					return appendSpan(nil, len(text), head), StateNormal
 				}
 				restSpans, out := h.chromaLineStateLocked(filePath, ext, text[end:], true)
+				if head.FG == tcell.ColorDefault {
+					combined := make([]Span, 0, len(restSpans))
+					for _, sp := range restSpans {
+						sp.Start += end
+						sp.End += end
+						combined = append(combined, sp)
+					}
+					return combined, out
+				}
 				combined := make([]Span, 0, 1+len(restSpans))
 				startIdx := 0
 				if len(restSpans) > 0 && restSpans[0].Start == 0 && restSpans[0].FG == head.FG &&
@@ -464,7 +459,6 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 		if !ok {
 			fc = &fileCache{lines: make(map[string][]Span), states: make(map[string]LexState)}
 			h.cache[key] = fc
-			h.order = append(h.order, key)
 		}
 		if spans, hit := fc.lines[text]; hit {
 			out := fc.states[text]
@@ -478,14 +472,14 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 		var spans []Span
 		out := StateNormal
 		switch {
+		case fastL == langC:
+			spans, out = highlightCLineState(text, h.effectivePalette(), StateNormal)
+		case fastL != langNone:
+			spans, out = highlightFastLineState(fastL, text, h.effectivePalette(), StateNormal)
 		case ext == ".go":
 			spans, out = enhanceGoLineState(text, nil, h.effectivePalette(), StateNormal)
 		case isMarkdownExt(ext):
 			spans = highlightMarkdownLine(text, h.effectivePalette())
-		case fastL == langC:
-			spans, out = highlightCLineState(text, h.effectivePalette(), StateNormal)
-		default:
-			spans, out = highlightFastLineState(fastL, text, h.effectivePalette(), StateNormal)
 		}
 		if fastL == langShell && out == StateNormal {
 			if spec, ok := parseShellHeredocOpener(text); ok {
@@ -553,15 +547,7 @@ func (h *Highlighter) chromaLineStateLocked(filePath, ext, text string, isElixir
 	}
 
 	safeText := sanitizeValidUTF8SameLen(text)
-	var (
-		it  iter.Seq[chroma.Token]
-		err error
-	)
-	if strings.IndexByte(safeText, '\r') < 0 {
-		it, err = fc.lexer.Tokenise(safeText, noEnsureLFOpt)
-	} else {
-		it, err = fc.lexer.Tokenise(safeText)
-	}
+	it, err := fc.lexer.Tokenise(safeText, noEnsureLFOpt)
 	if err != nil {
 		fc.lines[text] = nil
 		if out != StateNormal {
@@ -612,7 +598,7 @@ func (h *Highlighter) collectChromaSpansLocked(it iter.Seq[chroma.Token], textLe
 			continue
 		}
 		fg, bold, italic, underline := h.resolveStyle(tok.Type)
-		if fg != tcell.ColorDefault {
+		if fg != tcell.ColorDefault || bold || italic || underline {
 			if len(spans) > 0 && spans[len(spans)-1].End == offset && spans[len(spans)-1].FG == fg &&
 				spans[len(spans)-1].Bold == bold && spans[len(spans)-1].Italic == italic && spans[len(spans)-1].Underline == underline {
 				spans[len(spans)-1].End = end
@@ -706,11 +692,21 @@ func (h *Highlighter) resolveStyle(tt chroma.TokenType) (tcell.Color, bool, bool
 }
 
 func sanitizeValidUTF8SameLen(s string) string {
-	if utf8.ValidString(s) {
+	if utf8.ValidString(s) && strings.IndexByte(s, '\r') < 0 {
 		return s
 	}
 	b := []byte(s)
 	for i := 0; i < len(b); {
+		if b[i] == '\r' {
+			// Preserve exact 1-to-1 byte offsets while keeping LF line endings for Chroma regex anchors.
+			if i+1 < len(b) && b[i+1] == '\n' {
+				b[i] = ' '
+			} else {
+				b[i] = '\n'
+			}
+			i++
+			continue
+		}
 		if b[i] < utf8.RuneSelf {
 			i++
 			continue

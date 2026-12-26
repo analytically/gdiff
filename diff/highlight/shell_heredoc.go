@@ -103,51 +103,103 @@ func inferHeredocEmbedFile(openerLine, delim string, opIdx int) string {
 		return "heredoc.css"
 	case "MD", "MARKDOWN":
 		return "heredoc.md"
+	case "RB", "RUBY":
+		return "heredoc.rb"
+	case "JAVA":
+		return "heredoc.java"
+	case "SWIFT":
+		return "heredoc.swift"
+	case "KT", "KOTLIN":
+		return "heredoc.kt"
+	case "TF", "HCL", "TERRAFORM":
+		return "heredoc.tf"
+	case "PROTO", "PROTOBUF":
+		return "heredoc.proto"
+	case "ZIG":
+		return "heredoc.zig"
+	case "NIX":
+		return "heredoc.nix"
+	case "DOCKER", "DOCKERFILE":
+		return "Dockerfile"
 	}
 
-	// Scan all `>` redirects (skipping fd dups like `2>&1` and `2>/dev/null` when
-	// followed by a real target like `> "$tmp/test.c"`).
-	search := openerLine
-	for {
-		gt := strings.IndexByte(search, '>')
-		if gt < 0 {
-			break
-		}
-		rest := search[gt+1:]
-		if strings.HasPrefix(rest, "&") {
-			search = rest[1:]
+	// Scan only unquoted `>` redirects before any unquoted `#` comment (skipping fd dups like `2>&1`).
+	for si := 0; si < len(openerLine); si++ {
+		c := openerLine[si]
+		if c == '\\' && si+1 < len(openerLine) {
+			si++
 			continue
 		}
-		rest = strings.TrimLeft(rest, ">")
-		rest = strings.TrimSpace(rest)
+		if c == '$' && si+1 < len(openerLine) && openerLine[si+1] == '\'' {
+			si += 2
+			for si < len(openerLine) && openerLine[si] != '\'' {
+				if openerLine[si] == '\\' && si+1 < len(openerLine) {
+					si++
+				}
+				si++
+			}
+			continue
+		}
+		if c == '\'' {
+			si++
+			for si < len(openerLine) && openerLine[si] != '\'' {
+				si++
+			}
+			continue
+		}
+		if c == '"' {
+			si++
+			for si < len(openerLine) && openerLine[si] != '"' {
+				if openerLine[si] == '\\' && si+1 < len(openerLine) {
+					si += 2
+					continue
+				}
+				if openerLine[si] == '$' && si+1 < len(openerLine) && (openerLine[si+1] == '{' || openerLine[si+1] == '(') {
+					if endExp := scanShellDollarExpansion(openerLine, si); endExp > si {
+						si = endExp
+						continue
+					}
+				}
+				si++
+			}
+			continue
+		}
+		if c == '#' && (si == 0 || openerLine[si-1] == ' ' || openerLine[si-1] == '\t' || openerLine[si-1] == ';' || openerLine[si-1] == '|' || openerLine[si-1] == '&' || openerLine[si-1] == '(') {
+			break
+		}
+		if c != '>' {
+			continue
+		}
+		rest := openerLine[si+1:]
+		if strings.HasPrefix(rest, "&") {
+			si++
+			continue
+		}
+		for len(rest) > 0 && rest[0] == '>' {
+			rest = rest[1:]
+			si++
+		}
+		rest = strings.TrimLeft(rest, " \t")
 		if rest == "" {
 			break
 		}
 		tok := rest
-		advance := 0
 		if tok[0] == '"' || tok[0] == '\'' {
 			q := tok[0]
 			if end := strings.IndexByte(tok[1:], q); end >= 0 {
 				tok = tok[1 : 1+end]
-				advance = end + 2
 			}
 		} else if sp := strings.IndexAny(tok, " \t;|)&"); sp >= 0 {
 			tok = tok[:sp]
-			advance = sp
-		} else {
-			advance = len(tok)
 		}
 		ext := strings.ToLower(filepath.Ext(tok))
 		switch ext {
 		case ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".cu", ".cuh",
 			".go", ".py", ".js", ".ts", ".rs", ".sh", ".bash",
-			".json", ".yaml", ".yml", ".toml", ".sql", ".html", ".xml", ".css", ".md":
+			".json", ".yaml", ".yml", ".toml", ".sql", ".html", ".xml", ".css", ".md",
+			".rb", ".java", ".swift", ".kt", ".tf", ".hcl", ".proto", ".zig", ".nix":
 			return "heredoc" + ext
 		}
-		if advance <= 0 || advance >= len(rest) {
-			break
-		}
-		search = rest[advance:]
 	}
 
 	// Match command hints strictly against the command prefix before `<<`
@@ -194,9 +246,23 @@ func parseShellHeredocOpener(line string) (shellHeredocSpec, bool) {
 		return shellHeredocSpec{}, false
 	}
 	inSingle := false
+	inAnsiSingle := false
 	inDouble := false
+	parenDepth := 0
+	var arithStack [32]int
+	arithTop := 0
 	for i := 0; i < n; i++ {
 		ch := line[i]
+		if inAnsiSingle {
+			if ch == '\\' && i+1 < n {
+				i++
+				continue
+			}
+			if ch == '\'' {
+				inAnsiSingle = false
+			}
+			continue
+		}
 		if inSingle {
 			if ch == '\'' {
 				inSingle = false
@@ -208,6 +274,12 @@ func parseShellHeredocOpener(line string) (shellHeredocSpec, bool) {
 				i++
 				continue
 			}
+			if ch == '$' && i+1 < n && (line[i+1] == '{' || line[i+1] == '(') {
+				if endExp := scanShellDollarExpansion(line, i); endExp > i {
+					i = endExp - 1
+					continue
+				}
+			}
 			if ch == '"' {
 				inDouble = false
 			}
@@ -217,8 +289,38 @@ func parseShellHeredocOpener(line string) (shellHeredocSpec, bool) {
 			i++
 			continue
 		}
-		if ch == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t' || line[i-1] == ';' || line[i-1] == '|' || line[i-1] == '&') {
+		if ch == '$' && i+1 < n && line[i+1] == '\'' {
+			inAnsiSingle = true
+			i++
+			continue
+		}
+		if ch == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t' || line[i-1] == ';' || line[i-1] == '|' || line[i-1] == '&' || line[i-1] == '(') {
 			return shellHeredocSpec{}, false
+		}
+		if ch == '(' {
+			if i+1 < n && line[i+1] == '(' {
+				if arithTop < len(arithStack) {
+					arithStack[arithTop] = parenDepth
+					arithTop++
+				}
+				parenDepth += 2
+				i++
+				continue
+			}
+			parenDepth++
+			continue
+		}
+		if ch == ')' {
+			if i+1 < n && line[i+1] == ')' && arithTop > 0 && parenDepth-2 == arithStack[arithTop-1] {
+				arithTop--
+				parenDepth -= 2
+				i++
+				continue
+			}
+			if parenDepth > 0 {
+				parenDepth--
+			}
+			continue
 		}
 		if ch == '\'' {
 			inSingle = true
@@ -289,8 +391,8 @@ func parseShellHeredocOpener(line string) (shellHeredocSpec, bool) {
 		if delim == "" || len(delim) > maxHeredocDelimLen {
 			return shellHeredocSpec{}, false
 		}
-		// Reject obvious arithmetic shift expressions like `(( a << b ))` when unquoted.
-		if !quoted && strings.Contains(line[:i], "((") && !strings.Contains(line[:i], "))") {
+		// Reject arithmetic shift expressions like `(( a << b ))` when unquoted.
+		if !quoted && arithTop > 0 {
 			continue
 		}
 		return shellHeredocSpec{
@@ -317,18 +419,18 @@ func (h *Highlighter) highlightShellHeredocLineLocked(text string, in LexState) 
 	}
 	pal := h.effectivePalette()
 	if isShellHeredocClose(text, spec) {
-		return []Span{{Start: 0, End: len(text), FG: pal.String}}, StateNormal
+		return appendSpan(nil, len(text), Span{Start: 0, End: len(text), FG: pal.String}), StateNormal
 	}
 	if spec.embedFile != "" {
 		spans, _ := h.lineStateEmbeddedLocked(spec.embedFile, text)
 		return spans, in
 	}
-	return []Span{{Start: 0, End: len(text), FG: pal.String}}, in
+	return appendSpan(nil, len(text), Span{Start: 0, End: len(text), FG: pal.String}), in
 }
 
 func (h *Highlighter) lineStateEmbeddedLocked(embedFile, text string) ([]Span, LexState) {
 	ext := fastExtLower(embedFile)
-	fastL := detectFastLang(ext)
+	fastL := detectFastLangPath(embedFile, ext)
 	pal := h.effectivePalette()
 	switch {
 	case ext == ".go":

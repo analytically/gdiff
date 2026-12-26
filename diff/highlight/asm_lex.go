@@ -41,9 +41,15 @@ var (
 		"rax": true, "rbx": true, "rcx": true, "rdx": true, "rsi": true, "rdi": true, "rbp": true, "rsp": true, "rip": true,
 		"cs": true, "ds": true, "es": true, "fs": true, "gs": true, "ss": true,
 		"flags": true, "eflags": true, "rflags": true,
-		// ARM64 / RISC-V named registers.
+		// ARM64 / RISC-V named registers & shift/extend modifiers.
 		"zr": true, "xzr": true, "wzr": true, "lr": true, "nzcv": true, "fpsr": true, "fpcr": true,
 		"zero": true, "ra": true, "gp": true, "tp": true,
+	}
+
+	asmShiftModifiers = map[string]bool{
+		"lsl": true, "lsr": true, "asr": true, "ror": true,
+		"uxtb": true, "uxth": true, "uxtw": true, "uxtx": true,
+		"sxtb": true, "sxth": true, "sxtw": true, "sxtx": true,
 	}
 )
 
@@ -148,11 +154,30 @@ func scanAsmNumberEnd(text string, start int) int {
 	if j >= n || text[j] < '0' || text[j] > '9' {
 		return start
 	}
+	isHex := text[j] == '0' && j+1 < n && (text[j+1] == 'x' || text[j+1] == 'X')
+	isPlan9Dollar := start > 0 && text[start-1] == '$'
+	if isHex {
+		j += 2
+	} else if text[j] == '0' && j+1 < n && (text[j+1] == 'b' || text[j+1] == 'B' || text[j+1] == 'o' || text[j+1] == 'O') {
+		j += 2
+	}
 	for j < n {
 		b := text[j]
-		if (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') ||
-			b == 'x' || b == 'X' || b == 'b' || b == 'B' || b == 'o' || b == 'O' ||
-			b == '.' || b == '_' || b == '-' || b == '+' {
+		if (b >= '0' && b <= '9') || b == '_' || b == '.' {
+			j++
+			continue
+		}
+		if isHex && ((b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') || b == 'p' || b == 'P') {
+			j++
+			continue
+		}
+		if !isHex && (b == 'e' || b == 'E') {
+			j++
+			continue
+		}
+		prev := text[j-1]
+		isExp := (!isHex && (prev == 'e' || prev == 'E')) || (isHex && (prev == 'p' || prev == 'P'))
+		if (b == '+' || b == '-') && j+1 < n && text[j+1] >= '0' && text[j+1] <= '9' && (isExp || isPlan9Dollar) {
 			j++
 			continue
 		}
@@ -164,21 +189,27 @@ func scanAsmNumberEnd(text string, start int) int {
 // highlightAsmLine lexes Go / Plan 9 (.s), GNU GAS (.s / .S), ARM64, and NASM (.asm / .nasm)
 // assembly without Chroma regex overhead or false Error tokens.
 func highlightAsmLine(text string, pal Palette) []Span {
+	spans, _ := highlightAsmLineState(text, pal, StateNormal)
+	return spans
+}
+
+func nextAsmLexState(text string, in LexState) LexState {
 	n := len(text)
-	if n == 0 {
-		return nil
-	}
-	var spans []Span
 	i := 0
+	if in == StateBlockComment {
+		idx := strings.Index(text, "*/")
+		if idx < 0 {
+			return StateBlockComment
+		}
+		i = idx + 2
+	}
 	for i < n && (text[i] == ' ' || text[i] == '\t') {
 		i++
 	}
 	if i >= n {
-		return nil
+		return StateNormal
 	}
-
-	// Leading '#' is either a C preprocessor directive (#define, #include, ...) or a GAS line comment.
-	if text[i] == '#' {
+	if in == StateNormal && text[i] == '#' {
 		j := i + 1
 		for j < n && (text[j] == ' ' || text[j] == '\t') {
 			j++
@@ -189,7 +220,104 @@ func highlightAsmLine(text string, pal Palette) []Span {
 		}
 		dir := text[dirStart:j]
 		if !asmPreprocDirs[dir] {
-			return []Span{{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()}}
+			return StateNormal
+		}
+		i = j
+		if dir == "include" {
+			for i < n && (text[i] == ' ' || text[i] == '\t') {
+				i++
+			}
+			if i < n && (text[i] == '<' || text[i] == '"') {
+				closeCh := byte('>')
+				if text[i] == '"' {
+					closeCh = '"'
+				}
+				k := i + 1
+				for k < n && text[k] != closeCh {
+					k++
+				}
+				if k < n {
+					k++
+				}
+				i = k
+			}
+		}
+	}
+	for i < n {
+		ch := text[i]
+		if ch == ';' || (ch == '/' && i+1 < n && text[i+1] == '/') {
+			return StateNormal
+		}
+		if ch == '#' && scanAsmNumberEnd(text, i+1) == i+1 && (i+1 >= n || text[i+1] != ':') {
+			return StateNormal
+		}
+		if ch == '/' && i+1 < n && text[i+1] == '*' {
+			j := i + 2
+			for j+1 < n && (text[j] != '*' || text[j+1] != '/') {
+				j++
+			}
+			if j+1 < n {
+				i = j + 2
+				continue
+			}
+			return StateBlockComment
+		}
+		if ch == '"' || ch == '\'' {
+			q := ch
+			i++
+			for i < n {
+				if text[i] == '\\' && i+1 < n {
+					i += 2
+					continue
+				}
+				if text[i] == q {
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		}
+		i++
+	}
+	return StateNormal
+}
+
+func highlightAsmLineState(text string, pal Palette, in LexState) ([]Span, LexState) {
+	n := len(text)
+	if n == 0 {
+		return nil, in
+	}
+	var spans []Span
+	i := 0
+	out := StateNormal
+	if in == StateBlockComment {
+		var open bool
+		spans, i, open = consumeBlockCommentPrefix(text, pal)
+		if open {
+			return spans, StateBlockComment
+		}
+	}
+	for i < n && (text[i] == ' ' || text[i] == '\t') {
+		i++
+	}
+	if i >= n {
+		return spans, out
+	}
+
+	// Leading '#' is either a C preprocessor directive (#define, #include, ...) or a GAS line comment.
+	if in == StateNormal && text[i] == '#' {
+		j := i + 1
+		for j < n && (text[j] == ' ' || text[j] == '\t') {
+			j++
+		}
+		dirStart := j
+		for j < n && isFastIdentPart(text[j]) {
+			j++
+		}
+		dir := text[dirStart:j]
+		if !asmPreprocDirs[dir] {
+			return appendSpan(nil, n, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()}), StateNormal
 		}
 		spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Accent})
 		i = j
@@ -250,10 +378,24 @@ func highlightAsmLine(text string, pal Palette) []Span {
 			end := n
 			if j+1 < n {
 				end = j + 2
+			} else {
+				out = StateBlockComment
 			}
 			spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
 			i = end
 			continue
+		}
+		// AVX-512 opmask / broadcast decorator {k1}{z}, {1to16}, {rn-sae}.
+		if ch == '{' && i+2 < n {
+			j := i + 1
+			for j < n && text[j] != '}' && (isAsmIdentByte(text[j]) || text[j] == '-') {
+				j++
+			}
+			if j < n && text[j] == '}' && j > i+1 {
+				spans = appendSpan(spans, n, Span{Start: i, End: j + 1, FG: pal.Accent})
+				i = j + 1
+				continue
+			}
 		}
 		if ch == ';' {
 			spans = appendSpan(spans, n, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
@@ -308,7 +450,7 @@ func highlightAsmLine(text string, pal Palette) []Span {
 			}
 		}
 
-		// Plan 9 / AT&T '$...' immediate or ARM64 '#...' immediate.
+		// Plan 9 / AT&T '$...' immediate, ARM64 '#...' immediate, or GAS trailing '# comment'.
 		if ch == '$' || ch == '#' {
 			end := scanAsmNumberEnd(text, i+1)
 			if end > i+1 {
@@ -323,6 +465,10 @@ func highlightAsmLine(text string, pal Palette) []Span {
 				i++
 				expectMnemonic = false
 				continue
+			}
+			if i+1 >= n || text[i+1] != ':' {
+				spans = appendSpan(spans, n, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
+				break
 			}
 		}
 
@@ -342,8 +488,19 @@ func highlightAsmLine(text string, pal Palette) []Span {
 			continue
 		}
 
-		// Signed offset (+0(SB), -16(SP)), Plan 9 width (/4), or numeric literal.
+		// GAS numeric local label (1: movq %rax, %rbx), signed offset (+0(SB), -16(SP)), or numeric literal.
 		if (ch >= '0' && ch <= '9') || ((ch == '+' || ch == '-') && i+1 < n && text[i+1] >= '0' && text[i+1] <= '9') {
+			if expectMnemonic && ch >= '0' && ch <= '9' {
+				k := i + 1
+				for k < n && text[k] >= '0' && text[k] <= '9' {
+					k++
+				}
+				if k < n && text[k] == ':' {
+					spans = appendSpan(spans, n, Span{Start: i, End: k + 1, FG: pal.Func, Bold: true})
+					i = k + 1
+					continue
+				}
+			}
 			end := scanAsmNumberEnd(text, i)
 			if end > i {
 				spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.Accent})
@@ -415,6 +572,11 @@ func highlightAsmLine(text string, pal Palette) []Span {
 			}
 			if asmFlags[tok] || isAsmRegister(tok) {
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Type})
+			} else {
+				var lowBuf [16]byte
+				if asmShiftModifiers[string(lowerASCIIBytes(tok, lowBuf[:]))] {
+					spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Accent})
+				}
 			}
 			i = j
 			continue
@@ -422,5 +584,5 @@ func highlightAsmLine(text string, pal Palette) []Span {
 
 		i++
 	}
-	return spans
+	return spans, out
 }

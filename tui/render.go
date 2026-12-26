@@ -1763,7 +1763,9 @@ func (a *App) composeStyleRun(base tcell.Style, byteIdx, limit int, syn []highli
 		if *synIdx < len(syn) {
 			sp := syn[*synIdx]
 			if sp.Start <= byteIdx {
-				st = st.Foreground(sp.FG)
+				if sp.FG != tcell.ColorDefault {
+					st = st.Foreground(sp.FG)
+				}
 				if sp.Bold {
 					st = st.Bold(true)
 				}
@@ -2145,20 +2147,27 @@ func (a *App) drawBreadcrumbGoContext(x, y, maxX int, ctx string, base tcell.Sty
 		if cx >= maxX {
 			break
 		}
+		if sp.Start < pos || sp.End <= sp.Start || sp.End > len(ctx) {
+			continue
+		}
 		if sp.Start > pos {
 			cx = drawText(a.screen, cx, y, maxX, ctx[pos:sp.Start], base.Foreground(a.theme.Muted))
 		}
-		if sp.End > sp.Start && sp.End <= len(ctx) {
-			st := base.Foreground(sp.FG)
-			if sp.Bold {
-				st = st.Bold(true)
-			}
-			if sp.Italic {
-				st = st.Italic(true)
-			}
-			cx = drawText(a.screen, cx, y, maxX, ctx[sp.Start:sp.End], st)
-			pos = sp.End
+		st := base
+		if sp.FG != tcell.ColorDefault {
+			st = st.Foreground(sp.FG)
 		}
+		if sp.Bold {
+			st = st.Bold(true)
+		}
+		if sp.Italic {
+			st = st.Italic(true)
+		}
+		if sp.Underline {
+			st = st.Underline(true)
+		}
+		cx = drawText(a.screen, cx, y, maxX, ctx[sp.Start:sp.End], st)
+		pos = sp.End
 	}
 	if pos < len(ctx) && cx < maxX {
 		cx = drawText(a.screen, cx, y, maxX, ctx[pos:], base.Foreground(a.theme.Muted))

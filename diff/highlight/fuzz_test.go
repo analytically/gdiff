@@ -79,15 +79,78 @@ func FuzzHighlightLineState(f *testing.F) {
 	f.Add("")
 
 	f.Add("<!-- open\nstill comment\n--> <div attr=\"<!-- not comment -->\">ok</div>\n")
+	f.Add("<div\n  class=\"card\"\n  @click=\"go\"\n>\n")
 	f.Add("SELECT 'C:\\' /* open\nstill sql\n*/ FROM `/*not*/` -- /*not\n")
-	f.Add("val s = \"\"\"open\nline2\n\"\"\" /* kt\nend */\n")
+	f.Add("AS $$\nSELECT 'x';\n$$ LANGUAGE sql;\n")
+	f.Add("val s = \"\"\"open\nline2\\\"\n\"\"\" /* kt\nend */\n")
+	f.Add("let r = r#\"open \"quote\"\nend\"#; const t = `a ${1 + `b`}\nc`;\n")
+	f.Add("doc = r'''raw\\'''\n'''open\nend'''\n")
+	f.Add("script = ''\n  ''$escaped ${pkgs.stdenv}\n'';\nA''\n'A'./*0\n00A0''0\n./A0''\n")
+	f.Add("RUN echo hi \\\n  # mid comment\n  && echo done\n")
+	f.Add("`${\"`\n\"\\(\"\n\"#{\"\n\"${\"\n")
+	f.Add("#include <foo/*bar.h>\n[[ /* attr */ ]]\n[[ /* open ]]\n1e+4'932; /*\n")
+	f.Add("'r\"open\n#[ /* ]\nr###\"multi \"##\n\"###;\n")
+	f.Add("x.in /[/*]/\n</> /[/*]/\n<div sep={\"}\"} a=\"1\" />\na! / b! / c\n")
+	f.Add("f\"{d['}']}\" # ok\nf\"{\\\"}\" \"\"\"\nre.compile(r\"\\\"#\\\"\")\n")
+	f.Add("SELECT [a/*b], 1e-- /*\n\"hi \\(\"/*x*/\")\" /*\n/* outer /* inner */ */\n")
+	f.Add("[a#] \"\"\"\n\"${\"/*\"}\" /*\nurl(https://a.b/c) /*\ns = ''a''\\''''\n")
+	f.Add("a @r\"\"\"\na @f\"{\"#\"}\" \"\"\"\n[[deprecated(R\"(\" )]]\n[[my_attr(1'000) /* ' )]]\n")
+	f.Add("$url(http://a); /*\n.url(http://a) {} /*\na { x: #aurl(http://a) /*\nurl(a'b) '){}'/*\n")
+	f.Add("/* outer /* inner\ninner */ still outer\nouter */ val x = 1\n")
+	f.Add("x = \"hello ${\"/*\"}\"\nx = ''script ${\"''\"} tail''\nval s = \"outer ${\"inner ${\"}\"}\"}\" /*\n")
+	f.Add("let s = \"val = \\(#\")\"#)\" /*\n\\$${\"/*\"}\n")
 
 	h := New("github-dark-default")
 	pal := defaultPalette()
 	h.SetPalette(pal)
 	files := []string{
-		"main.go", "kernel.cl", "engine.cpp", "mod.c",
+		"main.go", "kernel.cl", "engine.cpp", "lib.rs", "app.tsx", "train.py",
 		"q.sql", "S.java", "V.swift", "R.kt", "i.html", "t.css", "m.tf", "s.proto",
+		"c.jsonc", "cfg.toml", "flake.nix", "Dockerfile", "k.asm", "k.ptx",
+	}
+
+	rustRaw1 := rustRawStateForHashes(1)
+	rustRaw2 := rustRawStateForHashes(2)
+	rustRaw3 := rustRawStateForHashes(3)
+
+	validInitState := func(file string, st LexState) bool {
+		if st == StateNormal {
+			return true
+		}
+		switch file {
+		case "main.go", "kernel.cl", "engine.cpp", "app.tsx":
+			return st == StateBlockComment || st == StateRawString
+		case "lib.rs":
+			return st == StateBlockComment || st == StateRawString || st == rustRaw1 || st == rustRaw2 || st == rustRaw3
+		case "train.py":
+			return st == StatePyTripleDouble || st == StatePyTripleSingle || st == StatePyRawTripleDouble || st == StatePyRawTripleSingle
+		case "q.sql":
+			return st == StateBlockComment || st == StateSQLDollarQuote
+		case "S.java":
+			return st == StateBlockComment || st == StatePyTripleDouble
+		case "V.swift":
+			return st == StateBlockComment || st == StatePyTripleDouble || LexState(uint16(StateBlockComment)|(1<<8)) == st
+		case "R.kt":
+			return st == StateBlockComment || st == StatePyRawTripleDouble || LexState(uint16(StateBlockComment)|(1<<8)) == st
+		case "i.html":
+			return st == StateHTMLComment || st == StateHTMLTag
+		case "cfg.toml":
+			return st == StatePyTripleDouble || st == StatePyTripleSingle
+		case "flake.nix":
+			return st == StateBlockComment || st == StateNixMultilineString
+		case "Dockerfile":
+			return st == StateDockerCont
+		default:
+			return st == StateBlockComment
+		}
+	}
+
+	allStates := []LexState{
+		StateNormal, StateBlockComment, StateRawString,
+		StatePyTripleDouble, StatePyTripleSingle, StatePyRawTripleDouble, StatePyRawTripleSingle,
+		StateHTMLComment, StateHTMLTag, rustRaw1, rustRaw2, rustRaw3,
+		StateSQLDollarQuote, StateNixMultilineString, StateDockerCont,
+		LexState(uint16(StateBlockComment) | (1 << 8)),
 	}
 
 	f.Fuzz(func(t *testing.T, body string) {
@@ -96,17 +159,8 @@ func FuzzHighlightLineState(f *testing.F) {
 		}
 		lines := strings.Split(body, "\n")
 		for _, file := range files {
-			for _, initSt := range []LexState{StateNormal, StateBlockComment, StateRawString, StateHTMLComment, StatePyTripleDouble} {
-				if initSt == StateRawString && file != "main.go" {
-					continue
-				}
-				if initSt == StateHTMLComment && file != "i.html" {
-					continue
-				}
-				if initSt == StateBlockComment && file == "i.html" {
-					continue
-				}
-				if initSt == StatePyTripleDouble && file != "S.java" && file != "V.swift" && file != "R.kt" {
+			for _, initSt := range allStates {
+				if !validInitState(file, initSt) {
 					continue
 				}
 				st := initSt
