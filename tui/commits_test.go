@@ -2723,3 +2723,118 @@ func TestHandleCommitDeferredDiffsAndStaleGuards(t *testing.T) {
 		t.Fatalf("expected scrollY anchored to slot 1 (%d), got %d", afterOff+1, app2.scrollY)
 	}
 }
+
+func TestClickingUnreadCommitDoesNotExpandOrJitterAuthorName(t *testing.T) {
+	fixedNow := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: true,
+		LineNumbers: true,
+		Theme:       "github-dark-default",
+	})
+	app.nowFn = func() time.Time { return fixedNow }
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	// At width=132, commits sidebar width is 33 columns (availW=17 with -4 +12 + 5-cell bar),
+	// where "Mathias · Now · ↑" is 17 columns and adding " · new" (+6) previously collapsed authors to initials.
+	sim.SetSize(132, 24)
+	app.screen = sim
+	app.width, app.height = 132, 24
+	app.showCommitsSidebar = true
+	app.focusSidebar = true
+
+	newHash := "1111111111111111111111111111111111111111"
+	oldHash := "2222222222222222222222222222222222222222"
+	app.commits = []git.CommitMeta{
+		{
+			Hash:      newHash,
+			Short:     "1111111",
+			Author:    "Mathias",
+			Timestamp: fixedNow.Unix() - 10, // "Now"
+			Day:       "2026-12-26",
+			Subject:   "feat: fresh incoming commit",
+			LocalOnly: true,
+			Added:     12,
+			Deleted:   4,
+		},
+		{
+			Hash:      oldHash,
+			Short:     "2222222",
+			Author:    "Alice",
+			Timestamp: fixedNow.Unix() - 7200, // "2h"
+			Day:       "2026-12-26",
+			Subject:   "fix: currently viewed commit",
+			LocalOnly: true,
+			Added:     12,
+			Deleted:   4,
+		},
+	}
+	app.commitsCursor = 1
+	app.commitHash = oldHash
+	oldMeta := app.commits[1]
+	app.commitMeta = &oldMeta
+	app.unreadCommits = map[string]bool{newHash: true}
+
+	app.render()
+	sw := app.sidebarWidth()
+	if len(app.commitHits) < 2 {
+		t.Fatalf("expected 2 commit cards rendered, got %d", len(app.commitHits))
+	}
+	card0Row0Before := readSimRow(sim, app.commitHits[0].startY, sw)
+	card0MetaBefore := readSimRow(sim, app.commitHits[0].startY+3, sw)
+	card1MetaBefore := readSimRow(sim, app.commitHits[1].startY+3, sw)
+
+	if !strings.HasPrefix(card0Row0Before, "●") {
+		t.Fatalf("expected unread dot indicator on row 0 of unread card, got %q", card0Row0Before)
+	}
+	if !strings.Contains(card0MetaBefore, "Mathias · Now · ↑") {
+		t.Fatalf("expected full author name on unread card before click (no initials collapse), got %q", card0MetaBefore)
+	}
+	if !strings.Contains(card1MetaBefore, "Alice · 2h · ↑") {
+		t.Fatalf("expected full author name on sibling card before click, got %q", card1MetaBefore)
+	}
+
+	// Click the new unread commit: unread state clears and neither card's metadata text or positions may jump.
+	app.handleMouse(tcell.NewEventMouse(2, app.commitHits[0].startY+1, tcell.Button1, tcell.ModNone))
+	if app.unreadCommits[newHash] {
+		t.Fatalf("expected clicking new commit to clear unreadCommits[%s]", newHash)
+	}
+	app.render()
+	card0MetaAfter := readSimRow(sim, app.commitHits[0].startY+3, sw)
+	card1MetaAfter := readSimRow(sim, app.commitHits[1].startY+3, sw)
+
+	// Strip the 1-column selection bar '▎' at col 0 to compare exact column alignment across the card width.
+	if []rune(card0MetaBefore)[1:] != nil && string([]rune(card0MetaBefore)[1:]) != string([]rune(card0MetaAfter)[1:]) {
+		t.Fatalf("clicked commit meta row shifted on click:\nbefore: %q\nafter:  %q", card0MetaBefore, card0MetaAfter)
+	}
+	if string([]rune(card1MetaBefore)[1:]) != string([]rune(card1MetaAfter)[1:]) {
+		t.Fatalf("sibling commit meta row shifted on click:\nbefore: %q\nafter:  %q", card1MetaBefore, card1MetaAfter)
+	}
+
+	// When the sidebar is wide enough to fit " · new" alongside the full author name,
+	// " · new" renders cleanly without shifting any characters to its left when clicked.
+	app.sidebarCustomW = 42
+	app.commitsCursor = 1
+	app.commitHash = oldHash
+	app.commitMeta = &oldMeta
+	app.unreadCommits = map[string]bool{newHash: true}
+	app.render()
+	wideBefore := readSimRow(sim, app.commitHits[0].startY+3, 42)
+	if !strings.Contains(wideBefore, "Mathias · Now · ↑ · new") {
+		t.Fatalf("expected trailing ' · new' badge when wide sidebar has room, got %q", wideBefore)
+	}
+	app.handleMouse(tcell.NewEventMouse(2, app.commitHits[0].startY+1, tcell.Button1, tcell.ModNone))
+	app.render()
+	wideAfter := readSimRow(sim, app.commitHits[0].startY+3, 42)
+	rBefore, rAfter := []rune(wideBefore), []rune(wideAfter)
+	if len(rBefore) != len(rAfter) ||
+		string(rBefore[2:19]) != "Mathias · Now · ↑" ||
+		string(rAfter[2:19]) != "Mathias · Now · ↑" ||
+		string(rBefore[29:35]) != "+12 -4" ||
+		string(rAfter[29:35]) != "+12 -4" {
+		t.Fatalf("expected 'Mathias · Now · ↑' and diffstat at identical columns before/after click:\nbefore: %q\nafter:  %q", wideBefore, wideAfter)
+	}
+}

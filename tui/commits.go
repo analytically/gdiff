@@ -2608,12 +2608,14 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 		if age != "" {
 			ew += metaSepW + len(age)
 		}
+		if c.IsMerge() {
+			ew += metaSepW + 5 // "merge"
+		}
 		if c.LocalOnly {
 			ew += metaSepW + 1 // "↑" is 1 column
 		}
-		if a.unreadCommits[c.Hash] {
-			ew += metaSepW + 3 // "new"
-		}
+		// Never include transient unreadCommits (" · new") here: arriving or clicking
+		// a new commit must not collapse/expand author names or diffstat bars across cards.
 		return ew
 	}
 	for pos := a.commitsScroll; pos < len(vis) && pos < a.commitsScroll+maxCards+2; pos++ {
@@ -2647,14 +2649,15 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 				statW = nw
 			}
 		}
-		avail := statRightX - leftPad - statW
+		avail := statRightX - leftPad - statW - 1
 		age := formatCommitCardAge(formatCommitAgeAt(c, now))
-		ew := metaExtraW(c, age)
+		shortAge := strings.TrimSuffix(age, " ago")
+		ew := metaExtraW(c, shortAge)
 		fullName := commitAuthorLabel(c)
 		if textDisplayWidth(fullName)+ew > avail {
 			useFullAuthor = false
 		}
-		if age != "" && textDisplayWidth(authorInitials(fullName))+ew > avail {
+		if shortAge != "" && textDisplayWidth(authorInitials(fullName))+ew > avail {
 			useMetaDots = false
 		}
 	}
@@ -2803,22 +2806,20 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 			}
 			isMerge := c.IsMerge()
 			authorW := textDisplayWidth(authorLabel)
-			tagsW := 0
+			baseTagsW := 0
 			if isMerge {
-				tagsW += sepW + 5 // "merge"
+				baseTagsW += sepW + 5 // "merge"
 			}
 			if c.LocalOnly {
-				tagsW += sepW + 1 // "↑"
+				baseTagsW += sepW + 1 // "↑"
 			}
-			if isUnread {
-				tagsW += sepW + 3 // "new"
-			}
+			unreadW := sepW + 3 // "new"
 			availW := metaLimit - mx
-			fullW := authorW + tagsW
+			fullW := authorW + baseTagsW
 			if age != "" {
 				fullW += sepW + len(age)
 			}
-			drawLocalAndUnread := func(ax int) {
+			drawTags := func(ax int, showUnreadBadge bool) {
 				if isMerge {
 					ax = drawText(a.screen, ax, ry, metaLimit, sep, st.Foreground(metaFG))
 					ax = drawText(a.screen, ax, ry, metaLimit, "merge", st.Foreground(a.theme.WarnFG))
@@ -2827,13 +2828,13 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 					ax = drawText(a.screen, ax, ry, metaLimit, sep, st.Foreground(metaFG))
 					ax = drawText(a.screen, ax, ry, metaLimit, "↑", st.Foreground(a.theme.ModFG).Bold(true))
 				}
-				if isUnread {
+				if showUnreadBadge {
 					ax = drawText(a.screen, ax, ry, metaLimit, sep, st.Foreground(a.theme.Accent).Bold(true))
 					drawText(a.screen, ax, ry, metaLimit, "new", st.Foreground(a.theme.Accent).Bold(true))
 				}
 			}
 			shortAge := strings.TrimSuffix(age, " ago")
-			shortFullW := authorW + tagsW
+			shortFullW := authorW + baseTagsW
 			if shortAge != "" {
 				shortFullW += sepW + len(shortAge)
 			}
@@ -2841,15 +2842,15 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 				ax := drawText(a.screen, mx, ry, metaLimit, authorLabel, authorSt)
 				ax = drawText(a.screen, ax, ry, metaLimit, sep, st.Foreground(metaFG))
 				ax = drawText(a.screen, ax, ry, metaLimit, age, st.Foreground(metaFG))
-				drawLocalAndUnread(ax)
+				drawTags(ax, isUnread && fullW+unreadW <= availW)
 			} else if shortAge != "" && shortFullW <= availW {
 				ax := drawText(a.screen, mx, ry, metaLimit, authorLabel, authorSt)
 				ax = drawText(a.screen, ax, ry, metaLimit, sep, st.Foreground(metaFG))
 				ax = drawText(a.screen, ax, ry, metaLimit, shortAge, st.Foreground(metaFG))
-				drawLocalAndUnread(ax)
-			} else if authorW+tagsW <= availW {
+				drawTags(ax, isUnread && shortFullW+unreadW <= availW)
+			} else if authorW+baseTagsW <= availW {
 				ax := drawText(a.screen, mx, ry, metaLimit, authorLabel, authorSt)
-				drawLocalAndUnread(ax)
+				drawTags(ax, isUnread && authorW+baseTagsW+unreadW <= availW)
 			} else {
 				var mb strings.Builder
 				mb.WriteString(authorLabel)
@@ -2860,10 +2861,6 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 				if c.LocalOnly {
 					mb.WriteString(sep)
 					mb.WriteString("↑")
-				}
-				if isUnread {
-					mb.WriteString(sep)
-					mb.WriteString("new")
 				}
 				drawTextEllipRight(a.screen, mx, ry, metaLimit, mb.String(), authorSt)
 			}
