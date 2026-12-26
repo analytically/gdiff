@@ -472,6 +472,32 @@ func TestGoSemanticHighlighting(t *testing.T) {
 			line: "\tclose() error",
 			want: map[string]tcell.Color{"close": pal.Func, "error": pal.Type},
 		},
+		{
+			line:    "\tfetcher.baseURL[SourceECMWF] = server.URL",
+			want:    map[string]tcell.Color{"baseURL": pal.Number, "SourceECMWF": pal.Number, "URL": pal.Number},
+			plainFG: []string{"fetcher", "server"},
+		},
+		{
+			line: "\t\tModel: ModelECMWF, North: 45, West: -5,",
+			want: map[string]tcell.Color{"Model": pal.Number, "ModelECMWF": pal.Number, "North": pal.Number, "45": pal.Number, "West": pal.Number, "5": pal.Number},
+		},
+		{
+			line: "\t\t{ModelRAP, 13, 20, []int{0, 18}, 11},",
+			want: map[string]tcell.Color{"ModelRAP": pal.Number, "13": pal.Number, "int": pal.Type, "18": pal.Number},
+		},
+		{
+			line: "\tStateNormal LexState = iota",
+			want: map[string]tcell.Color{"StateNormal": pal.Number, "LexState": pal.Type, "iota": pal.Number},
+		},
+		{
+			line: "const maxLineBytes = 4096",
+			want: map[string]tcell.Color{"const": pal.Keyword, "maxLineBytes": pal.Number, "4096": pal.Number},
+		},
+		{
+			line:    "\tServer := httptest.NewServer(h); for i := 0; i < N; i++ {",
+			want:    map[string]tcell.Color{"NewServer": pal.Func, "for": pal.Keyword, "0": pal.Number},
+			plainFG: []string{"Server", "httptest", "h", "i", "N"},
+		},
 	}
 	for _, tc := range extraCases {
 		spans := h.Line("app.go", tc.line)

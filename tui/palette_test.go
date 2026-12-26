@@ -1,10 +1,12 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/core/theme"
+	"github.com/analytically/gdiff/diff"
 	"github.com/analytically/gdiff/diff/highlight"
 	"github.com/gdamore/tcell/v2"
 )
@@ -144,4 +146,127 @@ func TestAllThemesHave8DistinctReadableSyntaxSlots(t *testing.T) {
 		t.Fatal("failed to construct light omarchy theme")
 	}
 	checkPalette8("omarchy-light", lightOmarchy, false)
+}
+
+func TestHunkHeaderSyntaxContextCommentWordDiffAndGoConstants(t *testing.T) {
+	app := New(changeset.Options{
+		Mode:        changeset.ModeUnified,
+		ShowSidebar: false,
+		LineNumbers: true,
+		HunkHeaders: true,
+		TabWidth:    4,
+		Theme:       "github-dark-default",
+	})
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(130, 20)
+	app.screen = sim
+	app.width, app.height = 130, 20
+
+	patch := []byte(
+		"diff --git a/holding_test.go b/holding_test.go\n" +
+			"--- a/holding_test.go\n" +
+			"+++ b/holding_test.go\n" +
+			"@@ -179,4 +179,4 @@\n" +
+			"-// and the run before it for later ones.\n" +
+			"+// and the run before it for later ones. RAP's hours to 21 were there.\n" +
+			" func TestRunHolding(t *testing.T) {\n" +
+			" \tmodel := 1\n" +
+			"@@ -199,2 +199,3 @@ func TestRunHolding(t *testing.T) {\n" +
+			" \t{ModelHRRR, 10},\n" +
+			"+\t{ModelRAP, 13},\n",
+	)
+	e := changeset.FileEntry{Index: 0, Path: "holding_test.go", Status: changeset.StatusModified, Added: 2, Deleted: 1}
+	app.applyEntries([]changeset.FileEntry{e})
+	app.onPatchLoaded(0, diff.ParseSingleFile(patch, e))
+	app.render()
+
+	pal := paletteFromTheme(app.theme)
+	foundCommentWordDiff := false
+	foundHunkSyntax := false
+	foundModelRAP := false
+
+	for y := 0; y < 20; y++ {
+		row := readSimRow(sim, y, 130)
+		runes := []rune(row)
+		if strings.Contains(row, "RAP's hours") {
+			col := runeSubIndex(runes, []rune("RAP"))
+			if col >= 0 {
+				_, _, st, _ := sim.GetContent(col, y)
+				fg, bg, attr := st.Decompose()
+				if fg == app.wordDiffFG() {
+					t.Fatalf("expected comment word-diff FG softer than bright wordDiffFG (%v), got %v", app.wordDiffFG(), fg)
+				}
+				if bg == app.theme.AddBG || bg == app.theme.AddStrongBG {
+					t.Fatalf("expected comment word-diff BG softened between AddBG (%v) and AddStrongBG (%v), got %v",
+						app.theme.AddBG, app.theme.AddStrongBG, bg)
+				}
+				if attr&tcell.AttrItalic == 0 {
+					t.Fatalf("expected comment word-diff to stay italic, attr=%v", attr)
+				}
+				if cr := wcagContrast(fg, bg); cr < 3.5 {
+					t.Fatalf("expected comment word-diff contrast >= 3.5, got %.2f", cr)
+				}
+				foundCommentWordDiff = true
+			}
+		}
+		if strings.Contains(row, "@@ -199,2 +199,3 @@ func TestRunHolding(t *testing.T)") {
+			atCol := runeSubIndex(runes, []rune("@@ -199"))
+			fnKWCol := runeSubIndex(runes, []rune("func TestRunHolding"))
+			fnNameCol := runeSubIndex(runes, []rune("TestRunHolding"))
+			tTypeCol := runeSubIndex(runes, []rune("T)"))
+			if atCol >= 0 && fnKWCol >= 0 && fnNameCol >= 0 && tTypeCol >= 0 {
+				_, _, atSt, _ := sim.GetContent(atCol, y)
+				_, _, kwSt, _ := sim.GetContent(fnKWCol, y)
+				_, _, fnSt, _ := sim.GetContent(fnNameCol, y)
+				_, _, tpSt, _ := sim.GetContent(tTypeCol, y)
+				atFG, _, _ := atSt.Decompose()
+				kwFG, _, _ := kwSt.Decompose()
+				fnFG, _, _ := fnSt.Decompose()
+				tpFG, _, _ := tpSt.Decompose()
+				if atFG != app.theme.Muted || kwFG != pal.Keyword || fnFG != pal.Func || tpFG != pal.Type {
+					t.Fatalf("hunk header colors mismatch: @@=%v (want %v) func=%v (want %v) name=%v (want %v) T=%v (want %v)",
+						atFG, app.theme.Muted, kwFG, pal.Keyword, fnFG, pal.Func, tpFG, pal.Type)
+				}
+				foundHunkSyntax = true
+			}
+		}
+		if strings.Contains(row, "{ModelRAP, 13}") {
+			cCol := runeSubIndex(runes, []rune("ModelRAP"))
+			if cCol >= 0 {
+				_, _, st, _ := sim.GetContent(cCol, y)
+				fg, _, _ := st.Decompose()
+				if fg != pal.Number {
+					t.Fatalf("expected ModelRAP colored pal.Number (%v), got %v", pal.Number, fg)
+				}
+				foundModelRAP = true
+			}
+		}
+	}
+	if !foundCommentWordDiff || !foundHunkSyntax || !foundModelRAP {
+		t.Fatalf("did not find all rendered targets (commentWD=%v hunkSyn=%v modelRAP=%v)",
+			foundCommentWordDiff, foundHunkSyntax, foundModelRAP)
+	}
+}
+
+func runeSubIndex(haystack, needle []rune) int {
+	if len(needle) == 0 || len(needle) > len(haystack) {
+		return -1
+	}
+	for i := 0; i+len(needle) <= len(haystack); i++ {
+		match := true
+		for j := range needle {
+			if haystack[i+j] != needle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
 }

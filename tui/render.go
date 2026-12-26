@@ -320,7 +320,7 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 				}
 			}
 			if drawn < h {
-				a.drawHunkBar(x, y+drawn, w, hk.Header)
+				a.drawHunkBarForFile(x, y+drawn, w, slotHLPath(slot), hk.Header)
 				drawn++
 			}
 
@@ -372,7 +372,7 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 			}
 			if drawn < h {
 				a.gapHits = append(a.gapHits, gapHit{y: y + drawn, fileIdx: sr.fileIdx, hunkIdx: sr.hunkIdx, action: sr.gapAct})
-				a.drawCollapsedGapBar(x, y+drawn, w, fileSplit, sr)
+				a.drawCollapsedGapBar(x, y+drawn, w, fileSplit, slotHLPath(slot), sr)
 				drawn++
 			}
 
@@ -682,6 +682,10 @@ func (a *App) drawFileBar(x, y, w int, slot *fileSlot) {
 }
 
 func (a *App) drawHunkBar(x, y, w int, header string) {
+	a.drawHunkBarForFile(x, y, w, "", header)
+}
+
+func (a *App) drawHunkBarForFile(x, y, w int, hlPath, header string) {
 	fg := a.theme.HunkFG
 	st := tcell.StyleDefault.Background(a.theme.HunkBG).Foreground(fg)
 	fillRow(a.screen, x, y, w, st)
@@ -772,7 +776,7 @@ func (a *App) drawHunkBar(x, y, w int, header string) {
 			textX = x + gw + 2
 		}
 	}
-	a.drawCleanHunkHeaderText(textX, y, x+w-1, expanded, st)
+	a.drawCleanHunkHeaderText(textX, y, x+w-1, hlPath, expanded, st)
 }
 
 func (a *App) unifiedGutterWidth(paneW int) int {
@@ -812,11 +816,28 @@ func (a *App) splitSideCodeWidth(sideW, num int, isOld bool) int {
 	return sideW - gw - 2
 }
 
-// drawCleanHunkHeaderText renders "@@ -a,b +c,d @@ context" in one calm
-// muted tone matching GitHub's diff hunk bar so code changes stand out.
-func (a *App) drawCleanHunkHeaderText(x, y, maxX int, hdr string, baseSt tcell.Style) int {
+// drawCleanHunkHeaderText renders "@@ -a,b +c,d @@" in a calm muted tone and
+// syntax-highlights any trailing enclosing-declaration context for hlPath.
+func (a *App) drawCleanHunkHeaderText(x, y, maxX int, hlPath, hdr string, baseSt tcell.Style) int {
 	if x >= maxX || hdr == "" {
 		return x
+	}
+	if strings.HasPrefix(hdr, "@@") {
+		if rel := strings.Index(hdr[2:], "@@"); rel >= 0 {
+			splitAt := 2 + rel + 2
+			if splitAt < len(hdr) && hdr[splitAt] == ' ' {
+				splitAt++
+			}
+			cx := drawText(a.screen, x, y, maxX, hdr[:splitAt], baseSt.Foreground(a.theme.Muted))
+			ctx := hdr[splitAt:]
+			if ctx == "" || cx >= maxX {
+				return cx
+			}
+			if hlPath != "" && !isMarkdownFile(hlPath) {
+				return a.drawSyntaxContext(cx, y, maxX, hlPath, ctx, baseSt, mixRGB(a.theme.FG, a.theme.Muted, 25))
+			}
+			return drawText(a.screen, cx, y, maxX, ctx, baseSt.Foreground(a.theme.Muted))
+		}
 	}
 	return drawText(a.screen, x, y, maxX, hdr, baseSt.Foreground(a.theme.Muted))
 }
@@ -858,7 +879,7 @@ func isASTSymbolKeyword(kw string) bool {
 	return false
 }
 
-func (a *App) drawCollapsedGapBar(x, y, w int, split bool, sr streamRow) {
+func (a *App) drawCollapsedGapBar(x, y, w int, split bool, hlPath string, sr streamRow) {
 	barSt := tcell.StyleDefault.Background(a.surface(a.theme.HunkBG)).Foreground(a.theme.Muted)
 	fillRow(a.screen, x, y, w, barSt)
 
@@ -921,7 +942,7 @@ func (a *App) drawCollapsedGapBar(x, y, w int, split bool, sr streamRow) {
 				if splitMsg != "" {
 					nx = drawText(a.screen, nx, y, x+w, "  ·  ", barSt.Foreground(a.theme.Border))
 				}
-				a.drawCleanHunkHeaderText(nx, y, x+w, expandTabs(sr.hunkHeader, a.opts.TabWidth), barSt)
+				a.drawCleanHunkHeaderText(nx, y, x+w, hlPath, expandTabs(sr.hunkHeader, a.opts.TabWidth), barSt)
 			}
 		}
 		return
@@ -953,7 +974,7 @@ func (a *App) drawCollapsedGapBar(x, y, w int, split bool, sr streamRow) {
 			if sr.message != "" {
 				nx = drawText(a.screen, nx, y, x+w-1, "  ·  ", barSt.Foreground(a.theme.Border))
 			}
-			a.drawCleanHunkHeaderText(nx, y, x+w-1, expandTabs(sr.hunkHeader, a.opts.TabWidth), barSt)
+			a.drawCleanHunkHeaderText(nx, y, x+w-1, hlPath, expandTabs(sr.hunkHeader, a.opts.TabWidth), barSt)
 		}
 	}
 }
@@ -1018,7 +1039,7 @@ func (a *App) drawUnifiedLine(x, y, w int, filePath string, ln changeset.DiffLin
 		if ln.Kind == changeset.LineDelete {
 			strongBG = a.theme.DelStrongBG
 		}
-		wd = append(wd, wordOverlay{spans: wordSpans, bg: strongBG, fg: a.wordDiffFG()})
+		wd = append(wd, wordOverlay{spans: wordSpans, bg: strongBG, fg: a.wordDiffFG(), isWordDiff: true})
 	}
 	if !mdRendered && len(a.highlights) > 0 {
 		wd = append(wd, a.highlightOverlaysForLine(filePath, side, num, ln.Text)...)
@@ -1079,7 +1100,7 @@ func (a *App) drawUnifiedLineWrapped(x, y, w, maxH int, filePath string, ln chan
 		if ln.Kind == changeset.LineDelete {
 			strongBG = a.theme.DelStrongBG
 		}
-		wd = append(wd, wordOverlay{spans: wordSpans, bg: strongBG, fg: a.wordDiffFG()})
+		wd = append(wd, wordOverlay{spans: wordSpans, bg: strongBG, fg: a.wordDiffFG(), isWordDiff: true})
 	}
 	if a.sel.selectedWord != "" {
 		if occ := findWholeWordOccurrences(renderText, a.sel.selectedWord); len(occ) > 0 {
@@ -1311,7 +1332,7 @@ func (a *App) drawSplitSide(x, y, w int, filePath string, kind changeset.LineKin
 	var wdBuf [3]wordOverlay
 	wd := wdBuf[:0]
 	if len(wordSpans) > 0 {
-		wd = append(wd, wordOverlay{spans: wordSpans, bg: strongBG, fg: a.wordDiffFG()})
+		wd = append(wd, wordOverlay{spans: wordSpans, bg: strongBG, fg: a.wordDiffFG(), isWordDiff: true})
 	}
 	if !mdRendered && len(a.highlights) > 0 {
 		wd = append(wd, a.highlightOverlaysForLine(filePath, side, num, text)...)
@@ -1394,7 +1415,7 @@ func (a *App) drawSplitSideChunk(x, y, w int, filePath string, kind changeset.Li
 	}
 	var wd []wordOverlay
 	if len(wordSpans) > 0 {
-		wd = append(wd, wordOverlay{spans: wordSpans, bg: strongBG, fg: a.wordDiffFG()})
+		wd = append(wd, wordOverlay{spans: wordSpans, bg: strongBG, fg: a.wordDiffFG(), isWordDiff: true})
 	}
 	if a.sel.selectedWord != "" {
 		if occ := findWholeWordOccurrences(text, a.sel.selectedWord); len(occ) > 0 {
@@ -1411,9 +1432,10 @@ func (a *App) drawSplitSideChunk(x, y, w int, filePath string, kind changeset.Li
 }
 
 type wordOverlay struct {
-	spans []changeset.Span
-	bg    tcell.Color
-	fg    tcell.Color
+	spans      []changeset.Span
+	bg         tcell.Color
+	fg         tcell.Color
+	isWordDiff bool
 }
 
 func (a *App) wordDiffFG() tcell.Color {
@@ -1562,7 +1584,7 @@ func (a *App) drawCodeSlice(x, y, maxW int, text string, skipCols int, baseSt tc
 	tabW := a.effectiveTabWidth()
 
 	for byteIdx := 0; byteIdx < len(text); {
-		st, linkURL, segEnd := a.composeStyleRun(baseSt, byteIdx, len(text), syn, &synIdx, wd, searchSpans, &searchIdx, links)
+		st, linkURL, segEnd := a.composeStyleRun(baseSt, baseBG, byteIdx, len(text), syn, &synIdx, wd, searchSpans, &searchIdx, links)
 		if fs != nil {
 			fs.setActiveURL(linkURL)
 		}
@@ -1677,7 +1699,7 @@ func (a *App) drawCodeByteRange(x, y, maxW int, text string, startByte, endByte 
 	searchIdx := 0
 	tabW := a.effectiveTabWidth()
 	for byteIdx := startByte; byteIdx < endByte; {
-		st, linkURL, segEnd := a.composeStyleRun(baseSt, byteIdx, endByte, syn, &synIdx, wd, searchSpans, &searchIdx, links)
+		st, linkURL, segEnd := a.composeStyleRun(baseSt, baseBG, byteIdx, endByte, syn, &synIdx, wd, searchSpans, &searchIdx, links)
 		if fs != nil {
 			fs.setActiveURL(linkURL)
 		}
@@ -1749,10 +1771,12 @@ func (a *App) drawCodeByteRange(x, y, maxW int, text string, startByte, endByte 
 // byteIdx and the furthest byte offset (<= limit) where all style layers remain
 // constant, so callers can emit entire runs via PutStrStyled with one style
 // lookup per token instead of one per byte.
-func (a *App) composeStyleRun(base tcell.Style, byteIdx, limit int, syn []highlight.Span, synIdx *int, wd []wordOverlay, search []changeset.Span, searchIdx *int, links []lineLink) (tcell.Style, string, int) {
+func (a *App) composeStyleRun(base tcell.Style, baseBG tcell.Color, byteIdx, limit int, syn []highlight.Span, synIdx *int, wd []wordOverlay, search []changeset.Span, searchIdx *int, links []lineLink) (tcell.Style, string, int) {
 	st := base
 	linkURL := ""
 	segEnd := limit
+	inCommentSpan := false
+	var commentFG tcell.Color
 
 	if len(syn) > 0 {
 		for *synIdx < len(syn) && syn[*synIdx].End <= byteIdx {
@@ -1763,6 +1787,10 @@ func (a *App) composeStyleRun(base tcell.Style, byteIdx, limit int, syn []highli
 			if sp.Start <= byteIdx {
 				if sp.FG != tcell.ColorDefault {
 					st = st.Foreground(sp.FG)
+					if !a.activeMDRendered && sp.FG == paletteFromTheme(a.theme).Comment {
+						inCommentSpan = true
+						commentFG = sp.FG
+					}
 				}
 				if sp.Bold {
 					st = st.Bold(true)
@@ -1788,9 +1816,18 @@ func (a *App) composeStyleRun(base tcell.Style, byteIdx, limit int, syn []highli
 					continue
 				}
 				if sp.Start <= byteIdx {
-					st = st.Background(ov.bg)
-					if ov.fg != tcell.ColorDefault {
-						st = st.Foreground(ov.fg)
+					if ov.isWordDiff && inCommentSpan {
+						pillBG := mixRGB(baseBG, ov.bg, 45)
+						pillFG := commentFG
+						if ov.fg != tcell.ColorDefault {
+							pillFG = ensureCommentContrast(mixRGB(commentFG, ov.fg, 25), pillBG, a.theme.Light, 3.6)
+						}
+						st = st.Background(pillBG).Foreground(pillFG)
+					} else {
+						st = st.Background(ov.bg)
+						if ov.fg != tcell.ColorDefault {
+							st = st.Foreground(ov.fg)
+						}
 					}
 					if sp.End < segEnd {
 						segEnd = sp.End
@@ -2135,9 +2172,13 @@ func (a *App) drawBreadcrumbs(x, y, w int) {
 // with syntax-matched colors: purple keyword, muted receiver parens, sky-blue
 // receiver type, bold accent method/function name, and calm signature tail.
 func (a *App) drawBreadcrumbGoContext(x, y, maxX int, ctx string, base tcell.Style) int {
-	spans := a.hl.Line("breadcrumb.go", ctx)
+	return a.drawSyntaxContext(x, y, maxX, "breadcrumb.go", ctx, base, a.theme.Muted)
+}
+
+func (a *App) drawSyntaxContext(x, y, maxX int, hlPath, ctx string, base tcell.Style, defaultFG tcell.Color) int {
+	spans := a.hl.Line(hlPath, ctx)
 	if len(spans) == 0 {
-		return drawText(a.screen, x, y, maxX, ctx, base.Foreground(a.theme.HunkFG))
+		return drawText(a.screen, x, y, maxX, ctx, base.Foreground(defaultFG))
 	}
 	cx := x
 	pos := 0
@@ -2149,7 +2190,7 @@ func (a *App) drawBreadcrumbGoContext(x, y, maxX int, ctx string, base tcell.Sty
 			continue
 		}
 		if sp.Start > pos {
-			cx = drawText(a.screen, cx, y, maxX, ctx[pos:sp.Start], base.Foreground(a.theme.Muted))
+			cx = drawText(a.screen, cx, y, maxX, ctx[pos:sp.Start], base.Foreground(defaultFG))
 		}
 		st := base
 		if sp.FG != tcell.ColorDefault {
@@ -2168,7 +2209,7 @@ func (a *App) drawBreadcrumbGoContext(x, y, maxX int, ctx string, base tcell.Sty
 		pos = sp.End
 	}
 	if pos < len(ctx) && cx < maxX {
-		cx = drawText(a.screen, cx, y, maxX, ctx[pos:], base.Foreground(a.theme.Muted))
+		cx = drawText(a.screen, cx, y, maxX, ctx[pos:], base.Foreground(defaultFG))
 	}
 	return cx
 }

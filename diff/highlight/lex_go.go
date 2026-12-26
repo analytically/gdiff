@@ -298,8 +298,14 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 			isVarDecl, varTypeStart, varTypeEnd = true, vts, vte
 		}
 	}
-	isMultilineParam, multilineParamTypeStart := false, n
+	isConstDecl, constNameStart, constNameEnd, constTypeStart, constTypeEnd := false, -1, -1, n, n
 	if i == 0 && !isFuncSig && !isTypeDecl && !isStructField && !isVarDecl {
+		if cns, cne, cts, cte, ok := detectGoConstSpec(text, ws, trimmed); ok {
+			isConstDecl, constNameStart, constNameEnd, constTypeStart, constTypeEnd = true, cns, cne, cts, cte
+		}
+	}
+	isMultilineParam, multilineParamTypeStart := false, n
+	if i == 0 && !isFuncSig && !isTypeDecl && !isStructField && !isVarDecl && !isConstDecl {
 		if off, ok := detectGoMultilineParam(trimmed); ok {
 			isMultilineParam, multilineParamTypeStart = true, ws+off
 		}
@@ -444,6 +450,7 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 			inDeclTypeZone := topDelim != 'A' && !inSig && ((isStructField && i >= typeZoneStart) ||
 				(isTypeDecl && i > typeDeclEnd && braceDepth == 0) ||
 				(isVarDecl && i >= varTypeStart && i < varTypeEnd) ||
+				(isConstDecl && i >= constTypeStart && i < constTypeEnd) ||
 				(isMultilineParam && i >= multilineParamTypeStart))
 
 			if isSelector {
@@ -479,6 +486,9 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 				}
 				expectTypeExpr = false
 			case isStructField && i >= fieldStart && j <= fieldEnd:
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
+				expectTypeExpr = false
+			case isConstDecl && i >= constNameStart && j <= constNameEnd:
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
 				expectTypeExpr = false
 			case tokKind == goTokKeyword:
@@ -536,6 +546,11 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 				if hasBracketAfter {
 					nextBracketTag = 'T'
 				}
+				expectTypeExpr = false
+			case !inSig && !(isVarDecl && i < varTypeStart) && !(isMultilineParam && i < multilineParamTypeStart) &&
+				!hasBracketAfter && len(word) >= 2 && word[0] >= 'A' && word[0] <= 'Z' && !isGoAssignLHS(text, j):
+				// Unqualified exported/PascalCase enum & package constants (e.g. ModelRAP, SourceECMWF, StateNormal, EOF).
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
 				expectTypeExpr = false
 			default:
 				expectTypeExpr = false
@@ -1156,6 +1171,141 @@ func detectGoVarDeclTypeZone(text string, ws int) (typeStart, typeEnd int, ok bo
 		}
 	}
 	return typeStart, n, true
+}
+
+// detectGoConstSpec detects "const Name [Type] = expr" and indented typed const
+// specs inside const(...) blocks ("    ModelECMWF Model = \"ecmwf\"").
+func detectGoConstSpec(text string, ws int, trimmed string) (nameStart, nameEnd, typeStart, typeEnd int, ok bool) {
+	n := len(text)
+	hasConstKW := strings.HasPrefix(trimmed, "const ") || strings.HasPrefix(trimmed, "const\t")
+	i := ws
+	if hasConstKW {
+		i += 5
+		for i < n && (text[i] == ' ' || text[i] == '\t') {
+			i++
+		}
+		if i < n && text[i] == '(' {
+			return 0, 0, n, n, false
+		}
+	} else if ws == 0 {
+		return 0, 0, n, n, false
+	}
+	if i >= n || !isIdentStart(text[i]) {
+		return 0, 0, n, n, false
+	}
+	nameStart = i
+	for {
+		s := i
+		for i < n && isIdentChar(text[i]) {
+			i++
+		}
+		if i == s {
+			return 0, 0, n, n, false
+		}
+		if k := lookupGoIdent(text[s:i]); k == goTokKeyword || k == goTokConst || k == goTokType {
+			return 0, 0, n, n, false
+		}
+		nameEnd = i
+		wsStart := i
+		for i < n && (text[i] == ' ' || text[i] == '\t') {
+			i++
+		}
+		if i < n && text[i] == ',' {
+			i++
+			for i < n && (text[i] == ' ' || text[i] == '\t') {
+				i++
+			}
+			continue
+		}
+		if i >= n {
+			return 0, 0, n, n, false
+		}
+		if text[i] == '=' && (i+1 >= n || text[i+1] != '=') {
+			if !hasConstKW {
+				return 0, 0, n, n, false
+			}
+			return nameStart, nameEnd, n, n, true
+		}
+		if i == wsStart || !isGoTypeStartAt(text, i) {
+			return 0, 0, n, n, false
+		}
+		break
+	}
+	// Optional explicit type before '=' (e.g. "const A uint8 = 1" or "    ModelRAP Model = \"rap\"").
+	typeStart = i
+	pDepth, bDepth, brDepth := 0, 0, 0
+	for k := i; k < n; k++ {
+		ch := text[k]
+		if ch == '/' && k+1 < n && (text[k+1] == '/' || text[k+1] == '*') {
+			break
+		}
+		switch ch {
+		case '(':
+			pDepth++
+		case ')':
+			if pDepth > 0 {
+				pDepth--
+			}
+		case '[':
+			bDepth++
+		case ']':
+			if bDepth > 0 {
+				bDepth--
+			}
+		case '{':
+			brDepth++
+		case '}':
+			if brDepth > 0 {
+				brDepth--
+			}
+		case '=':
+			if pDepth == 0 && bDepth == 0 && brDepth == 0 && (k+1 >= n || text[k+1] != '=') && text[k-1] != '!' && text[k-1] != '<' && text[k-1] != '>' && text[k-1] != ':' {
+				return nameStart, nameEnd, typeStart, k, true
+			}
+		}
+	}
+	if hasConstKW {
+		return nameStart, nameEnd, typeStart, n, true
+	}
+	return 0, 0, n, n, false
+}
+
+// isGoAssignLHS reports whether an identifier ending at identEnd is on the left-hand
+// side of a ":=" or "=" variable assignment (e.g. "Server := ..." or "Res, Err = ...").
+func isGoAssignLHS(text string, identEnd int) bool {
+	n := len(text)
+	k := identEnd
+	for {
+		for k < n && (text[k] == ' ' || text[k] == '\t') {
+			k++
+		}
+		if k < n && text[k] == ',' {
+			k++
+			for k < n && (text[k] == ' ' || text[k] == '\t') {
+				k++
+			}
+			s := k
+			for k < n && isIdentChar(text[k]) {
+				k++
+			}
+			if k == s {
+				return false
+			}
+			continue
+		}
+		break
+	}
+	if k+1 < n && text[k] == ':' && text[k+1] == '=' {
+		return true
+	}
+	if k < n && text[k] == '=' && (k+1 >= n || text[k+1] != '=') {
+		prev := byte(0)
+		if k > 0 {
+			prev = text[k-1]
+		}
+		return prev != '!' && prev != '<' && prev != '>'
+	}
+	return false
 }
 
 func detectGoMultilineParam(trimmed string) (typeOffset int, ok bool) {
