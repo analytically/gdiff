@@ -9,6 +9,9 @@ func TestResolveThemeAndAliases(t *testing.T) {
 	if Resolve("catppuccin").Name != "catppuccin-mocha" {
 		t.Fatal("alias catppuccin failed")
 	}
+	if Resolve("goland").Name != "goland-dark" || Resolve("darcula").Name != "goland-dark" || Resolve("jetbrains-light").Name != "goland-light" {
+		t.Fatal("expected GoLand / JetBrains theme aliases to resolve")
+	}
 	if Resolve("graphite").Name != "github-dark-default" || Resolve("paper").Name != "github-light-default" {
 		t.Fatal("expected legacy theme aliases to resolve")
 	}
@@ -56,7 +59,7 @@ func TestAllThemesWordHighlightContrastAndSeparation(t *testing.T) {
 }
 
 func TestLightThemesAddBGRemainsGreenAndRenFGCrisp(t *testing.T) {
-	for _, id := range []string{"everforest-light", "solarized-light", "gruvbox-light-medium"} {
+	for _, id := range []string{"everforest-light", "solarized-light", "gruvbox-light-medium", "goland-light"} {
 		th := Resolve(id)
 		r, g, b := th.AddBG.RGB()
 		if g <= r || g <= b {

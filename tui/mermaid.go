@@ -72,6 +72,36 @@ func paletteFromTheme(th Theme) highlight.Palette {
 			Error:   tcell.NewRGBColor(0xf3, 0x8b, 0xa8),
 			Comment: tcell.NewRGBColor(0x6c, 0x70, 0x86),
 		}
+	case "goland-dark":
+		// JetBrains GoLand Dark (New UI / Islands Dark) semantic syntax palette.
+		return highlight.Palette{
+			FG:      tcell.NewRGBColor(0xbc, 0xbe, 0xc4),
+			Muted:   tcell.NewRGBColor(0x6f, 0x73, 0x7a),
+			Accent:  tcell.NewRGBColor(0x56, 0xa8, 0xf5),
+			Keyword: tcell.NewRGBColor(0xcf, 0x8e, 0x6d), // JetBrains orange keywords & directives
+			Type:    tcell.NewRGBColor(0x2a, 0xac, 0xb8), // GoLand teal types, interfaces, type params & struct tags
+			Func:    tcell.NewRGBColor(0x56, 0xa8, 0xf5), // GoLand blue function/method decls & calls
+			String:  tcell.NewRGBColor(0x6a, 0xab, 0x73), // JetBrains sage green strings
+			Number:  tcell.NewRGBColor(0xc7, 0x7d, 0xba), // GoLand purple struct fields, constants & literals
+			Warning: tcell.NewRGBColor(0xd5, 0xb7, 0x78), // GoLand gold escapes, fmt verbs & builtins
+			Error:   tcell.NewRGBColor(0xf7, 0x54, 0x64),
+			Comment: tcell.NewRGBColor(0x7a, 0x7e, 0x85),
+		}
+	case "goland-light":
+		// JetBrains GoLand Light (New UI / Islands Light) semantic syntax palette.
+		return highlight.Palette{
+			FG:      tcell.NewRGBColor(0x08, 0x08, 0x08),
+			Muted:   tcell.NewRGBColor(0x6c, 0x70, 0x7e),
+			Accent:  tcell.NewRGBColor(0x35, 0x74, 0xf0),
+			Keyword: tcell.NewRGBColor(0x00, 0x33, 0xb3), // JetBrains navy blue keywords
+			Type:    tcell.NewRGBColor(0x00, 0x7e, 0x8a), // GoLand deep teal types, interfaces & struct tags
+			Func:    tcell.NewRGBColor(0x00, 0x62, 0x7a), // GoLand teal-blue function/method decls & calls
+			String:  tcell.NewRGBColor(0x06, 0x7d, 0x17), // JetBrains forest green strings
+			Number:  tcell.NewRGBColor(0x87, 0x10, 0x94), // JetBrains purple struct fields & constants
+			Warning: tcell.NewRGBColor(0x9e, 0x5c, 0x00), // GoLand amber escapes, fmt verbs & builtins
+			Error:   tcell.NewRGBColor(0xc7, 0x22, 0x2d),
+			Comment: tcell.NewRGBColor(0x8c, 0x8c, 0x8c),
+		}
 	}
 	return highlight.Palette{
 		FG:      th.FG,

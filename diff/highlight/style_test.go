@@ -104,62 +104,92 @@ func TestGoSemanticHighlighting(t *testing.T) {
 		t.Fatalf("expected struct tag highlighted in Type color, got %+v", tag)
 	}
 
-	// Exported selectors (e.g. t.VerifiedAt) use sky-blue Number color to match GitHub.
+	// Struct literal keys and exported selectors (e.g. VerifiedAt: t.VerifiedAt) use struct-field Number color.
 	selLine := "VerifiedAt: t.VerifiedAt,"
 	sel := h.Line("app.go", selLine)
-	hasSelector := false
+	hasLitKey, hasSelector := false, false
 	for _, sp := range sel {
+		if selLine[sp.Start:sp.End] == "VerifiedAt" && sp.Start == 0 && sp.FG == pal.Number {
+			hasLitKey = true
+		}
 		if selLine[sp.Start:sp.End] == "VerifiedAt" && sp.Start > 10 && sp.FG == pal.Number {
 			hasSelector = true
 		}
 	}
-	if !hasSelector {
-		t.Fatalf("expected exported selector highlighted in Number color, got %+v", sel)
+	if !hasLitKey || !hasSelector {
+		t.Fatalf("expected composite literal key (%v) and selector (%v) highlighted in Number color, got %+v", hasLitKey, hasSelector, sel)
 	}
 
-	// Function call sites stay default FG (matching GitHub Dark Default).
-	callLine := "Items: checklistInstanceItemsToDB(c.Items),"
+	// GoLand semantic highlighting: function & method call sites highlight in Func color,
+	// composite literal keys & field accesses highlight in Number color, while receivers stay default FG.
+	callLine := "Items: checklistInstanceItemsToDB(c.Items, client.Fetch(ctx)),"
 	callSpans := h.Line("app.go", callLine)
+	hasDirectCall, hasMethodCall, hasCallKey := false, false, false
 	for _, sp := range callSpans {
-		if callLine[sp.Start:sp.End] == "checklistInstanceItemsToDB" && sp.FG == pal.Func {
-			t.Fatalf("expected call site not highlighted as Func, got %+v", callSpans)
+		tok := callLine[sp.Start:sp.End]
+		if tok == "Items" && sp.Start == 0 && sp.FG == pal.Number {
+			hasCallKey = true
+		}
+		if tok == "checklistInstanceItemsToDB" && sp.FG == pal.Func {
+			hasDirectCall = true
+		}
+		if tok == "Fetch" && sp.FG == pal.Func {
+			hasMethodCall = true
+		}
+		if tok == "client" || tok == "ctx" {
+			t.Fatalf("expected receiver/arg %q to stay default FG, got %+v", tok, callSpans)
 		}
 	}
+	if !hasCallKey || !hasDirectCall || !hasMethodCall {
+		t.Fatalf("expected GoLand call-site & struct-key highlighting (key=%v direct=%v method=%v), got %+v", hasCallKey, hasDirectCall, hasMethodCall, callSpans)
+	}
 
-	// Struct field names highlight in sky-blue Number while qualified types (unsafe.Pointer) stay default FG.
+	// Struct field names highlight in Number color while qualified types (unsafe.Pointer) highlight in Type color (with package prefix plain FG).
 	fieldLine := "\tkDFlash2DynConv1D       unsafe.Pointer"
 	fieldSpans := h.Line("app.go", fieldLine)
-	hasField := false
+	hasField, hasFieldType := false, false
 	for _, sp := range fieldSpans {
 		tok := fieldLine[sp.Start:sp.End]
 		if tok == "kDFlash2DynConv1D" && sp.FG == pal.Number {
 			hasField = true
 		}
-		if tok == "Pointer" {
-			t.Fatalf("expected unsafe.Pointer to stay default FG, got %+v", fieldSpans)
+		if tok == "unsafe" {
+			t.Fatalf("expected package qualifier unsafe to stay default FG, got %+v", fieldSpans)
+		}
+		if tok == "Pointer" && sp.FG == pal.Type {
+			hasFieldType = true
 		}
 	}
-	if !hasField {
-		t.Fatalf("expected struct field name highlighted in Number color, got %+v", fieldSpans)
+	if !hasField || !hasFieldType {
+		t.Fatalf("expected struct field in Number (%v) and Pointer in Type (%v), got %+v", hasField, hasFieldType, fieldSpans)
 	}
 
-	// Unexported field selectors (c.kMHAF32...) and operators (=, !=) highlight in Number color.
+	// Unexported field selectors (c.kMHAF32), function calls (loadKernel), and constants (nil) highlight semantically while operators stay quiet FG.
 	stmtLine := "\tif c.kMHAF32, err = loadKernel(\"k\"); err != nil {"
 	stmtSpans := h.Line("app.go", stmtLine)
-	wantBlue := map[string]bool{"kMHAF32": false, "=": false, "!=": false, "nil": false}
+	wantSemantic := map[string]tcell.Color{
+		"if":         pal.Keyword,
+		"kMHAF32":    pal.Number,
+		"loadKernel": pal.Func,
+		"nil":        pal.Number,
+	}
+	gotSemantic := map[string]bool{}
 	for _, sp := range stmtSpans {
 		tok := stmtLine[sp.Start:sp.End]
-		if _, ok := wantBlue[tok]; ok && sp.FG == pal.Number {
-			wantBlue[tok] = true
+		if tok == "=" || tok == "!=" {
+			t.Fatalf("expected operator %q to stay quiet default FG in GoLand style, got %+v", tok, stmtSpans)
+		}
+		if wantFG, ok := wantSemantic[tok]; ok && sp.FG == wantFG {
+			gotSemantic[tok] = true
 		}
 	}
-	for tok, ok := range wantBlue {
-		if !ok {
-			t.Fatalf("expected %q highlighted in Number color in %q, got %+v", tok, stmtLine, stmtSpans)
+	for tok := range wantSemantic {
+		if !gotSemantic[tok] {
+			t.Fatalf("expected %q highlighted with %v in %q, got %+v", tok, wantSemantic[tok], stmtLine, stmtSpans)
 		}
 	}
 
-	// Indexing before selector (items[i].Name) keeps field highlight; []pkg.Type does not.
+	// Indexing before selector (items[i].Name) keeps field highlight; []pkg.Type highlights Type as pal.Type.
 	idxLine := "\tx := items[i].Name"
 	idxSpans := h.Line("app.go", idxLine)
 	hasIdxField := false
@@ -172,27 +202,47 @@ func TestGoSemanticHighlighting(t *testing.T) {
 		t.Fatalf("expected items[i].Name field highlighted in Number color, got %+v", idxSpans)
 	}
 	sliceTypeLine := "\tlist []pkg.Type"
+	hasSliceElemType := false
 	for _, sp := range h.Line("app.go", sliceTypeLine) {
-		if sliceTypeLine[sp.Start:sp.End] == "Type" {
-			t.Fatalf("expected []pkg.Type not highlighted as field selector, got %+v", h.Line("app.go", sliceTypeLine))
+		tok := sliceTypeLine[sp.Start:sp.End]
+		if tok == "pkg" {
+			t.Fatalf("expected package qualifier pkg in []pkg.Type to stay default FG, got %+v", h.Line("app.go", sliceTypeLine))
+		}
+		if tok == "Type" {
+			if sp.FG != pal.Type {
+				t.Fatalf("expected []pkg.Type highlighted as Type, got %+v", h.Line("app.go", sliceTypeLine))
+			}
+			hasSliceElemType = true
 		}
 	}
+	if !hasSliceElemType {
+		t.Fatalf("expected Type in []pkg.Type highlighted in Type color, got %+v", h.Line("app.go", sliceTypeLine))
+	}
 
-	// Single-line func body still highlights selectors after '{', while params stay plain FG.
-	oneLine := "func OneLine(ctx context.Context) int { return c.Bar }"
+	// Single-line func body highlights parameter/return types in Type color while param names stay plain FG and body selectors use Number.
+	oneLine := "func OneLine(ctx context.Context, opts Options) LexState { return c.Bar }"
 	oneSpans := h.Line("app.go", oneLine)
-	hasBodySel := false
+	hasCtxType, hasOptsType, hasRetType, hasBodySel := false, false, false, false
 	for _, sp := range oneSpans {
 		tok := oneLine[sp.Start:sp.End]
-		if tok == "Context" && sp.FG == pal.Number {
-			t.Fatalf("expected param type context.Context not highlighted as field, got %+v", oneSpans)
+		if tok == "ctx" || tok == "context" || tok == "opts" {
+			t.Fatalf("expected param/package %q to stay plain FG, got %+v", tok, oneSpans)
+		}
+		if tok == "Context" && sp.FG == pal.Type {
+			hasCtxType = true
+		}
+		if tok == "Options" && sp.FG == pal.Type {
+			hasOptsType = true
+		}
+		if tok == "LexState" && sp.FG == pal.Type {
+			hasRetType = true
 		}
 		if tok == "Bar" && sp.FG == pal.Number {
 			hasBodySel = true
 		}
 	}
-	if !hasBodySel {
-		t.Fatalf("expected selector Bar in single-line func body highlighted in Number color, got %+v", oneSpans)
+	if !hasCtxType || !hasOptsType || !hasRetType || !hasBodySel {
+		t.Fatalf("expected Context/Options/LexState->Type (%v/%v/%v) and Bar->Number (%v), got %+v", hasCtxType, hasOptsType, hasRetType, hasBodySel, oneSpans)
 	}
 	// '{' inside interface{} / struct{} must not end funcSigEnd early.
 	ifaceSig := "func Handle(x interface{}, ctx context.Context) { return c.Baz }"
@@ -294,5 +344,98 @@ func TestGoSemanticHighlighting(t *testing.T) {
 	dirSpans := h.Line("app.go", dirLine)
 	if len(dirSpans) < 2 || dirLine[dirSpans[0].Start:dirSpans[0].End] != "//go:build" || dirSpans[0].FG != pal.Keyword || dirSpans[0].Italic {
 		t.Fatalf("expected //go:build directive prefix in non-italic Keyword color, got %+v", dirSpans)
+	}
+
+	// Composite literals, slice bounds (not confused with Field:), generic calls, type assertions, and map/chan types.
+	litLine := "\tsp := Span{Start: text[lo:hi], End: Load[pkg.Config](path)}"
+	litSpans := h.Line("app.go", litLine)
+	wantLit := map[string]tcell.Color{
+		"Span":   pal.Type,
+		"Start":  pal.Number,
+		"End":    pal.Number,
+		"Load":   pal.Func,
+		"Config": pal.Type,
+	}
+	for _, sp := range litSpans {
+		tok := litLine[sp.Start:sp.End]
+		if tok == "lo" || tok == "hi" || tok == "pkg" || tok == "text" {
+			t.Fatalf("expected %q to stay plain FG (not slice bound as struct key or package as type), got %+v", tok, litSpans)
+		}
+		delete(wantLit, tok)
+		_ = sp
+	}
+	// Verify exact colors on composite literal, generic call, and type expressions.
+	for tok, wantFG := range map[string]tcell.Color{
+		"Span":   pal.Type,
+		"Start":  pal.Number,
+		"End":    pal.Number,
+		"Load":   pal.Func,
+		"Config": pal.Type,
+	} {
+		found := false
+		for _, sp := range litSpans {
+			if litLine[sp.Start:sp.End] == tok && sp.FG == wantFG {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("expected %q highlighted with %v in %q, got %+v", tok, wantFG, litLine, litSpans)
+		}
+	}
+
+	// Type assertions, map[K]V, chan T, new(T), multiline params, interface methods, and switch case exclusion.
+	extraCases := []struct {
+		line    string
+		want    map[string]tcell.Color
+		plainFG []string
+	}{
+		{
+			line:    "\tm := make(map[langID][]*pkg.Slot); ch := make(chan watch.Batch, 1)",
+			want:    map[string]tcell.Color{"make": pal.Warning, "map": pal.Keyword, "langID": pal.Type, "Slot": pal.Type, "chan": pal.Keyword, "Batch": pal.Type},
+			plainFG: []string{"m", "pkg", "ch", "watch"},
+		},
+		{
+			line:    "\tif fl, ok := w.(http.Flusher); ok { mu := new(sync.RWMutex); _ = mu }",
+			want:    map[string]tcell.Color{"Flusher": pal.Type, "new": pal.Warning, "RWMutex": pal.Type},
+			plainFG: []string{"fl", "w", "http", "sync"},
+		},
+		{
+			line:    "\tctx context.Context,",
+			want:    map[string]tcell.Color{"Context": pal.Type},
+			plainFG: []string{"ctx", "context"},
+		},
+		{
+			line:    "\tFetch(ctx context.Context) (*Response, error)",
+			want:    map[string]tcell.Color{"Fetch": pal.Func, "Context": pal.Type, "Response": pal.Type, "error": pal.Type},
+			plainFG: []string{"ctx", "context"},
+		},
+		{
+			line:    "\tcase *ast.Ident: return Span{Start: 0}",
+			want:    map[string]tcell.Color{"case": pal.Keyword, "Ident": pal.Type, "return": pal.Keyword, "Span": pal.Type, "Start": pal.Number},
+			plainFG: []string{"ast"},
+		},
+	}
+	for _, tc := range extraCases {
+		spans := h.Line("app.go", tc.line)
+		for _, plain := range tc.plainFG {
+			for _, sp := range spans {
+				if tc.line[sp.Start:sp.End] == plain {
+					t.Fatalf("expected %q to stay plain FG in %q, got %+v", plain, tc.line, spans)
+				}
+			}
+		}
+		for tok, wantFG := range tc.want {
+			found := false
+			for _, sp := range spans {
+				if tc.line[sp.Start:sp.End] == tok && sp.FG == wantFG {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("expected %q highlighted with %v in %q, got %+v", tok, wantFG, tc.line, spans)
+			}
+		}
 	}
 }

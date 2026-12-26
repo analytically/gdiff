@@ -39,10 +39,11 @@ func TestSOTAFastLexAllLanguagesAndStates(t *testing.T) {
 		t.Fatalf("%s: expected token %q with FG=%v in %q; got %v", file, tok, wantFG, line, dump)
 	}
 
-	// 1. Go: leading-dot float, ~constraint, legacy +build, generic decl, escapes/verbs.
+	// 1. Go: leading-dot float, generic type params, legacy +build, generic decl, escapes/verbs.
 	expectTok("a.go", "// +build darwin,arm64", "// +build", pal.Keyword)
 	expectTok("a.go", "func Scale[T ~float64](x T) T { return x * .25e-2 }", "Scale", pal.Func)
-	expectTok("a.go", "func Scale[T ~float64](x T) T { return x * .25e-2 }", "~", pal.Number)
+	expectTok("a.go", "func Scale[T ~float64](x T) T { return x * .25e-2 }", "T", pal.Type)
+	expectTok("a.go", "func Scale[T ~float64](x T) T { return x * .25e-2 }", "float64", pal.Type)
 	expectTok("a.go", "func Scale[T ~float64](x T) T { return x * .25e-2 }", ".25e-2", pal.Number)
 
 	// 2. C++ / CUDA: [[nodiscard]], <<<grid, block>>>, R"delim(...)delim", std::vector, printf %zu.
@@ -301,14 +302,14 @@ func TestRound1ReviewRegressions(t *testing.T) {
 	if sp, ok := findTok("a.go", "area := 2*math.Pi + 2 * math.E", "Pi"); !ok || sp.FG != pal.Number {
 		t.Fatalf("expected 2*math.Pi value selector highlighted in Number color, got ok=%v sp=%+v", ok, sp)
 	}
-	if sp, ok := findTok("a.go", "var mu *sync.Mutex", "Mutex"); ok {
-		t.Fatalf("did not expect pointer type *sync.Mutex highlighted as field selector: %+v", sp)
+	if sp, ok := findTok("a.go", "var mu *sync.Mutex", "Mutex"); !ok || sp.FG != pal.Type {
+		t.Fatalf("expected pointer type *sync.Mutex highlighted in Type color, got ok=%v sp=%+v", ok, sp)
 	}
-	if sp, ok := findTok("a.go", "f, ok := w.(http.Flusher)", "Flusher"); ok {
-		t.Fatalf("did not expect w.(http.Flusher) type assertion highlighted as field selector: %+v", sp)
+	if sp, ok := findTok("a.go", "f, ok := w.(http.Flusher)", "Flusher"); !ok || sp.FG != pal.Type {
+		t.Fatalf("expected w.(http.Flusher) type assertion highlighted in Type color, got ok=%v sp=%+v", ok, sp)
 	}
-	if sp, ok := findTok("a.go", "fn := func(x int) pkg.Option[string] { return c.Val }", "Option"); ok {
-		t.Fatalf("did not expect anonymous func return pkg.Option highlighted as field selector: %+v", sp)
+	if sp, ok := findTok("a.go", "fn := func(x int) pkg.Option[string] { return c.Val }", "Option"); !ok || sp.FG != pal.Type {
+		t.Fatalf("expected anonymous func return pkg.Option highlighted in Type color, got ok=%v sp=%+v", ok, sp)
 	}
 	if sp, ok := findTok("a.go", "fn := func(x int) pkg.Option[string] { return c.Val }", "Val"); !ok || sp.FG != pal.Number {
 		t.Fatalf("expected anonymous func body c.Val highlighted in Number color, got ok=%v sp=%+v", ok, sp)
@@ -316,8 +317,8 @@ func TestRound1ReviewRegressions(t *testing.T) {
 	if sp, ok := findTok("a.go", "\tVal atomic.Pointer[pkg.Config]", "Val"); !ok || sp.FG != pal.Number {
 		t.Fatalf("expected generic struct field name Val highlighted in Number color, got ok=%v sp=%+v", ok, sp)
 	}
-	if sp, ok := findTok("a.go", "\tVal atomic.Pointer[pkg.Config]", "Config"); ok {
-		t.Fatalf("did not expect generic struct field type arg pkg.Config highlighted as field selector: %+v", sp)
+	if sp, ok := findTok("a.go", "\tVal atomic.Pointer[pkg.Config]", "Config"); !ok || sp.FG != pal.Type {
+		t.Fatalf("expected generic struct field type arg pkg.Config highlighted in Type color, got ok=%v sp=%+v", ok, sp)
 	}
 
 	// 6. C / Rust / JS / Python / ASM / PTX regressions.

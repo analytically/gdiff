@@ -13,7 +13,6 @@ const (
 	ccIdentPart
 	ccHex
 	ccDigit
-	ccGoOp
 )
 
 var asciiClassLUT = func() [256]uint8 {
@@ -33,9 +32,6 @@ var asciiClassLUT = func() [256]uint8 {
 	}
 	for c := byte('A'); c <= 'F'; c++ {
 		t[c] |= ccHex
-	}
-	for _, c := range []byte{'=', '<', '>', '+', '-', '*', '/', '%', '&', '|', '^', '!', '~', ':', '.'} {
-		t[c] |= ccGoOp
 	}
 	return t
 }()
