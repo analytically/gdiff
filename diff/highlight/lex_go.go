@@ -150,16 +150,16 @@ func nextGoLexState(text string, in LexState) LexState {
 		return in
 	}
 	i := 0
-	if in == StateBlockComment {
+	if in == stateBlockComment {
 		idx := strings.Index(text, "*/")
 		if idx < 0 {
-			return StateBlockComment
+			return stateBlockComment
 		}
 		i = idx + 2
-	} else if in == StateRawString {
+	} else if in == stateRawString {
 		idx := strings.IndexByte(text, '`')
 		if idx < 0 {
-			return StateRawString
+			return stateRawString
 		}
 		i = idx + 1
 	}
@@ -181,7 +181,7 @@ func nextGoLexState(text string, in LexState) LexState {
 				i = j + 2
 				continue
 			}
-			return StateBlockComment
+			return stateBlockComment
 		}
 		if ch == '`' {
 			j := i + 1
@@ -192,7 +192,7 @@ func nextGoLexState(text string, in LexState) LexState {
 				i = j + 1
 				continue
 			}
-			return StateRawString
+			return stateRawString
 		}
 		if ch == '"' || ch == '\'' {
 			q := ch
@@ -215,43 +215,42 @@ func nextGoLexState(text string, in LexState) LexState {
 	return StateNormal
 }
 
-// enhanceGoLine overlays crisp semantic Go highlighting (functions, methods,
-// builtins, primitive types, constants, struct tags, and italic comments) on top
-// of chroma spans so Go diffs pop cleanly across every theme.
-func enhanceGoLine(text string, base []Span, pal Palette) []Span {
-	spans, _ := enhanceGoLineState(text, base, pal, StateNormal)
+// highlightGoLine produces semantic Go syntax spans (functions, methods, builtins,
+// primitive types, constants, struct tags, string escapes/verbs, and italic comments).
+func highlightGoLine(text string, pal Palette) []Span {
+	spans, _ := highlightGoLineState(text, pal, StateNormal)
 	return spans
 }
 
-func enhanceGoLineState(text string, base []Span, pal Palette, in LexState) ([]Span, LexState) {
+func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexState) {
 	if len(text) == 0 {
-		return base, in
+		return nil, in
 	}
-	var overlays []Span
+	var spans []Span
 	n := len(text)
 	i := 0
 	out := StateNormal
-	if in == StateBlockComment {
+	if in == stateBlockComment {
 		j := 0
 		for j+1 < n && (text[j] != '*' || text[j+1] != '/') {
 			j++
 		}
 		if j+1 >= n {
-			return appendSpan(overlays, n, Span{Start: 0, End: n, FG: pal.Comment, Italic: pal.commentItalic()}), StateBlockComment
+			return appendSpan(spans, n, Span{Start: 0, End: n, FG: pal.Comment, Italic: pal.commentItalic()}), stateBlockComment
 		}
 		end := j + 2
-		overlays = appendSpan(overlays, n, Span{Start: 0, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
+		spans = appendSpan(spans, n, Span{Start: 0, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
 		i = end
-	} else if in == StateRawString {
+	} else if in == stateRawString {
 		j := 0
 		for j < n && text[j] != '`' {
 			j++
 		}
 		if j >= n {
-			return appendSpan(overlays, n, Span{Start: 0, End: n, FG: pal.String}), StateRawString
+			return appendSpan(spans, n, Span{Start: 0, End: n, FG: pal.String}), stateRawString
 		}
 		end := j + 1
-		overlays = appendSpan(overlays, n, Span{Start: 0, End: end, FG: pal.String})
+		spans = appendSpan(spans, n, Span{Start: 0, End: end, FG: pal.String})
 		i = end
 	}
 	ws := i
@@ -299,13 +298,13 @@ func enhanceGoLineState(text string, base []Span, pal Palette, in LexState) ([]S
 		// Line comment or Go compiler/linter directive (//go:build, //go:embed, //nolint).
 		if ch == '/' && i+1 < n && text[i+1] == '/' {
 			if dirEnd := scanGoDirectivePrefix(text, i); dirEnd > i {
-				overlays = appendSpan(overlays, n, Span{Start: i, End: dirEnd, FG: pal.Keyword})
+				spans = appendSpan(spans, n, Span{Start: i, End: dirEnd, FG: pal.Keyword})
 				if dirEnd < n {
-					overlays = appendSpan(overlays, n, Span{Start: dirEnd, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
+					spans = appendSpan(spans, n, Span{Start: dirEnd, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
 				}
 				break
 			}
-			overlays = appendSpan(overlays, n, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
+			spans = appendSpan(spans, n, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
 			break
 		}
 		// Block comment /* ... */ -> comment tint (preventing quotes/apostrophes inside from opening literals).
@@ -318,16 +317,16 @@ func enhanceGoLineState(text string, base []Span, pal Palette, in LexState) ([]S
 			if j+1 < n {
 				end = j + 2
 			} else {
-				out = StateBlockComment
+				out = stateBlockComment
 			}
-			overlays = appendSpan(overlays, n, Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
+			spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
 			i = end
 			continue
 		}
 		// Double-quoted string literal with escape sequence & fmt verb highlighting.
 		if ch == '"' {
 			var end int
-			overlays, end = appendGoInterpretedString(overlays, text, i, pal)
+			spans, end = appendGoInterpretedString(spans, text, i, pal)
 			i = end
 			continue
 		}
@@ -340,14 +339,14 @@ func enhanceGoLineState(text string, base []Span, pal Palette, in LexState) ([]S
 			if j < n {
 				j++
 			} else {
-				out = StateRawString
+				out = stateRawString
 			}
 			fg := pal.String
 			// Struct tags (e.g. `json:"name,omitempty"`) stand out nicely in type cyan.
 			if out == StateNormal && (isStructField || isGoStructTagContext(text, i, j)) {
 				fg = pal.Type
 			}
-			overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: fg})
+			spans = appendSpan(spans, n, Span{Start: i, End: j, FG: fg})
 			i = j
 			continue
 		}
@@ -368,7 +367,7 @@ func enhanceGoLineState(text string, base []Span, pal Palette, in LexState) ([]S
 			if j > n {
 				j = n
 			}
-			overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Number})
+			spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
 			i = j
 			continue
 		}
@@ -391,7 +390,7 @@ func enhanceGoLineState(text string, base []Span, pal Palette, in LexState) ([]S
 				}
 				break
 			}
-			overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Number})
+			spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
 			i = j
 			continue
 		}
@@ -412,24 +411,24 @@ func enhanceGoLineState(text string, base []Span, pal Palette, in LexState) ([]S
 
 			switch {
 			case i == typeDeclStart && j == typeDeclEnd:
-				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Type})
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Type})
 			case isStructField && i == fieldStart && j == fieldEnd:
-				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Number})
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
 			case tokKind == goTokKeyword:
-				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Keyword})
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Keyword})
 			case tokKind == goTokConst:
-				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Number})
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
 			case tokKind == goTokType:
-				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Type})
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Type})
 			case tokKind == goTokBuiltin && isCall:
-				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Warning})
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Warning})
 			case !isSelector && (isCall || j < n && text[j] == '[') && isFuncDeclName(text, i) && (isCall || hasGoGenericFuncParams(text, j)):
 				// Match GitHub Dark Default: function & generic declarations are purple, call sites stay default FG.
-				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Func})
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Func})
 			case isSelector && !isCall && i < typeZoneStart && !isTypeDecl && !(isFuncSig && i >= funcSigStart && i < funcSigEnd) && !isTypeQualifiedSelector(text, i):
 				// Field/member selector after dot (e.g. c.kMHAF32..., t.VerifiedAt, http.StatusOK).
 				// Skip type positions (e.g. unsafe.Pointer in struct field defs, *sync.Mutex, []pkg.Type, func sigs).
-				overlays = appendSpan(overlays, n, Span{Start: i, End: j, FG: pal.Number})
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
 			}
 			i = j
 			continue
@@ -437,7 +436,7 @@ func enhanceGoLineState(text string, base []Span, pal Palette, in LexState) ([]S
 		// Assignment, comparison, and arithmetic operators (matches GitHub Dark Default #79c0ff).
 		if asciiClassLUT[ch]&ccGoOp != 0 {
 			if opLen := goOperatorLen(text, i); opLen > 0 {
-				overlays = appendSpan(overlays, n, Span{Start: i, End: i + opLen, FG: pal.Number})
+				spans = appendSpan(spans, n, Span{Start: i, End: i + opLen, FG: pal.Number})
 				i += opLen
 				continue
 			}
@@ -445,10 +444,7 @@ func enhanceGoLineState(text string, base []Span, pal Palette, in LexState) ([]S
 		i++
 	}
 
-	if len(overlays) == 0 {
-		return base, out
-	}
-	return overlays, out
+	return spans, out
 }
 
 func goOperatorLen(text string, i int) int {
@@ -548,7 +544,7 @@ func findGoFuncBodyBrace(text string) int {
 			for i+1 < n && (text[i] != '*' || text[i+1] != '/') {
 				i++
 			}
-			i++ // loop i++ advances past '/'
+			i++
 			continue
 		}
 		if ch == '`' {
@@ -936,21 +932,21 @@ func scanGoStringEscape(text string, i int) int {
 	case 'x':
 		end := min(i+4, n)
 		j := i + 2
-		for j < end && isCSSHexDigit(text[j]) {
+		for j < end && isHexDigit(text[j]) {
 			j++
 		}
 		return j
 	case 'u':
 		end := min(i+6, n)
 		j := i + 2
-		for j < end && isCSSHexDigit(text[j]) {
+		for j < end && isHexDigit(text[j]) {
 			j++
 		}
 		return j
 	case 'U':
 		end := min(i+10, n)
 		j := i + 2
-		for j < end && isCSSHexDigit(text[j]) {
+		for j < end && isHexDigit(text[j]) {
 			j++
 		}
 		return j
@@ -968,6 +964,24 @@ func scanGoStringEscape(text string, i int) int {
 		}
 		return i + 2
 	}
+}
+
+func scanUnicodeBraceOrHexEscape(text string, i int) int {
+	n := len(text)
+	if i+1 >= n {
+		return n
+	}
+	if (text[i+1] == 'u' || text[i+1] == 'x') && i+2 < n && text[i+2] == '{' {
+		j := i + 3
+		for j < n && isHexDigit(text[j]) {
+			j++
+		}
+		if j < n && text[j] == '}' {
+			return j + 1
+		}
+		return j
+	}
+	return scanGoStringEscape(text, i)
 }
 
 func scanGoFmtVerb(text string, i int) int {

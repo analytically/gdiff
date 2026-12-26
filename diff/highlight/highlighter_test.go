@@ -147,32 +147,32 @@ func TestMultilineLexStateAndLineLimit(t *testing.T) {
 		t.Fatalf("expected line of len=%d to be highlighted", len(longLine))
 	}
 
-	// Go multiline block comment carries StateBlockComment across lines.
+	// Go multiline block comment carries stateBlockComment across lines.
 	sp1, st1 := h.LineState("main.go", "/* start comment", StateNormal)
-	if st1 != StateBlockComment || len(sp1) != 1 || sp1[0].FG != pal.Comment {
-		t.Fatalf("expected Go opener to enter StateBlockComment, got st=%v spans=%+v", st1, sp1)
+	if st1 != stateBlockComment || len(sp1) != 1 || sp1[0].FG != pal.Comment {
+		t.Fatalf("expected Go opener to enter stateBlockComment, got st=%v spans=%+v", st1, sp1)
 	}
 	sp2, st2 := h.LineState("main.go", "still inside comment", st1)
-	if st2 != StateBlockComment || len(sp2) != 1 || sp2[0].FG != pal.Comment {
-		t.Fatalf("expected Go continuation to stay StateBlockComment, got st=%v spans=%+v", st2, sp2)
+	if st2 != stateBlockComment || len(sp2) != 1 || sp2[0].FG != pal.Comment {
+		t.Fatalf("expected Go continuation to stay stateBlockComment, got st=%v spans=%+v", st2, sp2)
 	}
 	sp3, st3 := h.LineState("main.go", "end */ return x", st2)
 	if st3 != StateNormal || len(sp3) < 2 || sp3[0].FG != pal.Comment || sp3[1].FG != pal.Keyword {
 		t.Fatalf("expected Go closer to return to StateNormal and highlight return, got st=%v spans=%+v", st3, sp3)
 	}
 	// Stray '*' and '/' inside block comment closer line must not close early.
-	spStar, stStar := h.LineState("main.go", "a * b / c */ return y", StateBlockComment)
+	spStar, stStar := h.LineState("main.go", "a * b / c */ return y", stateBlockComment)
 	if stStar != StateNormal || len(spStar) < 2 || spStar[0].End != len("a * b / c */") || spStar[1].FG != pal.Keyword {
 		t.Fatalf("expected Go closer with stray */ chars to close at exact '*/', got st=%v spans=%+v", stStar, spStar)
 	}
 
-	// Go multiline raw string carries StateRawString across lines.
+	// Go multiline raw string carries stateRawString across lines.
 	rp1, rt1 := h.LineState("main.go", "const q = `SELECT *", StateNormal)
-	if rt1 != StateRawString {
-		t.Fatalf("expected Go raw string opener to enter StateRawString, got %v spans=%+v", rt1, rp1)
+	if rt1 != stateRawString {
+		t.Fatalf("expected Go raw string opener to enter stateRawString, got %v spans=%+v", rt1, rp1)
 	}
 	rp2, rt2 := h.LineState("main.go", "FROM users", rt1)
-	if rt2 != StateRawString || len(rp2) != 1 || rp2[0].FG != pal.String {
+	if rt2 != stateRawString || len(rp2) != 1 || rp2[0].FG != pal.String {
 		t.Fatalf("expected Go raw string continuation to highlight String, got st=%v spans=%+v", rt2, rp2)
 	}
 	rp3, rt3 := h.LineState("main.go", "WHERE id = 1`; return q", rt2)
@@ -180,10 +180,10 @@ func TestMultilineLexStateAndLineLimit(t *testing.T) {
 		t.Fatalf("expected Go raw string closer to return to StateNormal and highlight return, got st=%v spans=%+v", rt3, rp3)
 	}
 
-	// C multiline block comment carries StateBlockComment across lines.
+	// C multiline block comment carries stateBlockComment across lines.
 	cp1, ct1 := h.LineState("kernel.cl", "/* warp layout", StateNormal)
-	if ct1 != StateBlockComment || len(cp1) != 1 || cp1[0].FG != pal.Comment {
-		t.Fatalf("expected C opener to enter StateBlockComment, got st=%v spans=%+v", ct1, cp1)
+	if ct1 != stateBlockComment || len(cp1) != 1 || cp1[0].FG != pal.Comment {
+		t.Fatalf("expected C opener to enter stateBlockComment, got st=%v spans=%+v", ct1, cp1)
 	}
 	cp2, ct2 := h.LineState("kernel.cl", "end */ int x = 1;", ct1)
 	if ct2 != StateNormal || len(cp2) < 2 || cp2[0].FG != pal.Comment || cp2[1].FG != pal.Type {
@@ -192,23 +192,23 @@ func TestMultilineLexStateAndLineLimit(t *testing.T) {
 
 	// Oversized line (>maxLineBytes) closing a multiline comment or raw string still resets state.
 	bigCommentClose := strings.Repeat("x", maxLineBytes+10) + " */"
-	if _, got := h.LineState("main.go", bigCommentClose, StateBlockComment); got != StateNormal {
+	if _, got := h.LineState("main.go", bigCommentClose, stateBlockComment); got != StateNormal {
 		t.Fatalf("expected oversized block comment closer to reset to StateNormal, got %v", got)
 	}
 	bigRawClose := strings.Repeat("y", maxLineBytes+10) + "`"
-	if _, got := h.LineState("main.go", bigRawClose, StateRawString); got != StateNormal {
+	if _, got := h.LineState("main.go", bigRawClose, stateRawString); got != StateNormal {
 		t.Fatalf("expected oversized raw string closer to reset to StateNormal, got %v", got)
 	}
 
-	// Rust and TypeScript multiline block comments keep StateBlockComment across lines.
+	// Rust and TypeScript multiline block comments keep stateBlockComment across lines.
 	for _, f := range []string{"comments.rs", "app.ts", "view.tsx"} {
 		_, rs1 := h.LineState(f, "/** A doc comment.", StateNormal)
-		if rs1 != StateBlockComment {
-			t.Fatalf("%s: expected opener to enter StateBlockComment, got %v", f, rs1)
+		if rs1 != stateBlockComment {
+			t.Fatalf("%s: expected opener to enter stateBlockComment, got %v", f, rs1)
 		}
 		rsSp, rs2 := h.LineState(f, " * This line has changed.", rs1)
-		if rs2 != StateBlockComment || len(rsSp) != 1 || rsSp[0].FG != pal.Comment {
-			t.Fatalf("%s: expected continuation line colored Comment in StateBlockComment, got st=%v spans=%+v", f, rs2, rsSp)
+		if rs2 != stateBlockComment || len(rsSp) != 1 || rsSp[0].FG != pal.Comment {
+			t.Fatalf("%s: expected continuation line colored Comment in stateBlockComment, got st=%v spans=%+v", f, rs2, rsSp)
 		}
 		_, rs3 := h.LineState(f, " */", rs2)
 		if rs3 != StateNormal {
@@ -245,7 +245,7 @@ func TestMultilineLexStateAndLineLimit(t *testing.T) {
 		t.Fatalf("expected .pascal file highlighted via .pas alias")
 	}
 
-	// JS/TS template literal containing '/*' must not enter StateBlockComment in NextLexState.
+	// JS/TS template literal containing '/*' must not enter stateBlockComment in NextLexState.
 	if got := h.NextLexState("app.ts", "const s = `/* not a comment`;", StateNormal); got != StateNormal {
 		t.Fatalf("expected JS/TS backtick literal with '/*' to stay StateNormal, got %v", got)
 	}
@@ -329,14 +329,14 @@ func TestPythonTripleQuotesAndShebang(t *testing.T) {
 	pal := defaultPalette()
 	h.SetPalette(pal)
 
-	// Python multiline """ docstring carries StatePyTripleDouble across lines.
+	// Python multiline """ docstring carries stateTripleDouble across lines.
 	p1, s1 := h.LineState("app.py", `"""Start docstring`, StateNormal)
-	if s1 != StatePyTripleDouble || len(p1) != 1 || p1[0].FG != pal.String {
-		t.Fatalf("expected py opener to enter StatePyTripleDouble, got st=%v spans=%+v", s1, p1)
+	if s1 != stateTripleDouble || len(p1) != 1 || p1[0].FG != pal.String {
+		t.Fatalf("expected py opener to enter stateTripleDouble, got st=%v spans=%+v", s1, p1)
 	}
 	p2, s2 := h.LineState("app.py", `continuation line`, s1)
-	if s2 != StatePyTripleDouble || len(p2) != 1 || p2[0].FG != pal.String {
-		t.Fatalf("expected py continuation in StatePyTripleDouble, got st=%v spans=%+v", s2, p2)
+	if s2 != stateTripleDouble || len(p2) != 1 || p2[0].FG != pal.String {
+		t.Fatalf("expected py continuation in stateTripleDouble, got st=%v spans=%+v", s2, p2)
 	}
 	p3, s3 := h.LineState("app.py", `end"""`, s2)
 	if s3 != StateNormal || len(p3) != 1 || p3[0].FG != pal.String {
@@ -345,10 +345,10 @@ func TestPythonTripleQuotesAndShebang(t *testing.T) {
 	if got := h.NextLexState("app.py", `"""one-liner"""`, StateNormal); got != StateNormal {
 		t.Fatalf("expected single-line py docstring to stay StateNormal, got %v", got)
 	}
-	if got := h.NextLexState("app.py", `'''open`, StateNormal); got != StatePyTripleSingle {
-		t.Fatalf("expected single-triple opener to enter StatePyTripleSingle, got %v", got)
+	if got := h.NextLexState("app.py", `'''open`, StateNormal); got != stateTripleSingle {
+		t.Fatalf("expected single-triple opener to enter stateTripleSingle, got %v", got)
 	}
-	if got := h.NextLexState("app.py", `end'''`, StatePyTripleSingle); got != StateNormal {
+	if got := h.NextLexState("app.py", `end'''`, stateTripleSingle); got != StateNormal {
 		t.Fatalf("expected single-triple closer to return to StateNormal, got %v", got)
 	}
 	// Ensure LineState and NextLexState agree on opener/closer.
@@ -464,15 +464,15 @@ func TestElixirHeredocsAndChromaTypeNamespaceRemap(t *testing.T) {
 	// 1. Elixir @moduledoc """...""" heredoc keeps string coloring across lines.
 	opener := `  @moduledoc """`
 	_, st1 := h.LineState("lib/plug.ex", opener, StateNormal)
-	if st1 != StatePyTripleDouble {
-		t.Fatalf("expected Elixir heredoc opener to enter StatePyTripleDouble, got %v", st1)
+	if st1 != stateTripleDouble {
+		t.Fatalf("expected Elixir heredoc opener to enter stateTripleDouble, got %v", st1)
 	}
 	if ns := h.NextLexState("lib/plug.ex", opener, StateNormal); ns != st1 {
 		t.Fatalf("NextLexState mismatch on Elixir opener: %v != %v", ns, st1)
 	}
 	cont := `  The Plug specification and helpers.`
 	sp2, st2 := h.LineState("lib/plug.ex", cont, st1)
-	if st2 != StatePyTripleDouble || len(sp2) != 1 || sp2[0].Start != 0 || sp2[0].End != len(cont) || sp2[0].FG != pal.String {
+	if st2 != stateTripleDouble || len(sp2) != 1 || sp2[0].Start != 0 || sp2[0].End != len(cont) || sp2[0].FG != pal.String {
 		t.Fatalf("expected Elixir heredoc continuation colored as single String span, got st=%v spans=%+v", st2, sp2)
 	}
 	if ns := h.NextLexState("lib/plug.ex", cont, st1); ns != st2 {
@@ -488,18 +488,18 @@ func TestElixirHeredocsAndChromaTypeNamespaceRemap(t *testing.T) {
 		t.Fatalf("NextLexState mismatch on Elixir closer: %v != %v", ns, st3)
 	}
 	// Single-quoted charlist heredoc and ?" codepoint guard.
-	if got := h.NextLexState("test.exs", `  @doc '''`, StateNormal); got != StatePyTripleSingle {
-		t.Fatalf("expected Elixir ''' opener to enter StatePyTripleSingle, got %v", got)
+	if got := h.NextLexState("test.exs", `  @doc '''`, StateNormal); got != stateTripleSingle {
+		t.Fatalf("expected Elixir ''' opener to enter stateTripleSingle, got %v", got)
 	}
-	if got := h.NextLexState("test.exs", `  sep = ?" ; """`, StateNormal); got != StatePyTripleDouble {
+	if got := h.NextLexState("test.exs", `  sep = ?" ; """`, StateNormal); got != stateTripleDouble {
 		t.Fatalf("expected Elixir ?\" codepoint literal not to swallow heredoc opener, got %v", got)
 	}
 	if got := h.NextLexState("test.exs", `  """one-liner"""`, StateNormal); got != StateNormal {
 		t.Fatalf("expected Elixir single-line heredoc to stay StateNormal, got %v", got)
 	}
-	// Cached StateNormal opener line must still return StatePyTripleDouble on second call.
-	if _, stAgain := h.LineState("lib/plug.ex", opener, StateNormal); stAgain != StatePyTripleDouble {
-		t.Fatalf("expected cached Elixir opener to preserve StatePyTripleDouble, got %v", stAgain)
+	// Cached StateNormal opener line must still return stateTripleDouble on second call.
+	if _, stAgain := h.LineState("lib/plug.ex", opener, StateNormal); stAgain != stateTripleDouble {
+		t.Fatalf("expected cached Elixir opener to preserve stateTripleDouble, got %v", stAgain)
 	}
 
 	// 2. Chroma NameClass maps to pal.Type (#ffa657, not older #f0883e) in Elixir, Swift, GraphQL, Proto.
@@ -524,7 +524,6 @@ func TestElixirHeredocsAndChromaTypeNamespaceRemap(t *testing.T) {
 	}
 
 	// 3. Chroma NameNamespace maps to pal.FG (not red keyword color) in Kotlin.
-	// Note: adjacent pal.FG whitespace (" ") merges with the namespace span.
 	for _, tc := range []struct{ file, line, wantTok string }{
 		{"Adapter.kt", `package com.squareup.moshi`, "com.squareup.moshi"},
 		{"Adapter.kt", `import com.squareup.moshi.JsonAdapter`, "com.squareup.moshi.JsonAdapter"},
@@ -573,7 +572,7 @@ func TestElixirHeredocsAndChromaTypeNamespaceRemap(t *testing.T) {
 
 	// 5. Elixir closer immediately followed by a pal.String token merges into a single span.
 	adjClose := `""""more"`
-	adjSp, adjSt := h.LineState("lib/plug.ex", adjClose, StatePyTripleDouble)
+	adjSp, adjSt := h.LineState("lib/plug.ex", adjClose, stateTripleDouble)
 	if adjSt != StateNormal || len(adjSp) != 1 || adjSp[0].Start != 0 || adjSp[0].End != len(adjClose) || adjSp[0].FG != pal.String {
 		t.Fatalf("expected adjacent pal.String on Elixir closer line to merge into 1 span, got st=%v spans=%+v", adjSt, adjSp)
 	}

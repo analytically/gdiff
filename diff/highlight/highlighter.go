@@ -22,59 +22,69 @@ const (
 	maxCachedLines = 8000
 )
 
-// LexState tracks cross-line lexical context (multiline comments, raw strings, and shell heredocs).
-// For shell heredocs, the high 24 bits hold an interned delimiter table ID.
+// LexState tracks cross-line lexical context (multiline comments, raw/triple strings,
+// fenced code blocks, embedded <script>/<style>, and shell heredocs).
+// StateNormal is the zero-value initial state; internal state tags occupy the low 8 bits
+// and pack language-specific payload (hash counts, nesting depth, sub-lexer state, or
+// interned heredoc delimiter IDs) into the upper 24 bits.
 type LexState uint32
 
 const (
+	// StateNormal is the default top-level lexical state at the start of a file or hunk.
 	StateNormal LexState = iota
-	StateBlockComment
-	StateRawString
-	StatePyTripleDouble
-	StatePyTripleSingle
-	StatePyRawTripleDouble
-	StatePyRawTripleSingle
-	StateElixirRawTripleDouble
-	StateElixirRawTripleSingle
-	StateHTMLComment
-	StateHTMLTag
-	StateRustRaw
-	StateSQLDollarQuote
-	StateNixMultilineString
-	StateDockerCont
-	StateShellHeredoc
-	StateShellHeredocDash
-	StateMarkdownFence
-	StateHTMLScript
-	StateHTMLStyle
-	StateHTMLScriptTag
-	StateHTMLStyleTag
+
+	stateBlockComment
+	stateRawString
+	stateTripleDouble        // """...""" with backslash escaping (Python, Java, Swift, TOML, Elixir)
+	stateTripleSingle        // '''...''' with backslash escaping (Python, Elixir)
+	statePyRawTripleDouble   // Python r"""...""" (backslash still escapes closing quote, no escape spans)
+	statePyRawTripleSingle   // Python r'''...''' (backslash still escapes closing quote, no escape spans)
+	stateLiteralTripleDouble // """...""" with literal backslashes (Kotlin, raw Elixir ~S""")
+	stateLiteralTripleSingle // '''...''' with literal backslashes (TOML, raw Elixir ~S''' / ~C''')
+	stateHTMLComment
+	stateHTMLTag
+	stateRustRaw
+	stateSQLDollarQuote
+	stateNixMultilineString
+	stateDockerCont
+	stateShellHeredoc
+	stateShellHeredocDash
+	stateMarkdownFence
+	stateHTMLScript
+	stateHTMLStyle
+	stateHTMLScriptTag
+	stateHTMLStyleTag
 )
+
+func (s LexState) base() LexState {
+	return s & 0xff
+}
 
 // SupportsMultilineState reports whether filePath has cross-line lexical state
 // (multiline block comments, raw/triple strings, heredocs, code fences, or embedded <script>/<style>).
 func SupportsMultilineState(filePath string) bool {
 	ext := fastExtLower(filePath)
-	fastL := detectFastLangPath(filePath, ext)
-	switch fastL {
-	case langC, langRust, langJS, langPy, langSQL, langJava, langSwift, langKotlin, langZig,
-		langHTML, langCSS, langHCL, langProto, langJSON, langTOML, langShell, langNix,
-		langDockerfile, langAsm, langPTX:
+	switch detectLangPath(filePath, ext) {
+	case langGo, langMarkdown, langC, langRust, langJS, langPython, langSQL,
+		langJava, langSwift, langKotlin, langZig, langHTML, langCSS, langHCL,
+		langProto, langJSON, langTOML, langShell, langNix, langDockerfile,
+		langAsm, langPTX:
 		return true
 	case langYAML, langRuby, langIgnore, langGitAttributes:
 		return false
+	default:
+		return ext == ".ex" || ext == ".exs"
 	}
-	return ext == ".go" || isMarkdownExt(ext) || ext == ".ex" || ext == ".exs"
 }
 
 func emptyLineLexState(in LexState) LexState {
-	if in == StateDockerCont {
+	if in == stateDockerCont {
 		return StateNormal
 	}
-	if in.base() == StateMarkdownFence {
-		isTilde, fenceLen, langID, subIn := unpackMarkdownFenceState(in)
-		if langID == 1+uint32(langDockerfile) && subIn == StateDockerCont {
-			return packMarkdownFenceState(isTilde, fenceLen, langID, StateNormal)
+	if in.base() == stateMarkdownFence {
+		isTilde, fenceLen, fenceLang, subIn := unpackMarkdownFenceState(in)
+		if fenceLang == langDockerfile && subIn == stateDockerCont {
+			return packMarkdownFenceState(isTilde, fenceLen, fenceLang, StateNormal)
 		}
 	}
 	return in
@@ -82,17 +92,21 @@ func emptyLineLexState(in LexState) LexState {
 
 func elixirTripleStateParams(in LexState) (quote byte, raw bool, ok bool) {
 	switch in {
-	case StatePyTripleDouble:
+	case stateTripleDouble:
 		return '"', false, true
-	case StatePyTripleSingle:
+	case stateTripleSingle:
 		return '\'', false, true
-	case StateElixirRawTripleDouble:
+	case stateLiteralTripleDouble:
 		return '"', true, true
-	case StateElixirRawTripleSingle:
+	case stateLiteralTripleSingle:
 		return '\'', true, true
 	default:
 		return 0, false, false
 	}
+}
+
+func isRawElixirHeredoc(text string, i int) bool {
+	return i >= 2 && text[i-2] == '~' && text[i-1] >= 'A' && text[i-1] <= 'Z' && (i == 2 || !isFastIdentPart(text[i-3]))
 }
 
 // DetectLangByShebang maps a '#!' first line to a synthetic filename so
@@ -148,7 +162,7 @@ type Span struct {
 	Underline bool
 }
 
-// Palette supplies theme-matched colors for enhanced Markdown and Go highlighting.
+// Palette supplies theme-matched colors for syntax highlighting.
 type Palette struct {
 	FG               tcell.Color
 	Muted            tcell.Color
@@ -190,7 +204,7 @@ type Highlighter struct {
 }
 
 // SetItalicComments enables or disables italic styling on syntax comments across
-// both native fast lexers and Chroma fallback languages, clearing cached spans.
+// both native lexers and Chroma fallback languages, clearing cached spans.
 func (h *Highlighter) SetItalicComments(enabled bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -204,7 +218,7 @@ func (h *Highlighter) SetItalicComments(enabled bool) {
 	h.order = nil
 }
 
-// SetPalette configures theme-matched colors used for Markdown and Go semantic highlights.
+// SetPalette configures theme-matched colors used for semantic syntax highlights.
 func (h *Highlighter) SetPalette(p Palette) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -257,16 +271,14 @@ func (h *Highlighter) Line(filePath, text string) []Span {
 }
 
 // NextLexState advances the cross-line lexical state over text without allocating
-// syntax spans or acquiring the highlighter cache lock.
+// syntax spans or acquiring the highlighter cache lock (except for shell heredoc interning).
 func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState {
 	if len(text) == 0 {
 		return emptyLineLexState(in)
 	}
 	ext := fastExtLower(filePath)
-	isGo := ext == ".go"
-	fastL := detectFastLangPath(filePath, ext)
-	switch fastL {
-	case langShell:
+	lang := detectLangPath(filePath, ext)
+	if lang == langShell {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		if in != StateNormal {
@@ -282,49 +294,11 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 			return h.internHeredocLocked(spec)
 		}
 		return StateNormal
-	case langHTML:
-		return nextHTMLLexState(text, in)
-	case langC:
-		return nextCLexState(text, in)
-	case langRust:
-		return nextRustLexState(text, in)
-	case langJS:
-		return nextJSLexState(text, in)
-	case langPy:
-		return nextPyLexState(text, in)
-	case langSQL:
-		return nextSQLLexState(text, in)
-	case langJava, langSwift, langKotlin, langZig:
-		return nextJVMOrSwiftLexState(fastL, text, in)
-	case langHCL:
-		return nextHCLLexState(text, in)
-	case langCSS:
-		return nextCSSLexState(text, in)
-	case langProto:
-		return nextProtoLexState(text, in)
-	case langJSON:
-		return nextJSONLexState(text, in)
-	case langTOML:
-		return nextTOMLLexState(text, in)
-	case langNix:
-		return nextNixLexState(text, in)
-	case langDockerfile:
-		return nextDockerfileLexState(text, in)
-	case langAsm:
-		return nextAsmLexState(text, in)
-	case langPTX:
-		return nextPTXLexState(text, in)
-	case langYAML, langRuby, langIgnore, langGitAttributes:
-		return StateNormal
 	}
-	if isMarkdownExt(ext) {
-		return nextMarkdownLexState(text, in)
+	if lang != langNone {
+		return nextLangLexState(lang, text, in)
 	}
-	if isGo {
-		return nextGoLexState(text, in)
-	}
-	isElixir := ext == ".ex" || ext == ".exs"
-	if !isElixir {
+	if ext != ".ex" && ext != ".exs" {
 		return StateNormal
 	}
 	n := len(text)
@@ -347,14 +321,14 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 			if !closed {
 				if raw {
 					if ch == '"' {
-						return StateElixirRawTripleDouble
+						return stateLiteralTripleDouble
 					}
-					return StateElixirRawTripleSingle
+					return stateLiteralTripleSingle
 				}
 				if ch == '"' {
-					return StatePyTripleDouble
+					return stateTripleDouble
 				}
-				return StatePyTripleSingle
+				return stateTripleSingle
 			}
 			i = end
 			continue
@@ -398,20 +372,14 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 	defer h.mu.Unlock()
 
 	ext := fastExtLower(filePath)
-	fastL := detectFastLangPath(filePath, ext)
+	lang := detectLangPath(filePath, ext)
 	isElixir := ext == ".ex" || ext == ".exs"
 	if in != StateNormal {
 		switch {
-		case fastL == langShell:
+		case lang == langShell:
 			return h.highlightShellHeredocLineLocked(text, in)
-		case fastL == langC:
-			return highlightCLineState(text, h.effectivePalette(), in)
-		case fastL != langNone:
-			return highlightFastLineState(fastL, text, h.effectivePalette(), in)
-		case ext == ".go":
-			return enhanceGoLineState(text, nil, h.effectivePalette(), in)
-		case isMarkdownExt(ext):
-			return highlightMarkdownLineState(text, h.effectivePalette(), in)
+		case lang != langNone:
+			return highlightLangLineState(lang, text, h.effectivePalette(), in)
 		case isElixir:
 			if q, raw, ok := elixirTripleStateParams(in); ok {
 				end, closed := scanTripleQuote(text, 0, q, raw)
@@ -449,9 +417,10 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 			}
 		}
 	}
-	// Fast path for Markdown, Go, and common repo languages: skip Chroma XML/regexp2 completely.
-	if isMarkdownExt(ext) || ext == ".go" || fastL != langNone {
-		key := fastLangCacheKey(ext, fastL)
+
+	// Native zero-regex scanner path for all 25 built-in languages.
+	if lang != langNone {
+		key := langCacheKey(ext, lang)
 		fc, ok := h.cache[key]
 		if !ok {
 			fc = &fileCache{lines: make(map[string][]Span), states: make(map[string]LexState)}
@@ -459,26 +428,15 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 		}
 		if spans, hit := fc.lines[text]; hit {
 			out := fc.states[text]
-			if fastL == langShell && out == StateNormal {
+			if lang == langShell && out == StateNormal {
 				if spec, ok := parseShellHeredocOpener(text); ok {
 					out = h.internHeredocLocked(spec)
 				}
 			}
 			return spans, out
 		}
-		var spans []Span
-		out := StateNormal
-		switch {
-		case fastL == langC:
-			spans, out = highlightCLineState(text, h.effectivePalette(), StateNormal)
-		case fastL != langNone:
-			spans, out = highlightFastLineState(fastL, text, h.effectivePalette(), StateNormal)
-		case ext == ".go":
-			spans, out = enhanceGoLineState(text, nil, h.effectivePalette(), StateNormal)
-		case isMarkdownExt(ext):
-			spans, out = highlightMarkdownLineState(text, h.effectivePalette(), StateNormal)
-		}
-		if fastL == langShell && out == StateNormal {
+		spans, out := highlightLangLineState(lang, text, h.effectivePalette(), StateNormal)
+		if lang == langShell && out == StateNormal {
 			if spec, ok := parseShellHeredocOpener(text); ok {
 				out = h.internHeredocLocked(spec)
 			}
@@ -488,7 +446,7 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 			fc.states = make(map[string]LexState)
 		}
 		fc.lines[text] = spans
-		if out != StateNormal && fastL != langShell {
+		if out != StateNormal && lang != langShell {
 			fc.states[text] = out
 		}
 		return spans, out

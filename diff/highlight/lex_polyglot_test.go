@@ -57,8 +57,8 @@ func TestSOTAFastLexAllLanguagesAndStates(t *testing.T) {
 
 	// Multiline C++ R"(...)" state.
 	_, cSt := h.LineState("k.cpp", `const char* q = R"(SELECT *`, StateNormal)
-	if cSt != StateRawString {
-		t.Fatalf("expected C++ multiline R\"( to enter StateRawString, got %v", cSt)
+	if cSt != stateRawString {
+		t.Fatalf("expected C++ multiline R\"( to enter stateRawString, got %v", cSt)
 	}
 	cSp2, cSt2 := h.LineState("k.cpp", `FROM users)"; int y = 1;`, cSt)
 	if cSt2 != StateNormal || len(cSp2) < 2 || cSp2[0].FG != pal.String {
@@ -148,8 +148,8 @@ func TestSOTAFastLexAllLanguagesAndStates(t *testing.T) {
 	expectTok("q.sql", sqlLine, "CURRENT_TIMESTAMP", pal.Func)
 	expectTok("q.sql", sqlLine, "[dbo]", pal.Type)
 	_, sqlSt := h.LineState("q.sql", "CREATE FUNCTION f() RETURNS void AS $$", StateNormal)
-	if sqlSt != StateSQLDollarQuote {
-		t.Fatalf("expected SQL $$ opener to enter StateSQLDollarQuote, got %v", sqlSt)
+	if sqlSt != stateSQLDollarQuote {
+		t.Fatalf("expected SQL $$ opener to enter stateSQLDollarQuote, got %v", sqlSt)
 	}
 	_, sqlSt2 := h.LineState("q.sql", "$$ LANGUAGE sql;", sqlSt)
 	if sqlSt2 != StateNormal {
@@ -164,8 +164,8 @@ func TestSOTAFastLexAllLanguagesAndStates(t *testing.T) {
 		t.Fatalf("did not expect snake_case_ok italicized in Markdown, got %+v", sp)
 	}
 	_, htmlSt := h.LineState("App.vue", `<Button`, StateNormal)
-	if htmlSt != StateHTMLTag {
-		t.Fatalf("expected multiline <Button opener to enter StateHTMLTag, got %v", htmlSt)
+	if htmlSt != stateHTMLTag {
+		t.Fatalf("expected multiline <Button opener to enter stateHTMLTag, got %v", htmlSt)
 	}
 	htmlSp2, htmlSt2 := h.LineState("App.vue", `  @click="save" :disabled="busy">`, htmlSt)
 	if htmlSt2 != StateNormal || len(htmlSp2) < 3 {
@@ -188,8 +188,8 @@ func TestSOTAFastLexAllLanguagesAndStates(t *testing.T) {
 	expectTok("run.sh", `FOO="hi ${USER:-guest} $(uname -s)" printf --verbose`, "$(uname -s)", pal.Accent)
 	expectTok("run.sh", `FOO="hi ${USER:-guest} $(uname -s)" printf --verbose`, "--verbose", pal.Type)
 	_, nixSt := h.LineState("flake.nix", `script = ''`, StateNormal)
-	if nixSt != StateNixMultilineString {
-		t.Fatalf("expected Nix '' opener to enter StateNixMultilineString, got %v", nixSt)
+	if nixSt != stateNixMultilineString {
+		t.Fatalf("expected Nix '' opener to enter stateNixMultilineString, got %v", nixSt)
 	}
 	nixSp2, nixSt2 := h.LineState("flake.nix", `  echo ${pkgs.hello}''`, nixSt)
 	if nixSt2 != StateNormal || len(nixSp2) < 3 {
@@ -197,8 +197,8 @@ func TestSOTAFastLexAllLanguagesAndStates(t *testing.T) {
 	}
 	expectTok("Dockerfile", "# syntax=docker/dockerfile:1", "# syntax=", pal.Keyword)
 	_, dkSt := h.LineState("Dockerfile", `RUN apt-get update \`, StateNormal)
-	if dkSt != StateDockerCont {
-		t.Fatalf("expected Dockerfile trailing backslash to enter StateDockerCont, got %v", dkSt)
+	if dkSt != stateDockerCont {
+		t.Fatalf("expected Dockerfile trailing backslash to enter stateDockerCont, got %v", dkSt)
 	}
 	dkSp2, dkSt2 := h.LineState("Dockerfile", `  user add app`, dkSt)
 	if dkSt2 != StateNormal {
@@ -278,12 +278,12 @@ func TestRound1ReviewRegressions(t *testing.T) {
 	if sp, ok := findTok("go.Dockerfile", "FROM alpine:3.20", "FROM"); !ok || sp.FG != pal.Keyword || !sp.Bold {
 		t.Fatalf("expected go.Dockerfile FROM to highlight as Dockerfile instruction, got ok=%v sp=%+v", ok, sp)
 	}
-	// Dockerfile empty line ends StateDockerCont; comment inside continuation keeps StateDockerCont.
-	if got := h.NextLexState("Dockerfile", "", StateDockerCont); got != StateNormal {
-		t.Fatalf("expected empty line in Dockerfile to terminate StateDockerCont, got %v", got)
+	// Dockerfile empty line ends stateDockerCont; comment inside continuation keeps stateDockerCont.
+	if got := h.NextLexState("Dockerfile", "", stateDockerCont); got != StateNormal {
+		t.Fatalf("expected empty line in Dockerfile to terminate stateDockerCont, got %v", got)
 	}
-	if got := h.NextLexState("Dockerfile", "  # mid-run comment", StateDockerCont); got != StateDockerCont {
-		t.Fatalf("expected comment line inside Dockerfile continuation to preserve StateDockerCont, got %v", got)
+	if got := h.NextLexState("Dockerfile", "  # mid-run comment", stateDockerCont); got != stateDockerCont {
+		t.Fatalf("expected comment line inside Dockerfile continuation to preserve stateDockerCont, got %v", got)
 	}
 
 	// 4. O(N) bounded nested interpolation depth across JS, Swift, Ruby, HCL, Nix.
@@ -327,16 +327,16 @@ func TestRound1ReviewRegressions(t *testing.T) {
 	if got := h.NextLexState("a.cpp", `[[ /* attr comment */ nodiscard ]] int x;`, StateNormal); got != StateNormal {
 		t.Fatalf("expected [[ /* ... */ ]] to stay StateNormal, got %v", got)
 	}
-	if got := h.NextLexState("a.cpp", `[[ /* open comment ]]`, StateNormal); got != StateBlockComment {
-		t.Fatalf("expected [[ /* open comment ]] to enter StateBlockComment, got %v", got)
+	if got := h.NextLexState("a.cpp", `[[ /* open comment ]]`, StateNormal); got != stateBlockComment {
+		t.Fatalf("expected [[ /* open comment ]] to enter stateBlockComment, got %v", got)
 	}
 	if got := h.NextLexState("a.rs", `let lt = 'r; let s = "open`, StateNormal); got != StateNormal {
 		t.Fatalf("expected Rust lifetime 'r before unclosed string not to misparse, got %v", got)
 	}
-	if got := h.NextLexState("a.rs", `#[ /* open ]`, StateNormal); got != StateBlockComment {
-		t.Fatalf("expected Rust #[ /* open ] to enter StateBlockComment, got %v", got)
+	if got := h.NextLexState("a.rs", `#[ /* open ]`, StateNormal); got != stateBlockComment {
+		t.Fatalf("expected Rust #[ /* open ] to enter stateBlockComment, got %v", got)
 	}
-	if got := h.NextLexState("a.tsx", `const y = x.in / a; /* open`, StateNormal); got != StateBlockComment {
+	if got := h.NextLexState("a.tsx", `const y = x.in / a; /* open`, StateNormal); got != stateBlockComment {
 		t.Fatalf("expected JS property x.in / a not to start regex over /* open, got %v", got)
 	}
 	if sp, ok := findTok("a.tsx", `return <div sep={"}"} label="ok" />;`, "label"); !ok || sp.FG != pal.Func {
@@ -357,19 +357,19 @@ func TestRound1ReviewRegressions(t *testing.T) {
 
 	// 7. SQL, Swift, Kotlin, HTML/Svelte, CSS, HCL, TOML, YAML, JSON, Shell, Nix, Ruby, Proto, Markdown.
 	if got := h.NextLexState("q.sql", "SELECT [col/*name] FROM t", StateNormal); got != StateNormal {
-		t.Fatalf("expected SQL bracketed [col/*name] not to enter StateBlockComment, got %v", got)
+		t.Fatalf("expected SQL bracketed [col/*name] not to enter stateBlockComment, got %v", got)
 	}
-	if got := h.NextLexState("a.swift", `let s = "hi \("/*not*/")" /* open`, StateNormal); got != StateBlockComment {
+	if got := h.NextLexState("a.swift", `let s = "hi \("/*not*/")" /* open`, StateNormal); got != stateBlockComment {
 		t.Fatalf("expected Swift string inside \\(...) not to eat /* open, got %v", got)
 	}
-	if got := h.NextLexState("a.kt", "/* outer /* nested */ still open", StateNormal); got != StateBlockComment {
-		t.Fatalf("expected Kotlin nested /* /* */ to remain in StateBlockComment, got %v", got)
+	if got := h.NextLexState("a.kt", "/* outer /* nested */ still open", StateNormal); got != stateBlockComment {
+		t.Fatalf("expected Kotlin nested /* /* */ to remain in stateBlockComment, got %v", got)
 	}
 	if sp, ok := findTok("a.kt", "fun User.toSlug(): String = name", "toSlug"); !ok || sp.FG != pal.Func {
 		t.Fatalf("expected Kotlin extension function receiver fun User.toSlug() highlighted as Func, got ok=%v sp=%+v", ok, sp)
 	}
 	if got := h.NextLexState("a.svelte", "{#if count > 0}", StateNormal); got != StateNormal {
-		t.Fatalf("expected Svelte {#if ...} not to enter StateHTMLTag, got %v", got)
+		t.Fatalf("expected Svelte {#if ...} not to enter stateHTMLTag, got %v", got)
 	}
 	if sp, ok := findTok("a.css", `.a { color: red; } .b:hover { display: flex; }`, ".b"); !ok || sp.FG != pal.Type {
 		t.Fatalf("expected second CSS rule selector .b on same line highlighted as Type, got ok=%v sp=%+v", ok, sp)
@@ -377,7 +377,7 @@ func TestRound1ReviewRegressions(t *testing.T) {
 	if sp, ok := findTok("a.css", `.a { content: "{"; } .b { color: blue; }`, "color"); !ok || sp.FG != pal.Type {
 		t.Fatalf("expected CSS brace inside string literal not to corrupt rule state, got ok=%v sp=%+v", ok, sp)
 	}
-	if got := h.NextLexState("a.css", `a { background: url(https://cdn.example.com/a.png); } /* open`, StateNormal); got != StateBlockComment {
+	if got := h.NextLexState("a.css", `a { background: url(https://cdn.example.com/a.png); } /* open`, StateNormal); got != stateBlockComment {
 		t.Fatalf("expected CSS url(https://...) not to swallow trailing /* open as // comment, got %v", got)
 	}
 	if sp, ok := findTok("a.json", "  [8080, 8443]", "8080"); !ok || sp.FG != pal.Number {
@@ -454,8 +454,8 @@ func TestRound2ReviewRegressions(t *testing.T) {
 	}
 
 	// 1. Python '@' before string prefixes (`a @r"""`, `a @f"{"#"}" """`) and `match (x, y):`.
-	assertStateEq("train.py", `a @r"""`, StateNormal, StatePyRawTripleDouble)
-	assertStateEq("train.py", `a @f"{"#"}" """`, StateNormal, StatePyTripleDouble)
+	assertStateEq("train.py", `a @r"""`, StateNormal, statePyRawTripleDouble)
+	assertStateEq("train.py", `a @f"{"#"}" """`, StateNormal, stateTripleDouble)
 	if sp, ok := findTok("train.py", "match (x, y):", "match"); !ok || sp.FG != pal.Keyword {
 		t.Fatalf("expected Python 'match (x, y):' soft keyword highlighted, got ok=%v sp=%+v", ok, sp)
 	}
@@ -464,8 +464,8 @@ func TestRound2ReviewRegressions(t *testing.T) {
 	}
 
 	// 2. C++ [[...]] attributes containing C++11 raw strings or C++14 digit separators.
-	assertStateEq("engine.cpp", `[[deprecated(R"(" )]]`, StateNormal, StateRawString)
-	assertStateEq("engine.cpp", `[[my_attr(1'000) /* ' )]]`, StateNormal, StateBlockComment)
+	assertStateEq("engine.cpp", `[[deprecated(R"(" )]]`, StateNormal, stateRawString)
+	assertStateEq("engine.cpp", `[[my_attr(1'000) /* ' )]]`, StateNormal, stateBlockComment)
 
 	// 3. Chroma fallback CRLF byte-length preservation & "bw" bold/italic retention.
 	crlfLua := "x = 1\r\ny = \"é\""
@@ -482,7 +482,7 @@ func TestRound2ReviewRegressions(t *testing.T) {
 
 	// 4. Go mid-line block-comment close before raw string & field selector.
 	goCloseLine := "note */ s := `hello` + cfg.Host"
-	goCloseSpans, _ := h.LineState("main.go", goCloseLine, StateBlockComment)
+	goCloseSpans, _ := h.LineState("main.go", goCloseLine, stateBlockComment)
 	foundRawStr, foundHostSel := false, false
 	for _, sp := range goCloseSpans {
 		tok := goCloseLine[sp.Start:sp.End]
@@ -499,16 +499,16 @@ func TestRound2ReviewRegressions(t *testing.T) {
 
 	// 5. CSS url(...) LineState == NextLexState equivalence across prefixed tokens, units, and selectors.
 	assertStateEq("t.css", "$url(http://a); /*", StateNormal, StateNormal)
-	assertStateEq("t.css", ".url(http://a) {} /*", StateNormal, StateBlockComment)
-	assertStateEq("t.css", "a { x: #aurl(http://a) /*", StateNormal, StateBlockComment)
+	assertStateEq("t.css", ".url(http://a) {} /*", StateNormal, stateBlockComment)
+	assertStateEq("t.css", "a { x: #aurl(http://a) /*", StateNormal, stateBlockComment)
 	assertStateEq("t.css", "url(a'b) '){}'/*", StateNormal, StateNormal)
 
 	// 6. Kotlin & Swift multiline nested /* /* */ */ block comments with depth payload.
-	depth2 := LexState(uint16(StateBlockComment) | (1 << 8))
+	depth2 := stateBlockComment | (1 << 8)
 	assertStateEq("R.kt", "/* outer /* inner", StateNormal, depth2)
 	assertStateEq("R.kt", "still inside", depth2, depth2)
-	assertStateEq("R.kt", "inner */ still outer", depth2, StateBlockComment)
-	assertStateEq("R.kt", "outer */ val x = 1", StateBlockComment, StateNormal)
+	assertStateEq("R.kt", "inner */ still outer", depth2, stateBlockComment)
+	assertStateEq("R.kt", "outer */ val x = 1", stateBlockComment, StateNormal)
 	assertStateEq("V.swift", "/* outer /* inner", StateNormal, depth2)
 	assertStateEq("V.swift", "inner */ outer */ let x = 1", depth2, StateNormal)
 
@@ -516,7 +516,7 @@ func TestRound2ReviewRegressions(t *testing.T) {
 	assertStateEq("flake.nix", `x = "hello ${"/*"}"`, StateNormal, StateNormal)
 	assertStateEq("flake.nix", `x = ''script ${"''"} tail''`, StateNormal, StateNormal)
 	assertStateEq("R.kt", `val s = "outer ${"inner ${"}"}"} /* open"`, StateNormal, StateNormal)
-	assertStateEq("V.swift", `let s = "val = \(#")"#)" /* open`, StateNormal, StateBlockComment)
+	assertStateEq("V.swift", `let s = "val = \(#")"#)" /* open`, StateNormal, stateBlockComment)
 	if sp, ok := findTok("job.rb", `msg = "outer #{ "inner #{"}"}" } tail" + 1`, "1"); !ok || sp.FG != pal.Number {
 		t.Fatalf("expected Ruby nested #{...} string to close cleanly before '+ 1', got ok=%v sp=%+v", ok, sp)
 	}
@@ -608,8 +608,8 @@ func TestPolyglotMarkdownFencesAndHTMLScriptStyle(t *testing.T) {
 
 	// 1. Raw Markdown fenced code block (```golang) with nested Go multiline block comment.
 	_, mdSt := step("README.md", "```golang", StateNormal)
-	if mdSt.base() != StateMarkdownFence {
-		t.Fatalf("expected ```golang to enter StateMarkdownFence, got %v", mdSt)
+	if mdSt.base() != stateMarkdownFence {
+		t.Fatalf("expected ```golang to enter stateMarkdownFence, got %v", mdSt)
 	}
 	ln1 := "func Add(a, b int) int { /* multi"
 	sp1, mdSt := step("README.md", ln1, mdSt)
@@ -629,7 +629,7 @@ func TestPolyglotMarkdownFencesAndHTMLScriptStyle(t *testing.T) {
 	// 4-backtick outer fence ignores 3-backtick inner line; tilde ~~~sql tracks $$...$$; ```dockerfile clears continuation on blank line.
 	_, st4 := step("README.md", "````rust", StateNormal)
 	_, st4 = step("README.md", "```", st4)
-	if st4.base() != StateMarkdownFence {
+	if st4.base() != stateMarkdownFence {
 		t.Fatalf("expected 3-backtick line not to close 4-backtick fence, got %v", st4)
 	}
 	_, st4 = step("README.md", "`````", st4)
@@ -654,12 +654,12 @@ func TestPolyglotMarkdownFencesAndHTMLScriptStyle(t *testing.T) {
 		t.Fatalf("expected self-closing <script ... /> to stay StateNormal, got %v", selfSt)
 	}
 	_, vSt := step("App.vue", `<script`, StateNormal)
-	if vSt != StateHTMLScriptTag {
-		t.Fatalf("expected multiline <script opener to enter StateHTMLScriptTag, got %v", vSt)
+	if vSt != stateHTMLScriptTag {
+		t.Fatalf("expected multiline <script opener to enter stateHTMLScriptTag, got %v", vSt)
 	}
 	_, vSt = step("App.vue", `  setup lang="ts">`, vSt)
-	if vSt.base() != StateHTMLScript {
-		t.Fatalf("expected <script ...> close to enter StateHTMLScript, got %v", vSt)
+	if vSt.base() != stateHTMLScript {
+		t.Fatalf("expected <script ...> close to enter stateHTMLScript, got %v", vSt)
 	}
 	tsBody := "const msg = `hello ${user.name}`; /* open"
 	tsSp, vSt := step("App.vue", tsBody, vSt)
@@ -677,8 +677,8 @@ func TestPolyglotMarkdownFencesAndHTMLScriptStyle(t *testing.T) {
 	}
 
 	_, sSt := step("App.vue", `<style lang="scss">`, StateNormal)
-	if sSt.base() != StateHTMLStyle {
-		t.Fatalf("expected <style> to enter StateHTMLStyle, got %v", sSt)
+	if sSt.base() != stateHTMLStyle {
+		t.Fatalf("expected <style> to enter stateHTMLStyle, got %v", sSt)
 	}
 	cssLn := `.card:hover { color: #7aa2f7; /* multi`
 	cssSp, sSt := step("App.vue", cssLn, sSt)

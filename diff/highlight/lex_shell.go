@@ -3,11 +3,37 @@ package highlight
 import (
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/gdamore/tcell/v2"
 )
 
 const (
 	maxHeredocSpecs    = 256
 	maxHeredocDelimLen = 64
+)
+
+var (
+	shKeywords = map[string]bool{
+		"case": true, "do": true, "done": true, "elif": true, "else": true,
+		"esac": true, "export": true, "false": true, "fi": true, "for": true,
+		"function": true, "if": true, "in": true, "local": true, "readonly": true,
+		"return": true, "select": true, "set": true, "then": true, "true": true,
+		"unset": true, "until": true, "while": true,
+	}
+
+	shBuiltins = map[string]bool{
+		"alias": true, "bg": true, "bind": true, "builtin": true, "caller": true,
+		"cd": true, "command": true, "compgen": true, "complete": true, "declare": true,
+		"dirs": true, "disown": true, "echo": true, "enable": true, "eval": true,
+		"exec": true, "exit": true, "fg": true, "getopts": true, "hash": true,
+		"help": true, "history": true, "jobs": true, "kill": true, "let": true,
+		"logout": true, "mapfile": true, "popd": true, "printf": true, "pushd": true,
+		"pwd": true, "read": true, "readarray": true, "shift": true, "shopt": true,
+		"source": true, "suspend": true, "test": true, "times": true, "trap": true,
+		"type": true, "typeset": true, "ulimit": true, "umask": true, "unalias": true,
+		"wait": true,
+	}
 )
 
 type shellHeredocSpec struct {
@@ -16,24 +42,326 @@ type shellHeredocSpec struct {
 	embedFile string // synthetic filename (e.g. "heredoc.c"), or "" for plain string coloring
 }
 
-func (s LexState) base() LexState {
-	return s & 0xff
+func highlightShellLine(text string, pal Palette) []Span {
+	n := len(text)
+	if n == 0 {
+		return nil
+	}
+	if strings.HasPrefix(text, "#!") {
+		return appendSpan(nil, n, Span{Start: 0, End: n, FG: pal.Comment, Bold: true, Italic: pal.commentItalic()})
+	}
+	var spans []Span
+	escFG := pal.Warning
+	if escFG == tcell.ColorDefault || escFG == pal.String {
+		escFG = pal.Type
+	}
+	canHighlightEsc := escFG != tcell.ColorDefault && escFG != pal.String
+
+	for i := 0; i < n; {
+		ch := text[i]
+		if ch == ' ' || ch == '\t' {
+			i++
+			continue
+		}
+		// Unquoted backslash escape (e.g. `\"`, `\'`, `\$HOME`, `\;`).
+		if ch == '\\' {
+			if i+1 >= n {
+				spans = appendSpan(spans, n, Span{Start: i, End: n, FG: pal.Muted})
+				break
+			}
+			_, w := utf8.DecodeRuneInString(text[i+1:])
+			spans = appendSpan(spans, n, Span{Start: i, End: i + 1 + w, FG: escFG})
+			i += 1 + w
+			continue
+		}
+		if ch == '#' && (i == 0 || text[i-1] == ' ' || text[i-1] == '\t' || text[i-1] == ';' || text[i-1] == '|' || text[i-1] == '&' || text[i-1] == '(') {
+			spans = appendSpan(spans, n, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
+			break
+		}
+		// ANSI-C string $'...\n...'
+		if ch == '$' && i+1 < n && text[i+1] == '\'' {
+			segStart := i
+			j := i + 2
+			for j < n {
+				if text[j] == '\'' {
+					j++
+					break
+				}
+				if text[j] == '\\' {
+					escEnd := scanGoStringEscape(text, j)
+					if canHighlightEsc {
+						if j > segStart {
+							spans = appendSpan(spans, n, Span{Start: segStart, End: j, FG: pal.String})
+						}
+						spans = appendSpan(spans, n, Span{Start: j, End: escEnd, FG: escFG})
+						segStart = escEnd
+					}
+					j = escEnd
+					continue
+				}
+				j++
+			}
+			if j > segStart {
+				spans = appendSpan(spans, n, Span{Start: segStart, End: j, FG: pal.String})
+			}
+			i = j
+			continue
+		}
+		if ch == '\'' {
+			j := i + 1
+			for j < n && text[j] != '\'' {
+				j++
+			}
+			if j < n {
+				j++
+			}
+			spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.String})
+			i = j
+			continue
+		}
+		if ch == '"' {
+			var end int
+			spans, end = appendShellDoubleString(spans, text, i, pal)
+			i = end
+			continue
+		}
+		if ch == '`' {
+			j := i + 1
+			for j < n && text[j] != '`' {
+				if text[j] == '\\' && j+1 < n {
+					j++
+				}
+				j++
+			}
+			if j < n {
+				j++
+			}
+			spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Accent})
+			i = j
+			continue
+		}
+		if ch == '$' && i+1 < n {
+			if end := scanShellDollarExpansion(text, i); end > i {
+				spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.Accent})
+				i = end
+				continue
+			}
+		}
+		if ch == '-' && i+1 < n && (isFastIdentStart(text[i+1]) || (text[i+1] == '-' && i+2 < n && isFastIdentStart(text[i+2]))) &&
+			(i == 0 || text[i-1] == ' ' || text[i-1] == '\t' || text[i-1] == '(' || text[i-1] == '[') {
+			j := i + 2
+			for j < n && (isFastIdentPart(text[j]) || text[j] == '-') {
+				j++
+			}
+			spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Type})
+			i = j
+			continue
+		}
+		if ch >= '0' && ch <= '9' && (i == 0 || !isFastIdentPart(text[i-1])) {
+			j := i + 1
+			for j < n && (text[j] >= '0' && text[j] <= '9') {
+				j++
+			}
+			if j == n || (!isFastIdentPart(text[j]) && text[j] != '.') {
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
+				i = j
+				continue
+			}
+		}
+		if isFastIdentStart(ch) && (i == 0 || (text[i-1] != '/' && text[i-1] != '.' && text[i-1] != '-' && text[i-1] != '=')) {
+			j := i + 1
+			for j < n && isFastIdentPart(text[j]) {
+				j++
+			}
+			word := text[i:j]
+			if j < n && (text[j] == '=' || (text[j] == '+' && j+1 < n && text[j+1] == '=')) {
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Func})
+				i = j
+				continue
+			}
+			k := j
+			for k < n && (text[k] == ' ' || text[k] == '\t') {
+				k++
+			}
+			if k+1 < n && text[k] == '(' && text[k+1] == ')' {
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Func})
+				i = j
+				continue
+			}
+			delimAfter := j == n || text[j] == ' ' || text[j] == '\t' || text[j] == ';' || text[j] == ')' || text[j] == '|' || text[j] == '&'
+			if delimAfter && shKeywords[word] {
+				fg := pal.Keyword
+				if word == "true" || word == "false" {
+					fg = pal.Number
+				}
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: fg})
+			} else if delimAfter && shBuiltins[word] {
+				fg := escFG
+				if fg == tcell.ColorDefault {
+					fg = pal.Func
+				}
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: fg})
+			}
+			i = j
+			continue
+		}
+		i++
+	}
+	return spans
 }
 
+func scanShellDollarExpansion(text string, i int) int {
+	return scanShellDollarExpansionDepth(text, i, 0)
+}
+
+func scanShellDollarExpansionDepth(text string, i, depth int) int {
+	n := len(text)
+	if i+1 >= n || text[i] != '$' || depth > 24 {
+		return i
+	}
+	c := text[i+1]
+	if c == '{' || c == '(' {
+		openCh := c
+		closeCh := byte('}')
+		if c == '(' {
+			closeCh = ')'
+		}
+		j := i + 2
+		d := 1
+		for j < n && d > 0 {
+			b := text[j]
+			if b == '\\' && j+1 < n {
+				j += 2
+				continue
+			}
+			if b == '$' && j+1 < n && (text[j+1] == '{' || text[j+1] == '(') {
+				if endExp := scanShellDollarExpansionDepth(text, j, depth+1); endExp > j {
+					j = endExp
+					continue
+				}
+			}
+			if b == '\'' {
+				j++
+				for j < n && text[j] != '\'' {
+					j++
+				}
+				if j < n {
+					j++
+				}
+				continue
+			}
+			if b == '"' {
+				j++
+				for j < n && text[j] != '"' {
+					if text[j] == '\\' && j+1 < n {
+						j += 2
+						continue
+					}
+					if text[j] == '$' && j+1 < n && (text[j+1] == '{' || text[j+1] == '(') {
+						if endExp := scanShellDollarExpansionDepth(text, j, depth+1); endExp > j {
+							j = endExp
+							continue
+						}
+					}
+					j++
+				}
+				if j < n {
+					j++
+				}
+				continue
+			}
+			if b == openCh {
+				d++
+			} else if b == closeCh {
+				d--
+			}
+			j++
+		}
+		return j
+	}
+	if isFastIdentStart(c) {
+		j := i + 2
+		for j < n && isFastIdentPart(text[j]) {
+			j++
+		}
+		return j
+	}
+	if (c >= '0' && c <= '9') || c == '@' || c == '*' || c == '#' || c == '?' || c == '-' || c == '$' || c == '!' {
+		return i + 2
+	}
+	return i
+}
+
+func appendShellDoubleString(spans []Span, text string, start int, pal Palette) ([]Span, int) {
+	n := len(text)
+	escFG := pal.Warning
+	if escFG == tcell.ColorDefault || escFG == pal.String {
+		escFG = pal.Type
+	}
+	canHighlightEsc := escFG != tcell.ColorDefault && escFG != pal.String
+	segStart := start
+	j := start + 1
+	for j < n {
+		c := text[j]
+		if c == '"' {
+			j++
+			break
+		}
+		if c == '\\' && j+1 < n {
+			b := text[j+1]
+			if b == '$' || b == '`' || b == '"' || b == '\\' {
+				if canHighlightEsc {
+					if j > segStart {
+						spans = appendSpan(spans, n, Span{Start: segStart, End: j, FG: pal.String})
+					}
+					spans = appendSpan(spans, n, Span{Start: j, End: j + 2, FG: escFG})
+					segStart = j + 2
+				}
+				j += 2
+				continue
+			}
+			_, w := utf8.DecodeRuneInString(text[j+1:])
+			j += 1 + w
+			continue
+		}
+		if c == '$' {
+			if endExp := scanShellDollarExpansion(text, j); endExp > j {
+				if j > segStart {
+					spans = appendSpan(spans, n, Span{Start: segStart, End: j, FG: pal.String})
+				}
+				spans = appendSpan(spans, n, Span{Start: j, End: endExp, FG: pal.Accent})
+				j = endExp
+				segStart = j
+				continue
+			}
+		}
+		j++
+	}
+	if j > n {
+		j = n
+	}
+	if j > segStart {
+		spans = appendSpan(spans, n, Span{Start: segStart, End: j, FG: pal.String})
+	}
+	return spans, j
+}
+
+// ---------------- Shell Heredocs ----------------
+
 func packHeredocState(id uint32, stripTabs bool) LexState {
-	base := StateShellHeredoc
+	base := stateShellHeredoc
 	if stripTabs {
-		base = StateShellHeredocDash
+		base = stateShellHeredocDash
 	}
 	return base | LexState(id<<8)
 }
 
 func unpackHeredocID(s LexState) (id uint32, stripTabs bool, ok bool) {
 	b := s.base()
-	if b != StateShellHeredoc && b != StateShellHeredocDash {
+	if b != stateShellHeredoc && b != stateShellHeredocDash {
 		return 0, false, false
 	}
-	return uint32(s >> 8), b == StateShellHeredocDash, true
+	return uint32(s >> 8), b == stateShellHeredocDash, true
 }
 
 func (h *Highlighter) internHeredocLocked(spec shellHeredocSpec) LexState {
@@ -430,17 +758,13 @@ func (h *Highlighter) highlightShellHeredocLineLocked(text string, in LexState) 
 
 func (h *Highlighter) lineStateEmbeddedLocked(embedFile, text string) ([]Span, LexState) {
 	ext := fastExtLower(embedFile)
-	fastL := detectFastLangPath(embedFile, ext)
+	lang := detectLangPath(embedFile, ext)
 	pal := h.effectivePalette()
 	switch {
-	case ext == ".go":
-		return enhanceGoLineState(text, nil, pal, StateNormal)
-	case isMarkdownExt(ext):
+	case lang == langMarkdown:
 		return highlightMarkdownLine(text, pal), StateNormal
-	case fastL == langC:
-		return highlightCLineState(text, pal, StateNormal)
-	case fastL != langNone:
-		return highlightFastLineState(fastL, text, pal, StateNormal)
+	case lang != langNone:
+		return highlightLangLineState(lang, text, pal, StateNormal)
 	default:
 		return h.chromaLineStateLocked(embedFile, ext, text, ext == ".ex" || ext == ".exs")
 	}

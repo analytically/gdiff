@@ -134,7 +134,7 @@ func isAsmIdentByte(b byte) bool {
 		(b >= '0' && b <= '9') || b == '_' || b == '.' || b == '$'
 }
 
-// isPlan9SymRune checks for Plan 9 middle-dot '·' (\xc2\xb7) or division slash '∕' (\xe2\x88\x95).
+// plan9SymPrefixLen checks for Plan 9 middle-dot '·' (\xc2\xb7) or division slash '∕' (\xe2\x88\x95).
 func plan9SymPrefixLen(s string) int {
 	if strings.HasPrefix(s, "·") {
 		return len("·")
@@ -196,10 +196,10 @@ func highlightAsmLine(text string, pal Palette) []Span {
 func nextAsmLexState(text string, in LexState) LexState {
 	n := len(text)
 	i := 0
-	if in == StateBlockComment {
+	if in == stateBlockComment {
 		idx := strings.Index(text, "*/")
 		if idx < 0 {
-			return StateBlockComment
+			return stateBlockComment
 		}
 		i = idx + 2
 	}
@@ -260,7 +260,7 @@ func nextAsmLexState(text string, in LexState) LexState {
 				i = j + 2
 				continue
 			}
-			return StateBlockComment
+			return stateBlockComment
 		}
 		if ch == '"' || ch == '\'' {
 			q := ch
@@ -291,11 +291,11 @@ func highlightAsmLineState(text string, pal Palette, in LexState) ([]Span, LexSt
 	var spans []Span
 	i := 0
 	out := StateNormal
-	if in == StateBlockComment {
+	if in == stateBlockComment {
 		var open bool
 		spans, i, open = consumeBlockCommentPrefix(text, pal)
 		if open {
-			return spans, StateBlockComment
+			return spans, stateBlockComment
 		}
 	}
 	for i < n && (text[i] == ' ' || text[i] == '\t') {
@@ -379,7 +379,7 @@ func highlightAsmLineState(text string, pal Palette, in LexState) ([]Span, LexSt
 			if j+1 < n {
 				end = j + 2
 			} else {
-				out = StateBlockComment
+				out = stateBlockComment
 			}
 			spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
 			i = end

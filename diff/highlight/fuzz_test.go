@@ -114,10 +114,11 @@ func FuzzHighlightLineState(f *testing.F) {
 	rustRaw1 := rustRawStateForHashes(1)
 	rustRaw2 := rustRawStateForHashes(2)
 	rustRaw3 := rustRawStateForHashes(3)
-	mdGoFence := packMarkdownFenceState(false, 3, resolveMarkdownFenceLangID("go"), StateNormal)
-	mdDockerContFence := packMarkdownFenceState(true, 3, resolveMarkdownFenceLangID("dockerfile"), StateDockerCont)
-	htmlScriptComment := packHTMLSubState(StateHTMLScript, StateBlockComment)
-	htmlStyleComment := packHTMLSubState(StateHTMLStyle, StateBlockComment)
+	mdGoFence := packMarkdownFenceState(false, 3, resolveMarkdownFenceLang("go"), StateNormal)
+	mdDockerContFence := packMarkdownFenceState(true, 3, resolveMarkdownFenceLang("dockerfile"), stateDockerCont)
+	htmlScriptComment := packHTMLSubState(stateHTMLScript, stateBlockComment)
+	htmlStyleComment := packHTMLSubState(stateHTMLStyle, stateBlockComment)
+	nestedBlockDepth2 := stateBlockComment | (1 << 8)
 
 	validInitState := func(file string, st LexState) bool {
 		if st == StateNormal {
@@ -125,44 +126,46 @@ func FuzzHighlightLineState(f *testing.F) {
 		}
 		switch file {
 		case "main.go", "kernel.cl", "engine.cpp", "app.tsx":
-			return st == StateBlockComment || st == StateRawString
+			return st == stateBlockComment || st == stateRawString
 		case "README.md":
 			return st == mdGoFence || st == mdDockerContFence
 		case "lib.rs":
-			return st == StateBlockComment || st == StateRawString || st == rustRaw1 || st == rustRaw2 || st == rustRaw3
+			return st == stateBlockComment || st == stateRawString || st == rustRaw1 || st == rustRaw2 || st == rustRaw3
 		case "train.py":
-			return st == StatePyTripleDouble || st == StatePyTripleSingle || st == StatePyRawTripleDouble || st == StatePyRawTripleSingle
+			return st == stateTripleDouble || st == stateTripleSingle || st == statePyRawTripleDouble || st == statePyRawTripleSingle
 		case "q.sql":
-			return st == StateBlockComment || st == StateSQLDollarQuote
+			return st == stateBlockComment || st == stateSQLDollarQuote
 		case "S.java":
-			return st == StateBlockComment || st == StatePyTripleDouble
+			return st == stateBlockComment || st == stateTripleDouble
 		case "V.swift":
-			return st == StateBlockComment || st == StatePyTripleDouble || LexState(uint16(StateBlockComment)|(1<<8)) == st
+			return st == stateBlockComment || st == stateTripleDouble || st == nestedBlockDepth2
 		case "R.kt":
-			return st == StateBlockComment || st == StatePyRawTripleDouble || LexState(uint16(StateBlockComment)|(1<<8)) == st
+			return st == stateBlockComment || st == stateLiteralTripleDouble || st == nestedBlockDepth2
 		case "i.html", "App.vue":
-			return st == StateHTMLComment || st == StateHTMLTag || st == StateHTMLScriptTag || st == StateHTMLStyleTag ||
-				st == StateHTMLScript || st == htmlScriptComment || st == StateHTMLStyle || st == htmlStyleComment
+			return st == stateHTMLComment || st == stateHTMLTag || st == stateHTMLScriptTag || st == stateHTMLStyleTag ||
+				st == stateHTMLScript || st == htmlScriptComment || st == stateHTMLStyle || st == htmlStyleComment
 		case "cfg.toml":
-			return st == StatePyTripleDouble || st == StatePyTripleSingle
+			return st == stateTripleDouble || st == stateLiteralTripleSingle
 		case "flake.nix":
-			return st == StateBlockComment || st == StateNixMultilineString
+			return st == stateBlockComment || st == stateNixMultilineString
 		case "Dockerfile":
-			return st == StateDockerCont
+			return st == stateDockerCont
 		default:
-			return st == StateBlockComment
+			return st == stateBlockComment
 		}
 	}
 
 	allStates := []LexState{
-		StateNormal, StateBlockComment, StateRawString,
-		StatePyTripleDouble, StatePyTripleSingle, StatePyRawTripleDouble, StatePyRawTripleSingle,
-		StateHTMLComment, StateHTMLTag, StateHTMLScriptTag, StateHTMLStyleTag,
-		StateHTMLScript, htmlScriptComment, StateHTMLStyle, htmlStyleComment,
+		StateNormal, stateBlockComment, stateRawString,
+		stateTripleDouble, stateTripleSingle,
+		statePyRawTripleDouble, statePyRawTripleSingle,
+		stateLiteralTripleDouble, stateLiteralTripleSingle,
+		stateHTMLComment, stateHTMLTag, stateHTMLScriptTag, stateHTMLStyleTag,
+		stateHTMLScript, htmlScriptComment, stateHTMLStyle, htmlStyleComment,
 		mdGoFence, mdDockerContFence,
 		rustRaw1, rustRaw2, rustRaw3,
-		StateSQLDollarQuote, StateNixMultilineString, StateDockerCont,
-		LexState(uint16(StateBlockComment) | (1 << 8)),
+		stateSQLDollarQuote, stateNixMultilineString, stateDockerCont,
+		nestedBlockDepth2,
 	}
 
 	f.Fuzz(func(t *testing.T, body string) {

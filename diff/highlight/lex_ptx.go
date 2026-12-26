@@ -78,10 +78,10 @@ func highlightPTXLine(text string, pal Palette) []Span {
 func nextPTXLexState(text string, in LexState) LexState {
 	n := len(text)
 	i := 0
-	if in == StateBlockComment {
+	if in == stateBlockComment {
 		idx := strings.Index(text, "*/")
 		if idx < 0 {
-			return StateBlockComment
+			return stateBlockComment
 		}
 		i = idx + 2
 	}
@@ -99,7 +99,7 @@ func nextPTXLexState(text string, in LexState) LexState {
 				i = j + 2
 				continue
 			}
-			return StateBlockComment
+			return stateBlockComment
 		}
 		if ch == '"' {
 			i++
@@ -133,11 +133,11 @@ func highlightPTXLineState(text string, pal Palette, in LexState) ([]Span, LexSt
 	var spans []Span
 	i := 0
 	out := StateNormal
-	if in == StateBlockComment {
+	if in == stateBlockComment {
 		var open bool
 		spans, i, open = consumeBlockCommentPrefix(text, pal)
 		if open {
-			return spans, StateBlockComment
+			return spans, stateBlockComment
 		}
 	}
 	expectMnemonic := true
@@ -176,7 +176,7 @@ func highlightPTXLineState(text string, pal Palette, in LexState) ([]Span, LexSt
 			if j+1 < n {
 				end = j + 2
 			} else {
-				out = StateBlockComment
+				out = stateBlockComment
 			}
 			spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
 			i = end

@@ -40,6 +40,18 @@ var asciiClassLUT = func() [256]uint8 {
 	return t
 }()
 
+func isFastIdentStart(b byte) bool {
+	return asciiClassLUT[b]&ccIdentStart != 0
+}
+
+func isFastIdentPart(b byte) bool {
+	return asciiClassLUT[b]&ccIdentPart != 0
+}
+
+func isHexDigit(b byte) bool {
+	return asciiClassLUT[b]&ccHex != 0
+}
+
 func shiftSpansFrom(spans []Span, mark, offset int) {
 	for i := mark; i < len(spans); i++ {
 		spans[i].Start += offset
@@ -72,6 +84,46 @@ func appendSpan(spans []Span, lineLen int, sp Span) []Span {
 		spans = make([]Span, 0, capHint)
 	}
 	return append(spans, sp)
+}
+
+func consumeBlockCommentPrefix(text string, pal Palette) (spans []Span, nextIdx int, stillOpen bool) {
+	n := len(text)
+	j := 0
+	for j+1 < n && (text[j] != '*' || text[j+1] != '/') {
+		j++
+	}
+	if j+1 >= n {
+		return appendSpan(nil, n, Span{Start: 0, End: n, FG: pal.Comment, Italic: pal.commentItalic()}), n, true
+	}
+	end := j + 2
+	return appendSpan(nil, n, Span{Start: 0, End: end, FG: pal.Comment, Italic: pal.commentItalic()}), end, false
+}
+
+func scanPyTripleQuote(text string, start int, quote byte) (end int, closed bool) {
+	n := len(text)
+	for j := start; j < n; j++ {
+		if text[j] == '\\' && j+1 < n {
+			j++
+			continue
+		}
+		if j+2 < n && text[j] == quote && text[j+1] == quote && text[j+2] == quote {
+			return j + 3, true
+		}
+	}
+	return n, false
+}
+
+func scanTripleQuote(text string, start int, quote byte, raw bool) (end int, closed bool) {
+	if !raw {
+		return scanPyTripleQuote(text, start, quote)
+	}
+	n := len(text)
+	for j := start; j+2 < n; j++ {
+		if text[j] == quote && text[j+1] == quote && text[j+2] == quote {
+			return j + 3, true
+		}
+	}
+	return n, false
 }
 
 // fastExtLower returns the lowercased extension of path (including leading '.')

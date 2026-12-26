@@ -20,31 +20,14 @@ func BenchmarkLexersCold(b *testing.B) {
 		{"TS", "view.ts", `export const formatRow = (row: RowItem, idx: number): string => row.label || "default"; // fallback`},
 		{"ASM", "gates_amd64.s", `	VBROADCASTSS rnnClampHi<>(SB), Y15 // broadcast clamp`},
 		{"PTX", "kernel.ptx", `	@!%p6 selp.f32	%f1, 0fBF800000, 0f3F800000, %p6;`},
-		{"Markdown", "README.md", "## Highlighting [gdiff](https://github.com/analytically/gdiff) with `fast_lex.go`"},
+		{"Markdown", "README.md", "## Highlighting [gdiff](https://github.com/analytically/gdiff) with `lang.go`"},
 	}
 	for _, tc := range cases {
 		b.Run(tc.name, func(b *testing.B) {
-			ext := tc.file[len(tc.file)-4:]
-			if ext == ".tsx" || ext == ".cpp" {
-				ext = ext[1:]
-			}
+			lang := detectLangPath(tc.file, fastExtLower(tc.file))
 			b.ReportAllocs()
 			for b.Loop() {
-				switch tc.name {
-				case "Go":
-					benchSink = enhanceGoLine(tc.line, nil, pal)
-				case "Markdown":
-					benchSink = highlightMarkdownLine(tc.line, pal)
-				default:
-					e := ""
-					for i := len(tc.file) - 1; i >= 0; i-- {
-						if tc.file[i] == '.' {
-							e = tc.file[i:]
-							break
-						}
-					}
-					benchSink = highlightFastLine(detectFastLang(e), tc.line, pal)
-				}
+				benchSink = highlightLangLine(lang, tc.line, pal)
 			}
 		})
 	}
@@ -123,13 +106,13 @@ func BenchmarkChromaFallbackCold(b *testing.B) {
 	}
 }
 
-var all23FastLexBenchCases = []struct {
+var all25FastLexBenchCases = []struct {
 	name string
 	file string
 	line string
 }{
 	{"Go", "app.go", `	func Map[T ~int](ctx context.Context, s []T) ([]T, error) { return fmt.Errorf("n=%d\n: %w", len(s), nil) }`},
-	{"Markdown", "README.md", "### Highlighting **bold**, ~~old~~, `fast_lex.go`, and [gdiff](https://github.com/analytically/gdiff)"},
+	{"Markdown", "README.md", "### Highlighting **bold**, ~~old~~, `lang.go`, and [gdiff](https://github.com/analytically/gdiff)"},
 	{"C_CUDA", "kernel.cu", `	[[nodiscard]] __global__ void gemm(const __nv_fp8_e4m3* __restrict__ A, float* C, int N) { if (threadIdx.x < N) C[0] = 1.5e-3f; }`},
 	{"Rust", "lib.rs", `#[inline] pub fn parse<'a>(input: &'a str, count: usize) -> Option<Result<String, Error>> { println!("n={count}"); None }`},
 	{"TSX", "view.tsx", "export const Row = ({ item }: Props): JSX.Element => <div className={`row-${item.id}`} onClick={save}>{/ok/gi.test(item.name)}</div>;"},
@@ -157,21 +140,12 @@ var all23FastLexBenchCases = []struct {
 
 func BenchmarkAll25FastLexDirect(b *testing.B) {
 	pal := defaultPalette()
-	for _, tc := range all23FastLexBenchCases {
+	for _, tc := range all25FastLexBenchCases {
 		b.Run(tc.name, func(b *testing.B) {
-			ext := fastExtLower(tc.file)
-			isMD := isMarkdownExt(ext)
-			lang := detectFastLangPath(tc.file, ext)
+			lang := detectLangPath(tc.file, fastExtLower(tc.file))
 			b.ReportAllocs()
 			for b.Loop() {
-				switch {
-				case ext == ".go":
-					benchSink, benchStateSink = enhanceGoLineState(tc.line, nil, pal, StateNormal)
-				case isMD:
-					benchSink = highlightMarkdownLine(tc.line, pal)
-				default:
-					benchSink, benchStateSink = highlightFastLineState(lang, tc.line, pal, StateNormal)
-				}
+				benchSink, benchStateSink = highlightLangLineState(lang, tc.line, pal, StateNormal)
 			}
 		})
 	}

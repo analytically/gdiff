@@ -131,16 +131,16 @@ func highlightCLine(text string, pal Palette) []Span {
 func nextCLexState(text string, in LexState) LexState {
 	n := len(text)
 	i := 0
-	if in == StateBlockComment {
+	if in == stateBlockComment {
 		idx := strings.Index(text, "*/")
 		if idx < 0 {
-			return StateBlockComment
+			return stateBlockComment
 		}
 		i = idx + 2
-	} else if in == StateRawString {
+	} else if in == stateRawString {
 		idx := strings.Index(text, ")\"")
 		if idx < 0 {
-			return StateRawString
+			return stateRawString
 		}
 		i = idx + 2
 	}
@@ -208,7 +208,7 @@ func nextCLexState(text string, in LexState) LexState {
 				i = j + 2
 				continue
 			}
-			return StateBlockComment
+			return stateBlockComment
 		}
 		if ch == 'R' || ch == 'u' || ch == 'U' || ch == 'L' {
 			if _, delimStart, ok := matchCPPRawStringPrefix(text, i); ok {
@@ -230,7 +230,7 @@ func nextCLexState(text string, in LexState) LexState {
 							i = bodyStart + closeRel + len(closer)
 							continue
 						} else if delim == "" {
-							return StateRawString
+							return stateRawString
 						}
 						return StateNormal
 					}
@@ -272,16 +272,16 @@ func highlightCLineState(text string, pal Palette, in LexState) ([]Span, LexStat
 	var spans []Span
 	i := 0
 	out := StateNormal
-	if in == StateBlockComment {
+	if in == stateBlockComment {
 		var open bool
 		spans, i, open = consumeBlockCommentPrefix(text, pal)
 		if open {
-			return spans, StateBlockComment
+			return spans, stateBlockComment
 		}
-	} else if in == StateRawString {
+	} else if in == stateRawString {
 		idx := strings.Index(text, ")\"")
 		if idx < 0 {
-			return appendSpan(spans, n, Span{Start: 0, End: n, FG: pal.String}), StateRawString
+			return appendSpan(spans, n, Span{Start: 0, End: n, FG: pal.String}), stateRawString
 		}
 		end := idx + 2
 		spans = appendSpan(spans, n, Span{Start: 0, End: end, FG: pal.String})
@@ -364,7 +364,7 @@ func highlightCLineState(text string, pal Palette, in LexState) ([]Span, LexStat
 			if j+1 < n {
 				end = j + 2
 			} else {
-				out = StateBlockComment
+				out = stateBlockComment
 			}
 			spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
 			i = end
@@ -414,7 +414,7 @@ func highlightCLineState(text string, pal Palette, in LexState) ([]Span, LexStat
 							continue
 						} else if delim == "" {
 							spans = appendSpan(spans, n, Span{Start: rawStart, End: n, FG: pal.String})
-							return spans, StateRawString
+							return spans, stateRawString
 						} else {
 							spans = appendSpan(spans, n, Span{Start: rawStart, End: n, FG: pal.String})
 							return spans, StateNormal

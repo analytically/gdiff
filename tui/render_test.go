@@ -174,26 +174,27 @@ func TestMultilineLexStateCacheAcrossHunksGapsAndRenderedMarkdownFences(t *testi
 		expandedGaps: make(map[int]gapState),
 	}
 
-	// Inside hunk 0 line 1, unified & split state should be StateSQLDollarQuote.
-	if got := slot.unifiedLexState(hl, "schema.sql", 0, 1); got != highlight.StateSQLDollarQuote {
-		t.Fatalf("expected hunk 0 line 1 unified state StateSQLDollarQuote, got %v", got)
+	// Inside hunk 0 line 1, unified & split state should be an active multiline SQL dollar-quote state.
+	sqlSt := slot.unifiedLexState(hl, "schema.sql", 0, 1)
+	if sqlSt == highlight.StateNormal {
+		t.Fatalf("expected hunk 0 line 1 unified state != StateNormal, got %v", sqlSt)
 	}
-	if _, newSt := slot.splitLexState(hl, "schema.sql", 0, 1); newSt != highlight.StateSQLDollarQuote {
-		t.Fatalf("expected hunk 0 row 1 split newSt StateSQLDollarQuote, got %v", newSt)
+	if _, newSt := slot.splitLexState(hl, "schema.sql", 0, 1); newSt != sqlSt {
+		t.Fatalf("expected hunk 0 row 1 split newSt %v, got %v", sqlSt, newSt)
 	}
 	// Before gap 1 (lines 4..5) is expanded, hunk 1 starts cleanly at StateNormal.
 	if got := slot.unifiedLexState(hl, "schema.sql", 1, 0); got != highlight.StateNormal {
 		t.Fatalf("expected unexpanded hunk 1 entry to start at StateNormal, got %v", got)
 	}
 	// Expand gap 1 completely (2 lines between NewStart+NewCount=4 and NewStart=6):
-	// state must invalidate and carry StateSQLDollarQuote through gap lines 4 & 5 into hunk 1 line 0,
+	// state must invalidate and carry sqlSt through gap lines 4 & 5 into hunk 1 line 0,
 	// then close back to StateNormal on hunk 1 line 1!
 	slot.expandedGaps[1] = gapState{topLines: []string{"  PERFORM 2;", "  PERFORM 3;"}}
-	if _, gNew := slot.gapLexState(hl, "schema.sql", 1, 4); gNew != highlight.StateSQLDollarQuote {
-		t.Fatalf("expected expanded gap line 4 in StateSQLDollarQuote, got %v", gNew)
+	if _, gNew := slot.gapLexState(hl, "schema.sql", 1, 4); gNew != sqlSt {
+		t.Fatalf("expected expanded gap line 4 in state %v, got %v", sqlSt, gNew)
 	}
-	if got := slot.unifiedLexState(hl, "schema.sql", 1, 0); got != highlight.StateSQLDollarQuote {
-		t.Fatalf("expected connected hunk 1 line 0 to inherit StateSQLDollarQuote, got %v", got)
+	if got := slot.unifiedLexState(hl, "schema.sql", 1, 0); got != sqlSt {
+		t.Fatalf("expected connected hunk 1 line 0 to inherit state %v, got %v", sqlSt, got)
 	}
 	if got := slot.unifiedLexState(hl, "schema.sql", 1, 1); got != highlight.StateNormal {
 		t.Fatalf("expected hunk 1 line 1 after '$$' closer to return StateNormal, got %v", got)
