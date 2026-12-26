@@ -3,6 +3,12 @@ package version
 import "testing"
 
 func TestSemverHelpers(t *testing.T) {
+	if !IsStable(Version) {
+		t.Fatalf("expected current Version %q to be stable semver", Version)
+	}
+	if Version != "1.2.0" {
+		t.Fatalf("expected Version 1.2.0, got %q", Version)
+	}
 	if !IsStable("0.26.0") || IsStable("0.26.0-beta.1") {
 		t.Fatal("IsStable mismatch")
 	}

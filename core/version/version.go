@@ -9,7 +9,7 @@ import (
 )
 
 // Version is the current gdiff CLI version.
-const Version = "1.1.0"
+const Version = "1.2.0"
 
 // UnknownVersion is reported when no release version is embedded.
 const UnknownVersion = "0.0.0-unknown"

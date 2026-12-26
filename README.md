@@ -78,7 +78,7 @@ Review massive diffs instantaneously with zero-lag lazy loading, IntelliJ-grade 
 curl -fsSL https://raw.githubusercontent.com/analytically/gdiff/main/install.sh | sh
 ```
 
-*(Downloads the latest release for Linux/macOS (`amd64`/`arm64`), verifies its SHA-256 checksum, and installs to `~/.local/bin`. Override with `GDIFF_VERSION=v1.1.0` or `GDIFF_INSTALL_DIR=/usr/local/bin`.)*
+*(Downloads the latest release for Linux/macOS (`amd64`/`arm64`), verifies its SHA-256 checksum, and installs to `~/.local/bin`. Override with `GDIFF_VERSION=v1.2.0` or `GDIFF_INSTALL_DIR=/usr/local/bin`.)*
 
 Or with Go:
 
