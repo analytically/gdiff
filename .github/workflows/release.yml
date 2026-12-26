@@ -9,6 +9,9 @@ on:
 permissions:
   contents: read
 
+env:
+  DIFFT_VERSION: "0.72.0"
+
 jobs:
   test:
     name: Test
@@ -41,36 +44,30 @@ jobs:
             cgo: "0"
             ext: ""
             archive: tar.gz
-            difft_asset: difft-x86_64-unknown-linux-musl.tar.gz
+            difft_asset: difft-0.72.0-x86_64-unknown-linux-musl.tar.gz
           - os: ubuntu-latest
             goos: linux
             goarch: arm64
             cgo: "0"
             ext: ""
             archive: tar.gz
-            difft_asset: difft-aarch64-unknown-linux-gnu.tar.gz
-          # Native macOS builds enable the CoreServices FSEvents watcher (darwin && cgo).
+            difft_asset: difft-0.72.0-aarch64-unknown-linux-gnu.tar.gz
+          # Native macOS job builds both arm64 and amd64 with cgo (FSEvents + Find Pasteboard)
+          # on a single macOS runner to avoid hosted macOS VM queue timeouts.
           - os: macos-latest
             goos: darwin
-            goarch: arm64
+            goarch: arm64-amd64
             cgo: "1"
             ext: ""
             archive: tar.gz
-            difft_asset: difft-aarch64-apple-darwin.tar.gz
-          - os: macos-latest
-            goos: darwin
-            goarch: amd64
-            cgo: "1"
-            ext: ""
-            archive: tar.gz
-            difft_asset: difft-x86_64-apple-darwin.tar.gz
+            difft_asset: darwin-both
           - os: ubuntu-latest
             goos: windows
             goarch: amd64
             cgo: "0"
             ext: ".exe"
             archive: zip
-            difft_asset: difft-x86_64-pc-windows-msvc.zip
+            difft_asset: difft-0.72.0-x86_64-pc-windows-msvc.zip
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -80,7 +77,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Test native macOS watcher
-        if: matrix.goos == 'darwin' && matrix.goarch == 'arm64'
+        if: matrix.goos == 'darwin'
         env:
           CGO_ENABLED: "1"
         run: go test -race -count=1 ./vcs/watch
@@ -96,34 +93,49 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          mkdir -p dist/pkg dist/difft
-          bin="gdiff${BIN_EXT}"
-          difft_bin="gdiff-difft${BIN_EXT}"
-          go build -trimpath -ldflags="-s -w" -o "dist/pkg/${bin}" ./cmd/gdiff
+          license_url="https://raw.githubusercontent.com/Wilfred/difftastic/${DIFFT_VERSION}/LICENSE"
+          build_one() {
+            local arch="$1"
+            local asset="$2"
+            rm -rf dist/pkg dist/difft
+            mkdir -p dist/pkg dist/difft
+            local bin="gdiff${BIN_EXT}"
+            local difft_bin="gdiff-difft${BIN_EXT}"
+            GOOS="${GOOS}" GOARCH="${arch}" CGO_ENABLED="${CGO_ENABLED}" \
+              go build -trimpath -ldflags="-s -w" -o "dist/pkg/${bin}" ./cmd/gdiff
 
-          # Bundle difftastic as a private helper (gdiff-difft) so it never shadows system difft.
-          difft_url="https://github.com/Wilfred/difftastic/releases/latest/download/${DIFFT_ASSET}"
-          curl -fsSL "${difft_url}" -o "dist/${DIFFT_ASSET}"
-          if [ "${ARCHIVE_FMT}" = "zip" ]; then
-            unzip -q "dist/${DIFFT_ASSET}" -d dist/difft
-          else
-            tar -xzf "dist/${DIFFT_ASSET}" -C dist/difft
-          fi
-          rm -f "dist/${DIFFT_ASSET}"
-          mv "dist/difft/difft${BIN_EXT}" "dist/pkg/${difft_bin}"
-          chmod 0755 "dist/pkg/${difft_bin}"
-          rm -rf dist/difft
-          curl -fsSL "https://raw.githubusercontent.com/Wilfred/difftastic/master/LICENSE" -o dist/pkg/LICENSE.difftastic
+            # Bundle difftastic as a private helper (gdiff-difft) so it never shadows system difft.
+            local difft_url="https://github.com/Wilfred/difftastic/releases/download/${DIFFT_VERSION}/${asset}"
+            curl -fsSL "${difft_url}" -o "dist/${asset}"
+            if [ "${ARCHIVE_FMT}" = "zip" ]; then
+              unzip -q "dist/${asset}" -d dist/difft
+            else
+              tar -xzf "dist/${asset}" -C dist/difft
+            fi
+            rm -f "dist/${asset}"
+            mv "dist/difft/difft${BIN_EXT}" "dist/pkg/${difft_bin}"
+            chmod 0755 "dist/pkg/${difft_bin}"
+            rm -rf dist/difft
+            curl -fsSL "${license_url}" -o dist/pkg/LICENSE.difftastic
 
-          cp LICENSE README.md dist/pkg/
-          name="gdiff_${TAG}_${GOOS}_${GOARCH}"
-          if [ "${ARCHIVE_FMT}" = "zip" ]; then
-            (cd dist/pkg && zip -q "../${name}.zip" "${bin}" "${difft_bin}" LICENSE LICENSE.difftastic README.md)
-          else
-            tar -czf "dist/${name}.tar.gz" -C dist/pkg "${bin}" "${difft_bin}" LICENSE LICENSE.difftastic README.md
-          fi
-          if [ "${GOOS}" != "linux" ]; then
+            cp LICENSE README.md dist/pkg/
+            local name="gdiff_${TAG}_${GOOS}_${arch}"
+            if [ "${ARCHIVE_FMT}" = "zip" ]; then
+              (cd dist/pkg && zip -q "../${name}.zip" "${bin}" "${difft_bin}" LICENSE LICENSE.difftastic README.md)
+            else
+              tar -czf "dist/${name}.tar.gz" -C dist/pkg "${bin}" "${difft_bin}" LICENSE LICENSE.difftastic README.md
+            fi
+          }
+
+          if [ "${GOOS}" = "darwin" ]; then
+            build_one arm64 "difft-${DIFFT_VERSION}-aarch64-apple-darwin.tar.gz"
+            build_one amd64 "difft-${DIFFT_VERSION}-x86_64-apple-darwin.tar.gz"
             rm -rf dist/pkg
+          else
+            build_one "${GOARCH}" "${DIFFT_ASSET}"
+            if [ "${GOOS}" != "linux" ]; then
+              rm -rf dist/pkg
+            fi
           fi
 
       - name: Build Linux packages (deb, rpm, archlinux)
