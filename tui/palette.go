@@ -367,13 +367,13 @@ func ensureCommentContrast(c, bg tcell.Color, light bool, minBG float64) tcell.C
 	if light {
 		target = tcell.NewHexColor(0x000000)
 	}
-	for pct := int32(4); pct <= 80; pct += 4 {
+	for pct := int32(4); pct <= 96; pct += 4 {
 		cand := mixRGB(c, target, pct)
 		if wcagContrast(cand, bg) >= minBG {
 			return cand
 		}
 	}
-	return c
+	return target
 }
 
 func pickOrAnchor(c, anchor tcell.Color, blendPct int32) tcell.Color {

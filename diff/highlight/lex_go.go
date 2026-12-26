@@ -548,7 +548,7 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 				}
 				expectTypeExpr = false
 			case !inSig && !(isVarDecl && i < varTypeStart) && !(isMultilineParam && i < multilineParamTypeStart) &&
-				!hasBracketAfter && len(word) >= 2 && word[0] >= 'A' && word[0] <= 'Z' && !isGoAssignLHS(text, j):
+				!hasBracketAfter && len(word) >= 2 && word[0] >= 'A' && word[0] <= 'Z' && !isGoMutableIdentContext(text, i, j):
 				// Unqualified exported/PascalCase enum & package constants (e.g. ModelRAP, SourceECMWF, StateNormal, EOF).
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
 				expectTypeExpr = false
@@ -1138,12 +1138,42 @@ func detectGoVarDeclTypeZone(text string, ws int) (typeStart, typeEnd int, ok bo
 		return 0, 0, false
 	}
 	typeStart = i
-	// Find optional '=' before comments.
+	// Find optional '=' before comments, skipping string/rune/raw literals.
 	pDepth, bDepth, brDepth := 0, 0, 0
 	for k := i; k < n; k++ {
 		ch := text[k]
-		if ch == '/' && k+1 < n && (text[k+1] == '/' || text[k+1] == '*') {
+		if ch == '/' && k+1 < n && text[k+1] == '/' {
 			return typeStart, k, true
+		}
+		if ch == '/' && k+1 < n && text[k+1] == '*' {
+			k += 2
+			for k+1 < n && (text[k] != '*' || text[k+1] != '/') {
+				k++
+			}
+			k++
+			continue
+		}
+		if ch == '`' {
+			k++
+			for k < n && text[k] != '`' {
+				k++
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			q := ch
+			k++
+			for k < n {
+				if text[k] == '\\' && k+1 < n {
+					k += 2
+					continue
+				}
+				if text[k] == q {
+					break
+				}
+				k++
+			}
+			continue
 		}
 		switch ch {
 		case '(':
@@ -1229,6 +1259,20 @@ func detectGoConstSpec(text string, ws int, trimmed string) (nameStart, nameEnd,
 		if i == wsStart || !isGoTypeStartAt(text, i) {
 			return 0, 0, n, n, false
 		}
+		if !hasConstKW {
+			// Go constants can only have named basic/enum types (not *T, []T, map, chan, func, struct, interface);
+			// this prevents var(...) entries like "    client *http.Client = newClient()" from matching as const.
+			if !isIdentStart(text[i]) {
+				return 0, 0, n, n, false
+			}
+			te := i + 1
+			for te < n && isIdentChar(text[te]) {
+				te++
+			}
+			if lookupGoIdent(text[i:te]) == goTokKeyword {
+				return 0, 0, n, n, false
+			}
+		}
 		break
 	}
 	// Optional explicit type before '=' (e.g. "const A uint8 = 1" or "    ModelRAP Model = \"rap\"").
@@ -1236,8 +1280,38 @@ func detectGoConstSpec(text string, ws int, trimmed string) (nameStart, nameEnd,
 	pDepth, bDepth, brDepth := 0, 0, 0
 	for k := i; k < n; k++ {
 		ch := text[k]
-		if ch == '/' && k+1 < n && (text[k+1] == '/' || text[k+1] == '*') {
+		if ch == '/' && k+1 < n && text[k+1] == '/' {
 			break
+		}
+		if ch == '/' && k+1 < n && text[k+1] == '*' {
+			k += 2
+			for k+1 < n && (text[k] != '*' || text[k+1] != '/') {
+				k++
+			}
+			k++
+			continue
+		}
+		if ch == '`' {
+			k++
+			for k < n && text[k] != '`' {
+				k++
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			q := ch
+			k++
+			for k < n {
+				if text[k] == '\\' && k+1 < n {
+					k += 2
+					continue
+				}
+				if text[k] == q {
+					break
+				}
+				k++
+			}
+			continue
 		}
 		switch ch {
 		case '(':
@@ -1270,10 +1344,27 @@ func detectGoConstSpec(text string, ws int, trimmed string) (nameStart, nameEnd,
 	return 0, 0, n, n, false
 }
 
-// isGoAssignLHS reports whether an identifier ending at identEnd is on the left-hand
-// side of a ":=" or "=" variable assignment (e.g. "Server := ..." or "Res, Err = ...").
-func isGoAssignLHS(text string, identEnd int) bool {
+// isGoMutableIdentContext reports whether text[identStart:identEnd] is used in a
+// mutable/addressable variable position where a Go constant is illegal:
+// address-of (&Var), unary dereference (*Ptr), inc/dec (Var++/Var--), channel send (Ch <- v),
+// compound assignment (+=, |=, &^=, ...), or ":=" / "=" assignment LHS.
+func isGoMutableIdentContext(text string, identStart, identEnd int) bool {
+	if identStart > 0 {
+		switch text[identStart-1] {
+		case '&':
+			if identStart < 2 || text[identStart-2] != '&' {
+				return true
+			}
+		case '*':
+			if identStart < 2 || (!isIdentChar(text[identStart-2]) && text[identStart-2] != ')' && text[identStart-2] != ']') {
+				return true
+			}
+		}
+	}
 	n := len(text)
+	if identEnd+1 < n && ((text[identEnd] == '+' && text[identEnd+1] == '+') || (text[identEnd] == '-' && text[identEnd+1] == '-')) {
+		return true
+	}
 	k := identEnd
 	for {
 		for k < n && (text[k] == ' ' || text[k] == '\t') {
@@ -1295,10 +1386,23 @@ func isGoAssignLHS(text string, identEnd int) bool {
 		}
 		break
 	}
-	if k+1 < n && text[k] == ':' && text[k+1] == '=' {
-		return true
+	if k >= n {
+		return false
 	}
-	if k < n && text[k] == '=' && (k+1 >= n || text[k+1] != '=') {
+	if k+1 < n {
+		switch {
+		case text[k] == ':' && text[k+1] == '=',
+			text[k] == '<' && text[k+1] == '-',
+			(text[k] == '+' || text[k] == '-' || text[k] == '*' || text[k] == '/' ||
+				text[k] == '%' || text[k] == '&' || text[k] == '|' || text[k] == '^') && text[k+1] == '=':
+			return true
+		case k+2 < n && ((text[k] == '<' && text[k+1] == '<' && text[k+2] == '=') ||
+			(text[k] == '>' && text[k+1] == '>' && text[k+2] == '=') ||
+			(text[k] == '&' && text[k+1] == '^' && text[k+2] == '=')):
+			return true
+		}
+	}
+	if text[k] == '=' && (k+1 >= n || text[k+1] != '=') {
 		prev := byte(0)
 		if k > 0 {
 			prev = text[k-1]

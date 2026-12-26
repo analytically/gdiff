@@ -2153,8 +2153,8 @@ func (a *App) drawBreadcrumbs(x, y, w int) {
 			lim = leftMaxX - 1
 			needEllip = true
 		}
-		if ctxPrefix == "" && fileExtLower(name) == ".go" {
-			a.drawBreadcrumbGoContext(cx, y, lim, ctxBody, st)
+		if ctxPrefix == "" && !isMarkdownFile(name) {
+			a.drawSyntaxContext(cx, y, lim, slotHLPath(slot), ctxBody, st, a.theme.Muted)
 		} else {
 			ctxSt := st.Foreground(a.theme.HunkFG)
 			if ctxPrefix != "" {

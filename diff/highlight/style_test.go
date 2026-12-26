@@ -498,6 +498,16 @@ func TestGoSemanticHighlighting(t *testing.T) {
 			want:    map[string]tcell.Color{"NewServer": pal.Func, "for": pal.Keyword, "0": pal.Number},
 			plainFG: []string{"Server", "httptest", "h", "i", "N"},
 		},
+		{
+			line:    "\tFlags |= FlagAsync; Count++; Ch <- EventOK; use(&Config, *ResultPtr, 2*MaxItems)",
+			want:    map[string]tcell.Color{"FlagAsync": pal.Number, "EventOK": pal.Number, "use": pal.Func, "2": pal.Number, "MaxItems": pal.Number},
+			plainFG: []string{"Flags", "Count", "Ch", "Config", "ResultPtr"},
+		},
+		{
+			line:    "\tglobalClient *http.Client = newClient()",
+			want:    map[string]tcell.Color{"Client": pal.Type, "newClient": pal.Func},
+			plainFG: []string{"globalClient", "http"},
+		},
 	}
 	for _, tc := range extraCases {
 		spans := h.Line("app.go", tc.line)

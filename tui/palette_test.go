@@ -59,6 +59,19 @@ func TestAllThemesHave8DistinctReadableSyntaxSlots(t *testing.T) {
 				if cr := wcagContrast(s.col, th.DelBG); cr < 3.0 {
 					t.Fatalf("theme %q slot %s (%v) contrast %.2f < 3.0 against DelBG (%v)", id, s.name, s.col, cr, th.DelBG)
 				}
+			} else {
+				// Softened comment word-diff pills (both Add and Delete) must meet >= 3.6 WCAG contrast across every theme.
+				wdFG := th.HeaderFG
+				if th.Light {
+					wdFG = th.FG
+				}
+				for _, pair := range [][2]tcell.Color{{th.AddBG, th.AddStrongBG}, {th.DelBG, th.DelStrongBG}} {
+					pillBG := mixRGB(pair[0], pair[1], 45)
+					pillFG := ensureCommentContrast(mixRGB(s.col, wdFG, 25), pillBG, th.Light, 3.6)
+					if cr := wcagContrast(pillFG, pillBG); cr < 3.6 {
+						t.Fatalf("theme %q comment word-diff pill contrast %.2f < 3.6 (fg=%v bg=%v)", id, cr, pillFG, pillBG)
+					}
+				}
 			}
 			for j := 0; j < i; j++ {
 				if s.col == named[j].col {
