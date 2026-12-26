@@ -139,8 +139,6 @@ type App struct {
 	sidebarRowsDirty    bool
 	gitAttrs            *linguist.Attributes
 	gitAttrsLoaded      bool
-	watchIndexInFlight  bool
-	watchIndexDirty     bool
 	commitForceReload   bool
 
 	showHelp                 bool
@@ -449,16 +447,21 @@ type App struct {
 	runCtx                   context.Context
 
 	// Async patch loader state (synchronized under mu; workers never read UI fields directly).
-	mu            sync.Mutex
-	workGen       uint64
-	workOpts      changeset.Options
-	workQueue     []workerJob
-	inFlight      map[int]bool
-	dirtyInFlight map[int]bool
-	reqCh         chan struct{}
-	bgSem         chan struct{}
-	cancel        context.CancelFunc
-	wg            sync.WaitGroup
+	mu                 sync.Mutex
+	workGen            uint64
+	workOpts           changeset.Options
+	workQueue          []workerJob
+	inFlight           map[int]bool
+	dirtyInFlight      map[int]bool
+	watchIndexInFlight bool
+	watchIndexDirty    bool
+	watchIndexGen      uint64
+	watchIndexOpts     changeset.Options
+	watchIndexScreen   tcell.Screen
+	reqCh              chan struct{}
+	bgSem              chan struct{}
+	cancel             context.CancelFunc
+	wg                 sync.WaitGroup
 }
 
 // New constructs an App for opts.
@@ -1124,8 +1127,16 @@ func (a *App) shouldAutoCollapseEntries(n int) bool {
 	return true
 }
 
+func (a *App) syncWorkerGenerationLocked() {
+	cp := a.opts
+	cp.Pathspecs = slices.Clone(a.opts.Pathspecs)
+	a.workGen = a.generation
+	a.workOpts = cp
+	a.watchIndexGen = a.generation
+	a.watchIndexOpts = cp
+}
+
 func (a *App) applyEntries(entries []changeset.FileEntry) {
-	a.generation++
 	a.ensureEntriesClassified(entries)
 	autoCol := a.shouldAutoCollapseEntries(len(entries))
 	a.slots = make([]fileSlot, len(entries))
@@ -1145,8 +1156,8 @@ func (a *App) applyEntries(entries []changeset.FileEntry) {
 		a.totalDeleted += e.Deleted
 	}
 	a.mu.Lock()
-	a.workGen = a.generation
-	a.workOpts = a.opts
+	a.generation++
+	a.syncWorkerGenerationLocked()
 	a.workQueue = nil
 	clear(a.inFlight)
 	clear(a.dirtyInFlight)
@@ -1426,7 +1437,6 @@ func (a *App) onWatchIndexRefreshed(entries []changeset.FileEntry) bool {
 	newPathIndex := make(map[string]int, len(entries))
 	totalAdded, totalDeleted, loadedCount := 0, 0, 0
 
-	a.generation++
 	for i, e := range entries {
 		e.Index = i
 		newPathIndex[e.Path] = i
@@ -1466,8 +1476,8 @@ func (a *App) onWatchIndexRefreshed(entries []changeset.FileEntry) bool {
 	a.fileTypeSummary, a.fileTypeItems, a.fileTypeOther = buildFileTypeSummary(entries)
 
 	a.mu.Lock()
-	a.workGen = a.generation
-	a.workOpts = a.opts
+	a.generation++
+	a.syncWorkerGenerationLocked()
 	a.workQueue = nil
 	clear(a.inFlight)
 	clear(a.dirtyInFlight)
@@ -1521,7 +1531,21 @@ func (a *App) scheduleWatchIndexRefresh(ctx context.Context) {
 	if a.screen == nil {
 		return
 	}
+	opts := a.opts
+	opts.Pathspecs = slices.Clone(opts.Pathspecs)
+	a.scheduleWatchIndexRefreshSnapshot(ctx, a.screen, a.generation, opts)
+}
+
+func (a *App) scheduleWatchIndexRefreshSnapshot(ctx context.Context, screen tcell.Screen, gen uint64, opts changeset.Options) {
+	if screen == nil {
+		return
+	}
 	a.mu.Lock()
+	if gen >= a.watchIndexGen {
+		a.watchIndexGen = gen
+		a.watchIndexOpts = opts
+	}
+	a.watchIndexScreen = screen
 	if a.watchIndexInFlight {
 		a.watchIndexDirty = true
 		a.mu.Unlock()
@@ -1536,16 +1560,16 @@ func (a *App) scheduleWatchIndexRefresh(ctx context.Context) {
 		defer a.wg.Done()
 		for {
 			a.mu.Lock()
-			gen := a.generation
-			opts := a.opts
-			screen := a.screen
+			wGen := a.watchIndexGen
+			wOpts := a.watchIndexOpts
+			wScreen := a.watchIndexScreen
 			a.mu.Unlock()
 
-			entries, err := git.LoadIndex(ctx, opts)
-			if ctx.Err() == nil && screen != nil {
-				_ = screen.PostEvent(&indexRefreshedEvent{
+			entries, err := git.LoadIndex(ctx, wOpts)
+			if ctx.Err() == nil && wScreen != nil {
+				_ = wScreen.PostEvent(&indexRefreshedEvent{
 					when:      time.Now(),
-					gen:       gen,
+					gen:       wGen,
 					fromWatch: true,
 					entries:   entries,
 					err:       err,
@@ -1640,7 +1664,10 @@ func (a *App) onWatchEvent(ctx context.Context, ev watch.Event) {
 		}
 	}
 	if len(unmatched) > 0 && a.screen != nil {
+		screen := a.screen
+		gen := a.generation
 		opts := a.opts
+		opts.Pathspecs = slices.Clone(opts.Pathspecs)
 		probePaths := append([]string(nil), unmatched...)
 		a.wg.Add(1)
 		go func() {
@@ -1653,7 +1680,7 @@ func (a *App) onWatchEvent(ctx context.Context, ev watch.Event) {
 			if !dirty || ctx.Err() != nil {
 				return
 			}
-			a.scheduleWatchIndexRefresh(ctx)
+			a.scheduleWatchIndexRefreshSnapshot(ctx, screen, gen, opts)
 		}()
 	}
 	if len(matched) == 0 {
@@ -1736,6 +1763,10 @@ func (a *App) startWorkers(ctx context.Context) {
 }
 
 func (a *App) startWatcher(ctx context.Context, entries []changeset.FileEntry) {
+	screen := a.screen
+	if screen == nil {
+		return
+	}
 	paths := make([]string, len(entries))
 	for i, e := range entries {
 		paths[i] = e.Path
@@ -1756,7 +1787,7 @@ func (a *App) startWatcher(ctx context.Context, entries []changeset.FileEntry) {
 			case <-ctx.Done():
 				return
 			case ev := <-evCh:
-				_ = a.screen.PostEvent(&watchFiredEvent{
+				_ = screen.PostEvent(&watchFiredEvent{
 					when: time.Now(),
 					ev:   ev,
 				})

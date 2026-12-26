@@ -396,11 +396,10 @@ func (a *App) applySessionReload(ctx context.Context, req session.Request) {
 	a.stopMomentum()
 	a.currentLine = 0
 	next := parseSessionReloadOptions(a.opts, req.SourcePath, args)
+	a.mu.Lock()
 	a.opts = next
 	a.generation++
-	a.mu.Lock()
-	a.workGen = a.generation
-	a.workOpts = next
+	a.syncWorkerGenerationLocked()
 	a.workQueue = nil
 	clear(a.inFlight)
 	clear(a.dirtyInFlight)

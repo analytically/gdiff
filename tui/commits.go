@@ -1228,6 +1228,8 @@ func (a *App) restoreReviewState(s *savedReviewState) {
 	a.opts.Target = s.target
 	a.opts.Label = s.label
 	a.opts.Pathspecs = slices.Clone(s.pathspecs)
+	a.syncWorkerGenerationLocked()
+	a.workQueue = nil
 	clear(a.inFlight)
 	clear(a.dirtyInFlight)
 	a.mu.Unlock()
@@ -1573,6 +1575,8 @@ func (a *App) applyCachedCommit(meta git.CommitMeta, c *cachedCommitReview) {
 	a.opts.Target = meta.Hash
 	a.opts.Label = meta.Short + " " + meta.Subject
 	a.opts.Pathspecs = nil
+	a.syncWorkerGenerationLocked()
+	a.workQueue = nil
 	clear(a.inFlight)
 	clear(a.dirtyInFlight)
 	a.mu.Unlock()
@@ -1696,6 +1700,8 @@ func (a *App) applyLoadedCommit(meta git.CommitMeta, entries []changeset.FileEnt
 	a.opts.Label = meta.Short + " " + meta.Subject
 	a.opts.Pathspecs = nil
 	a.generation++
+	a.syncWorkerGenerationLocked()
+	a.workQueue = nil
 	autoCol := a.shouldAutoCollapseEntries(len(entries))
 	a.slots = make([]fileSlot, len(entries))
 	a.pathIndex = make(map[string]int, len(entries))
