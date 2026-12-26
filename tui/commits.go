@@ -14,6 +14,7 @@ import (
 
 	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/core/config"
+	"github.com/analytically/gdiff/core/linguist"
 	"github.com/analytically/gdiff/vcs/git"
 	"github.com/analytically/gdiff/vcs/watch"
 	"github.com/gdamore/tcell/v2"
@@ -363,12 +364,13 @@ func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 					a.commitsCursor = vis[0]
 					a.commitsScroll = 0
 				}
-				if a.commitsCursor >= 0 && a.commitsCursor < len(a.commits) &&
+				if !a.commitForceReload && a.commitsCursor >= 0 && a.commitsCursor < len(a.commits) &&
 					a.commits[a.commitsCursor].Hash == a.commitHash &&
-					len(a.slots) > 0 && !a.commitRestore.active {
-					// Active commit is already loaded; don't wipe slots, scrollY, or inline agent cards.
+					len(a.slots) > 0 {
+					a.commitRestore = commitViewAnchor{}
 					return
 				}
+				a.commitForceReload = false
 				a.selectCommit(a.commitsCursor)
 				return
 			}
@@ -377,10 +379,13 @@ func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 				return
 			}
 		}
-		if a.commitsCursor >= 0 && a.commitsCursor < len(a.commits) &&
+		forceReload := a.commitForceReload
+		a.commitForceReload = false
+		if !forceReload && a.commitsCursor >= 0 && a.commitsCursor < len(a.commits) &&
 			a.commits[a.commitsCursor].Hash == a.commitHash &&
-			len(a.slots) > 0 && !a.commitRestore.active {
-			// Active commit is already loaded; don't wipe slots, scrollY, or inline agent cards.
+			len(a.slots) > 0 {
+			// Active immutable commit is already loaded on screen; clear restore anchor without reloading or blipping statusMsg.
+			a.commitRestore = commitViewAnchor{}
 			return
 		}
 		if a.commitsCursor == 0 && a.commitPrefetchSeq != 0 && a.commitPrefetchSeq == a.commitLoadSeq &&
@@ -711,6 +716,11 @@ func (a *App) handleCommitDeferredDiffs(e *commitDeferredDiffsEvent) bool {
 		a.totalDeleted += rawCopy.Entry.Deleted - slot.entry.Deleted
 		slot.rawDiff = &rawCopy
 		slot.entry = rawCopy.Entry
+		if !slot.userToggledCollapse && !slot.collapsed &&
+			a.shouldAutoCollapseEntries(len(a.slots)) && (slot.entry.Generated || slot.entry.Vendored) {
+			slot.collapsed = true
+			slot.autoCollapsed = true
+		}
 		slot.loading = false
 		a.fuseSlotSingleLineMiddleGaps(slot)
 		a.applySlotFilters(slot)
@@ -733,6 +743,9 @@ func (a *App) handleCommitDeferredDiffs(e *commitDeferredDiffsEvent) bool {
 			a.scrollY = max(0, a.streamCommitHeaderHeight()+a.layout.offsets[anchorIdx]+localOff)
 		}
 		a.clampScroll(a.bodyH())
+		if strings.TrimSpace(a.searchQuery) != "" && a.runCtx != nil {
+			a.triggerLiveFind(a.runCtx, a.searchQuery, false)
+		}
 	}
 	return updated
 }
@@ -1492,11 +1505,12 @@ type cachedCommitReview struct {
 }
 
 func (a *App) commitOptionsSig() string {
-	return fmt.Sprintf("%s|%t|%t|%t|%t|%t|%t|%d",
+	return fmt.Sprintf("%s|%t|%t|%t|%t|%t|%t|%t|%d",
 		a.opts.IgnoreMode.Effective(a.opts.IgnoreWhitespace),
 		a.opts.IgnoreWhitespace,
 		a.opts.HideMermaid,
 		a.opts.HideGoImports,
+		a.opts.CollapseGenerated,
 		a.opts.Structural,
 		a.opts.RenderMarkdown,
 		a.opts.HunkHeaders,
@@ -1598,10 +1612,13 @@ func (a *App) applyCachedCommit(meta git.CommitMeta, c *cachedCommitReview) {
 		c.layoutHunkHeaders = a.opts.HunkHeaders
 	}
 	a.clampScroll(a.bodyH())
+	if strings.TrimSpace(a.searchQuery) != "" && a.runCtx != nil {
+		a.triggerLiveFind(a.runCtx, a.searchQuery, false)
+	}
 	a.statusMsg = "S-Tab diff mode"
 }
 
-func (a *App) refreshCommitsPreservingView() {
+func (a *App) captureCommitRestoreAnchor() string {
 	anchorHash := a.commitHash
 	anchorSubj := ""
 	if a.commitMeta != nil {
@@ -1622,7 +1639,7 @@ func (a *App) refreshCommitsPreservingView() {
 	localOffset := a.scrollY
 	if len(a.slots) > 0 {
 		cur := a.activeFileIdx()
-		if cur >= 0 && cur < len(a.slots) {
+		if cur >= 0 && cur < len(a.slots) && cur < len(a.layout.offsets) {
 			filePath = a.slots[cur].entry.Path
 			localOffset = a.scrollY - (a.streamCommitHeaderHeight() + a.layout.offsets[cur])
 		}
@@ -1642,6 +1659,22 @@ func (a *App) refreshCommitsPreservingView() {
 		sidebarCursor: a.sidebarCursor,
 		sidebarScroll: a.sidebarScroll,
 	}
+	return anchorHash
+}
+
+// watchRefreshCommits silently refreshes the commit list when HEAD/refs change
+// without wiping cached commits or reloading the active commit if its SHA is unchanged.
+func (a *App) watchRefreshCommits() {
+	if a.commitsLoading {
+		return
+	}
+	anchorHash := a.captureCommitRestoreAnchor()
+	a.loadRecentCommitsOpts(anchorHash, false, a.effectiveCommitLimit())
+}
+
+func (a *App) refreshCommitsPreservingView() {
+	anchorHash := a.captureCommitRestoreAnchor()
+	a.commitForceReload = true
 	a.cancelCommitLoad()
 	a.commitCache = nil
 	a.commitCacheOrder = nil
@@ -1655,12 +1688,14 @@ func (a *App) refreshCommitsPreservingView() {
 // applyLoadedCommit swaps a freshly loaded commit and its preloaded visible
 // file diffs into the viewer atomically in a single layout pass (no blank flash).
 func (a *App) applyLoadedCommit(meta git.CommitMeta, entries []changeset.FileEntry, diffs []changeset.FileDiff, totalLines ...int) {
+	a.ensureEntriesClassified(entries)
 	a.mu.Lock()
 	a.opts.Source = changeset.SourceShow
 	a.opts.Target = meta.Hash
 	a.opts.Label = meta.Short + " " + meta.Subject
 	a.opts.Pathspecs = nil
 	a.generation++
+	autoCol := a.shouldAutoCollapseEntries(len(entries))
 	a.slots = make([]fileSlot, len(entries))
 	a.pathIndex = make(map[string]int, len(entries))
 	a.totalAdded = 0
@@ -1672,7 +1707,8 @@ func (a *App) applyLoadedCommit(meta git.CommitMeta, entries []changeset.FileEnt
 	a.commitHdrScroll = 0
 	for i, e := range entries {
 		e.Index = i
-		a.slots[i] = fileSlot{entry: e}
+		col := autoCol && (e.Generated || e.Vendored)
+		a.slots[i] = fileSlot{entry: e, collapsed: col, autoCollapsed: col}
 		a.pathIndex[e.Path] = i
 		a.totalAdded += e.Added
 		a.totalDeleted += e.Deleted
@@ -1680,15 +1716,22 @@ func (a *App) applyLoadedCommit(meta git.CommitMeta, entries []changeset.FileEnt
 	for i := range diffs {
 		if i < len(a.slots) {
 			if !diffs[i].Loaded {
+				// Keep loading=true even on auto-collapsed deferred >1 MiB files so cacheCurrentCommit
+				// waits for commitDeferredDiffsEvent to populate exact +Added/-Deleted line stats.
 				a.slots[i].loading = true
 				continue
 			}
 			rawCopy := diffs[i]
+			linguist.ClassifyDiffContent(&rawCopy)
 			slot := &a.slots[i]
 			a.totalAdded += rawCopy.Entry.Added - slot.entry.Added
 			a.totalDeleted += rawCopy.Entry.Deleted - slot.entry.Deleted
 			slot.rawDiff = &rawCopy
 			slot.entry = rawCopy.Entry
+			if autoCol && (slot.entry.Generated || slot.entry.Vendored) && !slot.collapsed {
+				slot.collapsed = true
+				slot.autoCollapsed = true
+			}
 			if i < len(totalLines) && totalLines[i] > 0 {
 				slot.totalLines = totalLines[i]
 			}
@@ -1750,6 +1793,9 @@ func (a *App) applyLoadedCommit(meta git.CommitMeta, entries []changeset.FileEnt
 			a.scrollY = rest.scrollY
 		}
 		a.clampScroll(a.bodyH())
+	}
+	if strings.TrimSpace(a.searchQuery) != "" && a.runCtx != nil {
+		a.triggerLiveFind(a.runCtx, a.searchQuery, false)
 	}
 	a.statusMsg = "S-Tab diff mode"
 }

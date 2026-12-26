@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/core/linguist"
 	"github.com/gdamore/tcell/v2"
 )
 
@@ -396,7 +397,12 @@ func (a *App) drawSidebar(x, y, w, h int) {
 			if e.Status == changeset.StatusRenamed && e.OldPath != "" {
 				name = baseOfPath(e.Path)
 			}
-			drawEllipsizedLeft(a.screen, cx, rowY, cx+nameMax, name, nameMax, rowSt)
+			nameSt := rowSt
+			if a.slots[item.fileIdx].collapsed && (e.Generated || e.Vendored) &&
+				!(ri == a.sidebarCursor && a.focusSidebar) && item.fileIdx != activeFile {
+				nameSt = rowSt.Foreground(a.theme.Muted)
+			}
+			drawEllipsizedLeft(a.screen, cx, rowY, cx+nameMax, name, nameMax, nameSt)
 		}
 		if noteTag != "" {
 			nx := x + w - 1 - statsW - len(noteTag)
@@ -409,6 +415,10 @@ func (a *App) drawSidebar(x, y, w, h int) {
 type fileTypeCount struct {
 	ext   string
 	count int
+}
+
+func linguistFileLabel(path string) string {
+	return linguist.FileSummaryLabel(path)
 }
 
 func fileSummaryExt(path string) string {
@@ -471,16 +481,37 @@ func buildFileTypeSummary(entries []changeset.FileEntry) (string, []fileTypeCoun
 }
 
 func (a *App) fileTypeColor(ext string) tcell.Color {
+	pal := paletteFromTheme(a.theme)
 	switch ext {
-	case ".go":
+	case ".go", ".mod", ".sum", ".work":
 		return a.theme.HunkFG
-	case ".md", ".mdx", ".markdown":
+	case ".md", ".mdx", ".markdown", ".mdown", ".qmd", ".rmd":
 		return a.theme.RenFG
-	case ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs":
+	case ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs":
 		return a.theme.ModFG
-	case ".json", ".jsonc", ".yaml", ".yml", ".toml":
+	case ".json", ".jsonc", ".json5", ".jsonl", ".yaml", ".yml", ".toml", ".lock":
 		return a.theme.AddFG
-	case ".sh", ".bash", ".zsh", ".nix", ".py", ".rs":
+	case ".sh", ".bash", ".zsh", ".fish", ".nix", ".py", ".pyi", ".bzl", ".rs", "Shell", "Bazel":
+		return a.theme.Accent
+	case ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hxx", ".mm", ".cu", ".cuh", ".cl", ".metal", ".zig", ".zon", ".s", ".asm", ".ptx":
+		if pal.Type != 0 && pal.Type != tcell.ColorDefault {
+			return pal.Type
+		}
+		return a.theme.HunkFG
+	case ".java", ".kt", ".kts", ".swift", ".rb", ".rake", ".gemspec", "Ruby":
+		if pal.Keyword != 0 && pal.Keyword != tcell.ColorDefault {
+			return pal.Keyword
+		}
+		return a.theme.RenFG
+	case ".html", ".htm", ".xml", ".svg", ".vue", ".svelte", ".css", ".scss", ".less", ".sass":
+		if pal.Func != 0 && pal.Func != tcell.ColorDefault {
+			return pal.Func
+		}
+		return a.theme.ModFG
+	case ".sql", ".proto", ".tf", ".tfvars", ".hcl", "Dockerfile", "Makefile", "Justfile", "CMake", "CODEOWNERS":
+		if pal.Number != 0 && pal.Number != tcell.ColorDefault {
+			return pal.Number
+		}
 		return a.theme.Accent
 	default:
 		return a.theme.FG

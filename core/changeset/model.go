@@ -38,16 +38,20 @@ func (s ChangeStatus) Code() string {
 
 // FileEntry is lightweight metadata for a single changed file loaded before its patch.
 type FileEntry struct {
-	Index       int
-	Path        string
-	OldPath     string
-	Status      ChangeStatus
-	Added       int
-	Deleted     int
-	Binary      bool
-	Untracked   bool
-	PatchOffset int
-	PatchLength int
+	Index                  int
+	Path                   string
+	OldPath                string
+	Status                 ChangeStatus
+	Added                  int
+	Deleted                int
+	Binary                 bool
+	Untracked              bool
+	Generated              bool   // Linguist generated / lockfile / minified / codegen
+	Vendored               bool   // Linguist vendored / third-party path
+	GeneratedExplicitFalse bool   // .gitattributes explicitly set linguist-generated=false
+	LanguageOverride       string // optional .gitattributes linguist-language=<Name>
+	PatchOffset            int
+	PatchLength            int
 }
 
 // LineKind classifies a line inside a unified diff hunk.
@@ -295,6 +299,7 @@ type Options struct {
 	NoProofs            bool
 	HideMermaid         bool
 	HideGoImports       bool
+	CollapseGenerated   bool
 	RenderMarkdown      bool
 	IgnoreWhitespace    bool
 	IgnoreMode          IgnoreMode

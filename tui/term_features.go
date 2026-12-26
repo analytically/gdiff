@@ -355,6 +355,10 @@ func (a *App) cursorShapeAt(mx, my int, btns tcell.ButtonMask) string {
 			return mouseCursorText
 		}
 		if (a.filterClearHit[1] > a.filterClearHit[0] && mx >= a.filterClearHit[0] && mx < a.filterClearHit[1]) ||
+			(a.findPillOpenHit[1] > a.findPillOpenHit[0] && mx >= a.findPillOpenHit[0] && mx < a.findPillOpenHit[1]) ||
+			(a.findPillPrevHit[1] > a.findPillPrevHit[0] && mx >= a.findPillPrevHit[0] && mx < a.findPillPrevHit[1]) ||
+			(a.findPillNextHit[1] > a.findPillNextHit[0] && mx >= a.findPillNextHit[0] && mx < a.findPillNextHit[1]) ||
+			(a.findPillClearHit[1] > a.findPillClearHit[0] && mx >= a.findPillClearHit[0] && mx < a.findPillClearHit[1]) ||
 			(a.astBtnHit[1] > a.astBtnHit[0] && mx >= a.astBtnHit[0] && mx < a.astBtnHit[1]) ||
 			(a.footerModeHit[1] > a.footerModeHit[0] && mx >= a.footerModeHit[0] && mx < a.footerModeHit[1]) ||
 			(a.footerMDHit[1] > a.footerMDHit[0] && mx >= a.footerMDHit[0] && mx < a.footerMDHit[1]) ||
@@ -542,13 +546,27 @@ func (a *App) hasActiveDiffLoad() bool {
 		return false
 	}
 	a.mu.Lock()
-	busy := len(a.inFlight) > 0 || len(a.workQueue) > 0
+	nonWatchBusy := false
+	for idx := range a.inFlight {
+		if idx >= 0 && idx < len(a.slots) && !a.slots[idx].watchReload {
+			nonWatchBusy = true
+			break
+		}
+	}
+	if !nonWatchBusy {
+		for _, job := range a.workQueue {
+			if job.idx >= 0 && job.idx < len(a.slots) && !a.slots[job.idx].watchReload {
+				nonWatchBusy = true
+				break
+			}
+		}
+	}
 	a.mu.Unlock()
-	if busy {
+	if nonWatchBusy {
 		return true
 	}
 	for i := range a.slots {
-		if a.slots[i].loading {
+		if a.slots[i].loading && !a.slots[i].watchReload {
 			return true
 		}
 	}
@@ -558,7 +576,7 @@ func (a *App) hasActiveDiffLoad() bool {
 			continue
 		}
 		s := &a.slots[i]
-		if !s.collapsed && !s.entry.Binary && (s.diff == nil || !s.diff.Loaded) {
+		if !s.watchReload && !s.collapsed && !s.entry.Binary && (s.diff == nil || !s.diff.Loaded) {
 			return true
 		}
 	}

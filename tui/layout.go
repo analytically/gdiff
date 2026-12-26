@@ -34,24 +34,29 @@ type gapState struct {
 func (g gapState) revealed() int { return len(g.topLines) + len(g.bottomLines) }
 
 type fileSlot struct {
-	entry             changeset.FileEntry
-	rawDiff           *changeset.FileDiff
-	diff              *changeset.FileDiff
-	loading           bool
-	watchReload       bool
-	collapsed         bool
-	importsHidden     int
-	wordDiffs         map[uint64]wordPair
-	unifiedWordDiffs  map[int]map[int][]changeset.Span
-	mdHunks           map[int]*renderedMDHunk
-	mdHunksTheme      string
-	mdHunksPal        highlight.Palette
-	mdHunkTableWidths [][][]int
-	mdGapTopWidths    map[int][]int
-	mdGapBotWidths    map[int][]int
-	mdTableDiff       *changeset.FileDiff
-	mdTableGaps       int
-	rowCount          int
+	entry               changeset.FileEntry
+	rawDiff             *changeset.FileDiff
+	diff                *changeset.FileDiff
+	loading             bool
+	watchReload         bool
+	collapsed           bool
+	autoCollapsed       bool
+	userToggledCollapse bool
+	importsHidden       int
+	resolvedHLPath      string
+	resolvedHLDiff      *changeset.FileDiff
+	resolvedHLOverride  string
+	wordDiffs           map[uint64]wordPair
+	unifiedWordDiffs    map[int]map[int][]changeset.Span
+	mdHunks             map[int]*renderedMDHunk
+	mdHunksTheme        string
+	mdHunksPal          highlight.Palette
+	mdHunkTableWidths   [][][]int
+	mdGapTopWidths      map[int][]int
+	mdGapBotWidths      map[int][]int
+	mdTableDiff         *changeset.FileDiff
+	mdTableGaps         int
+	rowCount            int
 	// Cached hunk start offsets relative to the file's start row.
 	hunkOffsets []int
 	// Expanded collapsed-context gaps keyed by hunk index:
@@ -1271,18 +1276,25 @@ func formatByteSize(n int64) string {
 }
 
 func formatBinarySummary(fd *changeset.FileDiff) string {
-	if fd == nil || !fd.HasSizes {
+	if fd == nil {
 		return "Binary file skipped"
 	}
-	if fd.Entry.Status == changeset.StatusAdded {
-		return "Binary · added " + formatByteSize(fd.NewSize)
+	pdfHint := ""
+	if isPDFPath(fd.Entry.Path) || (fd.Entry.Status == changeset.StatusDeleted && isPDFPath(fd.Entry.OldPath)) {
+		pdfHint = " · double-click to open PDF"
+	}
+	if !fd.HasSizes {
+		return "Binary file skipped" + pdfHint
+	}
+	if fd.Entry.Status == changeset.StatusAdded || fd.Entry.Status == changeset.StatusUntracked {
+		return "Binary · added " + formatByteSize(fd.NewSize) + pdfHint
 	}
 	if fd.Entry.Status == changeset.StatusDeleted {
-		return "Binary · deleted " + formatByteSize(fd.OldSize)
+		return "Binary · deleted " + formatByteSize(fd.OldSize) + pdfHint
 	}
 	delta := fd.NewSize - fd.OldSize
 	if delta == 0 {
-		return fmt.Sprintf("Binary · %s (same size; contents changed)", formatByteSize(fd.NewSize))
+		return fmt.Sprintf("Binary · %s (same size; contents changed)%s", formatByteSize(fd.NewSize), pdfHint)
 	}
 	sign := "+"
 	if delta < 0 {
@@ -1292,8 +1304,8 @@ func formatBinarySummary(fd *changeset.FileDiff) string {
 	if fd.OldSize > 0 {
 		pct = fmt.Sprintf(", %s%.2f%%", sign, float64(absInt64(delta))*100.0/float64(fd.OldSize))
 	}
-	return fmt.Sprintf("Binary · %s → %s (%s%s%s)",
-		formatByteSize(fd.OldSize), formatByteSize(fd.NewSize), sign, formatByteSize(delta), pct)
+	return fmt.Sprintf("Binary · %s → %s (%s%s%s)%s",
+		formatByteSize(fd.OldSize), formatByteSize(fd.NewSize), sign, formatByteSize(delta), pct, pdfHint)
 }
 
 func formatBinaryDeltaBadge(fd *changeset.FileDiff, th Theme) (string, tcell.Color) {

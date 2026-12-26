@@ -354,6 +354,10 @@ func (a *App) menuItems(id menuID) []menuItem {
 				a.toggleHideGoImports()
 				return false
 			}},
+			{label: "Collapse generated & vendored", hint: "V", checked: &a.opts.CollapseGenerated, action: func(a *App) bool {
+				a.toggleCollapseGenerated()
+				return false
+			}},
 			{label: "Ignore: " + a.effectiveIgnoreMode().Label(), hint: "W", action: func(a *App) bool {
 				a.toggleIgnoreWhitespace(a.runCtx)
 				return false
@@ -448,8 +452,9 @@ func (a *App) menuItems(id menuID) []menuItem {
 				a.inputBuf = a.sidebarFilter
 				return false
 			}},
-			{label: "Search modified files…", hint: "/", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeModified); return false }},
+			{label: "Search modified files…", hint: "/ ⌘F", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeModified); return false }},
 			{label: "Search entire repo…", hint: "/ →", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeRepo); return false }},
+			{label: "Search commits…", hint: "/ →→", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeCommits); return false }},
 			{separator: true},
 			// Scroll
 			{label: "Top", hint: "g", action: func(a *App) bool { a.scrollToDiff(0); return false }},
@@ -1267,6 +1272,10 @@ func (a *App) paletteCommands() []paletteCmd {
 			a.toggleHideGoImports()
 			return false
 		}},
+		{label: "View: Toggle collapse generated & vendored (V)", group: "View", action: func(a *App) bool {
+			a.toggleCollapseGenerated()
+			return false
+		}},
 		{label: "Ignore: None", group: "View", action: func(a *App) bool { a.setIgnoreMode(a.runCtx, changeset.IgnoreNone); return false }},
 		{label: "Ignore: Trim whitespaces", group: "View", action: func(a *App) bool { a.setIgnoreMode(a.runCtx, changeset.IgnoreTrimWhitespace); return false }},
 		{label: "Ignore: Ignore whitespaces (W)", group: "View", action: func(a *App) bool { a.setIgnoreMode(a.runCtx, changeset.IgnoreWhitespace); return false }},
@@ -1304,6 +1313,7 @@ func (a *App) paletteCommands() []paletteCmd {
 		}},
 		{label: "Navigate: Search modified files (/)", group: "Nav", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeModified); return false }},
 		{label: "Navigate: Search entire repo (rg)", group: "Nav", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeRepo); return false }},
+		{label: "Navigate: Search commit history", group: "Nav", action: func(a *App) bool { a.openSearchModal(a.runCtx, search.ScopeCommits); return false }},
 		{label: "Navigate: Next file", group: "Nav", action: func(a *App) bool { a.jumpFile(1); return false }},
 		{label: "Navigate: Previous file", group: "Nav", action: func(a *App) bool { a.jumpFile(-1); return false }},
 		{label: "Navigate: Next hunk", group: "Nav", action: func(a *App) bool { a.jumpHunk(1); return false }},

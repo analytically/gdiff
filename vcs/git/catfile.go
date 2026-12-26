@@ -306,3 +306,22 @@ func readBlobBounded(ctx context.Context, repoDir, spec string, maxBytes int64) 
 	}
 	return data, err
 }
+
+// ReadBlobAtRef reads a regular repository file at `<ref>:<relPath>` using the
+// persistent zero-fork `git cat-file --batch` worker, bounded to maxBytes.
+func ReadBlobAtRef(ctx context.Context, repoDir, ref, relPath string, maxBytes int64) ([]byte, error) {
+	if ref == "" {
+		ref = "HEAD"
+	}
+	if err := validateGitRef(ref); err != nil {
+		return nil, err
+	}
+	if !isSafeRelPath(relPath) {
+		return nil, fmt.Errorf("unsafe relative path %q", relPath)
+	}
+	spec := ref + ":" + filepath.ToSlash(filepath.Clean(relPath))
+	if !isSafeCatFileSpec(spec) {
+		return nil, fmt.Errorf("invalid cat-file spec %q", spec)
+	}
+	return readBlobBounded(ctx, repoDir, spec, maxBytes)
+}

@@ -2,12 +2,13 @@ package highlight
 
 import "strings"
 
-// langID identifies one of the 25 native zero-regex highlighters (or langNone for Chroma fallback).
+// langID identifies one of the 26 native zero-regex highlighters (or langNone for Chroma fallback).
 type langID uint8
 
 const (
 	langNone langID = iota
 	langGo
+	langGoMod
 	langMarkdown
 	langJS
 	langJSON
@@ -47,33 +48,46 @@ const (
 )
 
 func isMarkdownExt(ext string) bool {
-	return ext == ".md" || ext == ".mdx" || ext == ".markdown"
+	switch ext {
+	case ".md", ".mdx", ".markdown", ".mdown", ".mkd", ".mkdn", ".qmd", ".rmd":
+		return true
+	}
+	return false
 }
 
 func detectLang(ext string) langID {
 	switch ext {
 	case ".go":
 		return langGo
-	case ".md", ".mdx", ".markdown":
+	case ".md", ".mdx", ".markdown", ".mdown", ".mkd", ".mkdn", ".qmd", ".rmd":
 		return langMarkdown
-	case ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts":
+	case ".js", ".jsx", ".mjs", ".cjs", ".es6", ".pac", ".ts", ".tsx", ".mts", ".cts":
 		return langJS
-	case ".json", ".jsonc", ".json5", ".jsonl", ".ndjson", ".geojson", ".swift-format", ".swcrc", ".prettierrc":
+	case ".json", ".jsonc", ".json5", ".jsonl", ".ndjson", ".geojson", ".topojson",
+		".har", ".webmanifest", ".avsc", ".gltf", ".tfstate", ".sarif",
+		".swift-format", ".swcrc", ".prettierrc", ".babelrc", ".eslintrc",
+		".jshintrc", ".jscsrc", ".stylelintrc", ".htmlhintrc", ".arcconfig", ".watchmanconfig":
 		return langJSON
-	case ".yaml", ".yml", ".clang-format", ".clang-tidy", ".cmake-format", ".sublime-syntax":
+	case ".yaml", ".yml", ".clang-format", ".clang-tidy", ".clangd", ".cmake-format",
+		".sublime-syntax", ".yamllint", ".gemrc", ".cff", ".rviz", ".mir", ".eyaml":
 		return langYAML
 	case ".toml":
 		return langTOML
-	case ".sh", ".bash", ".zsh", ".ksh", ".ash", ".dash", ".bats", ".envrc", ".bashrc", ".zshrc", ".zprofile", ".zshenv":
+	case ".sh", ".bash", ".zsh", ".ksh", ".ash", ".dash", ".bats", ".ebuild", ".eclass",
+		".env", ".envrc", ".direnvrc", ".bashrc", ".bash_profile", ".bash_login", ".bash_logout",
+		".bash_aliases", ".profile", ".zshrc", ".zprofile", ".zshenv", ".zlogin", ".zlogout",
+		".kshrc", ".shrc":
 		return langShell
 	case ".nix":
 		return langNix
-	case ".py", ".pyi":
+	case ".py", ".pyi", ".pyw", ".bzl", ".star", ".gyp", ".gypi", ".wsgi", ".tac":
 		return langPython
 	case ".rs":
 		return langRust
-	case ".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx",
-		".mm", ".cu", ".cuh", ".cl", ".metal", ".glsl", ".hlsl", ".vert", ".frag", ".comp":
+	case ".c", ".h", ".cc", ".cpp", ".cxx", ".c++", ".hh", ".hpp", ".hxx", ".h++",
+		".ipp", ".tpp", ".txx", ".ixx", ".cppm", ".ino",
+		".mm", ".cu", ".cuh", ".cl", ".metal",
+		".glsl", ".hlsl", ".hlsli", ".vert", ".frag", ".comp", ".geom", ".tesc", ".tese":
 		return langC
 	case ".s", ".asm", ".nasm":
 		return langAsm
@@ -81,58 +95,136 @@ func detectLang(ext string) langID {
 		return langPTX
 	case ".gitattributes":
 		return langGitAttributes
-	case ".gitignore", ".ignore", ".dockerignore", ".eslintignore", ".prettierignore", ".styluaignore", ".hgignore", ".licenseignore", ".unacceptablelanguageignore", ".bazelignore":
+	case ".gitignore", ".ignore", ".dockerignore", ".eslintignore", ".prettierignore",
+		".styluaignore", ".hgignore", ".npmignore", ".gcloudignore", ".vercelignore",
+		".helmignore", ".cursorignore", ".aiderignore", ".eleventyignore", ".nxignore",
+		".cvsignore", ".bzrignore", ".p4ignore", ".rgignore", ".fdignore",
+		".licenseignore", ".unacceptablelanguageignore", ".bazelignore":
 		return langIgnore
-	case ".sql":
+	case ".sql", ".ddl", ".dml", ".pgsql", ".psql", ".cql":
 		return langSQL
-	case ".java":
+	case ".java", ".jav":
 		return langJava
 	case ".swift":
 		return langSwift
 	case ".kt", ".kts":
 		return langKotlin
-	case ".rb", ".ru", ".rake", ".gemspec":
+	case ".rb", ".ru", ".rake", ".gemspec", ".podspec", ".irbrc", ".pryrc":
 		return langRuby
 	case ".html", ".htm", ".xml", ".svg", ".xhtml", ".vue", ".svelte",
+		".xsd", ".xsl", ".xslt", ".wsdl", ".rss", ".atom", ".mathml",
 		".props", ".targets", ".xaml", ".slnx", ".wxs", ".cshtml", ".jinja2", ".j2",
-		".csproj", ".vbproj", ".fsproj", ".nuspec", ".resx", ".plist":
+		".csproj", ".vbproj", ".fsproj", ".nuspec", ".resx", ".plist",
+		".urdf", ".fxml", ".glade", ".ui":
 		return langHTML
-	case ".css", ".scss", ".less":
+	case ".css", ".scss", ".less", ".pcss", ".postcss":
 		return langCSS
-	case ".tf", ".tfvars", ".hcl":
+	case ".tf", ".tfvars", ".hcl", ".tofu", ".nomad":
 		return langHCL
 	case ".proto":
 		return langProto
 	case ".dockerfile", ".containerfile":
 		return langDockerfile
-	case ".zig":
+	case ".zig", ".zon":
 		return langZig
 	default:
 		return langNone
 	}
 }
 
-func detectLangPath(filePath, ext string) langID {
-	if l := detectLang(ext); l != langNone {
-		return l
+// detectLangByFilename matches exact filenames from GitHub Linguist's languages.yml
+// before generic extension routing (e.g. go.mod, Cargo.lock, flake.lock, BUILD.bazel, Gemfile).
+func detectLangByFilename(base string) langID {
+	switch base {
+	case "go.mod", "go.work", "go.sum", "go.work.sum":
+		return langGoMod
+	case "Cargo.lock", "Cargo.toml.orig", "Gopkg.lock", "poetry.lock", "uv.lock", "pdm.lock", "pylock.toml", "Pipfile", "rust-toolchain":
+		return langTOML
+	case "flake.lock", "composer.lock", "Pipfile.lock", "Package.resolved", "mcmod.info":
+		return langJSON
+	case "yarn.lock", "Chart.lock", "pubspec.lock", "Podfile.lock":
+		return langYAML
+	case "Gemfile", "Rakefile", "Brewfile", "Podfile", "Fastfile", "Vagrantfile",
+		"Guardfile", "Thorfile", "Berksfile", "Dangerfile", "Capfile", "Puppetfile",
+		"Appfile", "Deliverfile", "Matchfile", "Scanfile", "Snapfile", "Gymfile":
+		return langRuby
+	case "BUILD", "BUILD.bazel", "WORKSPACE", "WORKSPACE.bazel", "MODULE.bazel", "MODULE.bazel.lock",
+		"BUCK", "Tiltfile", "SConstruct", "SConscript", "Snakefile", "wscript":
+		return langPython
+	case "PKGBUILD", "APKBUILD":
+		return langShell
+	case "CODEOWNERS":
+		return langGitAttributes
 	}
-	// Never classify Elixir files (e.g. dockerfile.ex) with dedicated multiline Chroma handling as Dockerfiles.
-	if ext == ".ex" || ext == ".exs" {
-		return langNone
-	}
-	base := fastBaseName(filePath)
-	if asciiEqualFold(base, "Dockerfile") || asciiEqualFold(base, "Containerfile") ||
-		asciiHasPrefixFold(base, "Dockerfile.") || asciiHasPrefixFold(base, "Containerfile.") {
+	if asciiEqualFold(base, "Dockerfile") || asciiEqualFold(base, "Containerfile") {
 		return langDockerfile
 	}
 	return langNone
 }
 
-func langCacheKey(ext string, lang langID) string {
-	if lang == langDockerfile || ext == "" {
-		return ":dockerfile"
+func detectLangPath(filePath, ext string) langID {
+	base := fastBaseName(filePath)
+	if l := detectLangByFilename(base); l != langNone {
+		return l
 	}
-	return ext
+	if base == "attributes" && (strings.HasSuffix(filePath, "/info/attributes") || filePath == "info/attributes") {
+		return langGitAttributes
+	}
+	if base == "exclude" && (strings.HasSuffix(filePath, "/info/exclude") || filePath == "info/exclude") {
+		return langIgnore
+	}
+	if l := detectLang(ext); l != langNone {
+		return l
+	}
+	// Never classify Elixir or other code files (e.g. dockerfile.ex) as Dockerfiles.
+	if ext == ".ex" || ext == ".exs" {
+		return langNone
+	}
+	if asciiHasPrefixFold(base, "Dockerfile.") || asciiHasPrefixFold(base, "Containerfile.") {
+		return langDockerfile
+	}
+	if strings.HasPrefix(base, ".env.") {
+		return langShell
+	}
+	return langNone
+}
+
+var nativeLangCacheKeys = [...]string{
+	langNone:          "",
+	langGo:            ":go",
+	langGoMod:         ":gomod",
+	langMarkdown:      ":md",
+	langJS:            ":js",
+	langJSON:          ":json",
+	langYAML:          ":yaml",
+	langTOML:          ":toml",
+	langShell:         ":sh",
+	langNix:           ":nix",
+	langPython:        ":py",
+	langRust:          ":rs",
+	langC:             ":c",
+	langAsm:           ":asm",
+	langPTX:           ":ptx",
+	langIgnore:        ":ignore",
+	langGitAttributes: ":gitattrs",
+	langSQL:           ":sql",
+	langJava:          ":java",
+	langSwift:         ":swift",
+	langKotlin:        ":kotlin",
+	langRuby:          ":ruby",
+	langHTML:          ":html",
+	langCSS:           ":css",
+	langHCL:           ":hcl",
+	langProto:         ":proto",
+	langDockerfile:    ":dockerfile",
+	langZig:           ":zig",
+}
+
+func langCacheKey(lang langID) string {
+	if int(lang) < len(nativeLangCacheKeys) {
+		return nativeLangCacheKeys[lang]
+	}
+	return ":native"
 }
 
 // ResolveFenceLangFile normalizes a Markdown fenced code block info language
@@ -150,11 +242,15 @@ func ResolveFenceLangFile(fenceLang string) string {
 	switch low {
 	case "go", "golang":
 		return "fence.go"
+	case "gomod", "go.mod", "go-module", "gowork", "go.work":
+		return "go.mod"
+	case "gosum", "go.sum", "go-checksums":
+		return "go.sum"
 	case "rs", "rust":
 		return "fence.rs"
-	case "py", "python", "python3", "pyi", "starlark", "bzl":
+	case "py", "python", "python3", "pyi", "pycon", "bazel", "starlark", "bzl":
 		return "fence.py"
-	case "js", "javascript", "mjs", "cjs", "node":
+	case "js", "javascript", "mjs", "cjs", "node", "es6":
 		return "fence.js"
 	case "jsx":
 		return "fence.jsx"
@@ -166,15 +262,17 @@ func ResolveFenceLangFile(fenceLang string) string {
 		return "fence.c"
 	case "cpp", "c++", "cc", "cxx", "hpp", "hxx":
 		return "fence.cpp"
+	case "objc", "obj-c", "objective-c", "objectivec", "obj-c++", "objective-c++", "mm":
+		return "fence.mm"
 	case "cuda", "cu", "cuh":
 		return "fence.cu"
 	case "opencl", "cl":
 		return "fence.cl"
 	case "metal":
 		return "fence.metal"
-	case "glsl", "hlsl", "wgsl", "shader":
+	case "glsl", "hlsl", "shader":
 		return "fence.glsl"
-	case "sql", "postgres", "postgresql", "psql", "mysql", "sqlite", "plsql", "tsql":
+	case "sql", "postgres", "postgresql", "psql", "plpgsql", "mysql", "sqlite", "plsql", "tsql":
 		return "fence.sql"
 	case "java":
 		return "fence.java"
@@ -182,64 +280,88 @@ func ResolveFenceLangFile(fenceLang string) string {
 		return "fence.kt"
 	case "swift":
 		return "fence.swift"
-	case "zig":
+	case "zig", "zon":
 		return "fence.zig"
-	case "rb", "ruby":
+	case "rb", "ruby", "jruby", "macruby", "rake":
 		return "fence.rb"
 	case "html", "htm", "xhtml":
 		return "fence.html"
-	case "xml", "svg", "xaml", "plist":
+	case "xml", "svg", "xaml", "plist", "xsd", "xsl", "xslt", "rss", "atom":
 		return "fence.xml"
 	case "vue":
 		return "fence.vue"
 	case "svelte":
 		return "fence.svelte"
-	case "jinja", "jinja2", "j2":
+	case "jinja", "jinja2", "j2", "django":
 		return "fence.j2"
-	case "css":
+	case "css", "postcss", "pcss":
 		return "fence.css"
 	case "scss":
 		return "fence.scss"
 	case "less":
 		return "fence.less"
-	case "hcl", "tf", "tfvars", "terraform":
+	case "hcl", "tf", "tfvars", "terraform", "opentofu", "tofu":
 		return "fence.tf"
-	case "proto", "protobuf", "proto3":
+	case "proto", "protobuf", "proto3", "protocol-buffer":
 		return "fence.proto"
 	case "dockerfile", "docker", "containerfile":
 		return "Dockerfile"
-	case "json":
+	case "json", "geojson", "topojson", "har":
 		return "fence.json"
-	case "jsonc", "json5", "jsonl", "ndjson":
+	case "jsonc", "json5", "jsonl", "ndjson", "json-with-comments":
 		return "fence.jsonc"
 	case "yaml", "yml":
 		return "fence.yaml"
-	case "toml", "ini":
+	case "toml":
 		return "fence.toml"
-	case "sh", "bash", "zsh", "shell", "console", "ksh", "dash", "ash", "fish":
+	case "ini", "cfg", "dosini", "gitconfig":
+		return "fence.ini"
+	case "sh", "bash", "zsh", "shell", "console", "shell-session", "sh-session", "ksh", "dash", "ash", "fish", "env":
 		return "fence.sh"
-	case "nix":
+	case "pwsh", "powershell", "posh", "ps1":
+		return "fence.ps1"
+	case "bat", "batch", "batchfile", "dosbatch", "cmd":
+		return "fence.bat"
+	case "nix", "nixos":
 		return "fence.nix"
-	case "asm", "s", "nasm", "x86", "arm64", "aarch64":
+	case "asm", "s", "nasm", "gas", "assembly", "x86", "arm64", "aarch64":
 		return "fence.s"
 	case "ptx":
 		return "fence.ptx"
 	case "sass":
-		return "fence.sass"
+		return "fence.scss"
 	case "gitignore", "ignore", "dockerignore":
 		return ".gitignore"
-	case "gitattributes":
+	case "gitattributes", "codeowners":
 		return ".gitattributes"
-	case "md", "markdown", "mdx":
+	case "md", "markdown", "mdx", "pandoc":
 		return "fence.md"
 	case "ex", "exs", "elixir":
 		return "fence.ex"
 	case "cs", "csharp", "c#":
 		return "fence.cs"
-	case "makefile", "make", "mk":
+	case "fs", "fsharp", "f#":
+		return "fence.fs"
+	case "makefile", "make", "mk", "bsdmake", "mf":
 		return "Makefile"
+	case "cmake":
+		return "CMakeLists.txt"
+	case "just", "justfile":
+		return "Justfile"
+	case "diff", "patch", "udiff":
+		return "fence.diff"
 	case "graphql", "gql":
 		return "fence.graphql"
+	case "matlab", "octave":
+		return "chroma:MATLAB"
+	case "prolog":
+		return "chroma:Prolog"
+	case "coq", "rocq":
+		return "chroma:Coq"
+	case "verilog", "v":
+		return "chroma:verilog"
+	case "systemverilog", "sv":
+		return "chroma:systemverilog"
 	default:
 		return "fence." + low
 	}
@@ -249,6 +371,8 @@ func nextLangLexState(lang langID, text string, in LexState) LexState {
 	switch lang {
 	case langGo:
 		return nextGoLexState(text, in)
+	case langGoMod:
+		return nextGoModLexState(text, in)
 	case langMarkdown:
 		return nextMarkdownLexState(text, in)
 	case langHTML:
@@ -300,6 +424,8 @@ func highlightLangLineState(lang langID, text string, pal Palette, in LexState) 
 	switch lang {
 	case langGo:
 		return highlightGoLineState(text, pal, in)
+	case langGoMod:
+		return highlightGoModLineState(text, pal, in)
 	case langMarkdown:
 		return highlightMarkdownLineState(text, pal, in)
 	case langC:
@@ -434,6 +560,15 @@ func highlightIgnoreOrAttrsLine(text string, pal Palette, hasGitAttrs bool) []Sp
 		}
 		if j >= trimmedEnd {
 			break
+		}
+		if text[j] == '@' {
+			endOwner := j + 1
+			for endOwner < trimmedEnd && text[endOwner] != ' ' && text[endOwner] != '\t' {
+				endOwner++
+			}
+			spans = appendSpan(spans, n, Span{Start: j, End: endOwner, FG: pal.Type})
+			j = endOwner
+			continue
 		}
 		if text[j] == '-' || text[j] == '!' {
 			spans = appendSpan(spans, n, Span{Start: j, End: j + 1, FG: pal.Keyword})

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/core/linguist"
 )
 
 // ParsedFile is a parsed unified diff section with its header paths and hunks.
@@ -49,6 +50,13 @@ func IndexPatch(data []byte) []Slice {
 		cur.Entry.PatchLength = cur.Length
 		if cur.Entry.Path == "" {
 			cur.Entry.Path = cur.Entry.OldPath
+		}
+		if !cur.Entry.Binary && linguist.IsBinaryPath(cur.Entry.Path) {
+			cur.Entry.Binary = true
+		}
+		if cur.Entry.Binary {
+			cur.Entry.Added = 0
+			cur.Entry.Deleted = 0
 		}
 		slices = append(slices, cur)
 	}
@@ -192,6 +200,11 @@ func ParseSingleFile(data []byte, entry changeset.FileEntry) changeset.FileDiff 
 // ParseSingleFileOpts parses a unified diff payload for a single file into Hunks,
 // optionally skipping eager SplitRows generation when the caller displays unified mode.
 func ParseSingleFileOpts(data []byte, entry changeset.FileEntry, buildSplitRows bool) changeset.FileDiff {
+	if !entry.Binary && linguist.IsBinaryPath(entry.Path) {
+		entry.Binary = true
+		entry.Added = 0
+		entry.Deleted = 0
+	}
 	out := changeset.FileDiff{
 		Entry:  entry,
 		Binary: entry.Binary,
@@ -357,6 +370,18 @@ func ParseSingleFileOpts(data []byte, entry changeset.FileEntry, buildSplitRows 
 			curHunk.SplitRows = BuildSplitRows(curHunk.Lines)
 		}
 		out.Hunks = append(out.Hunks, curHunk)
+	}
+	// Catch extensionless PDFs (e.g. ReportLab ASCII %PDF-1.4 files without NUL bytes).
+	if len(out.Hunks) > 0 && (out.Hunks[0].NewStart <= 1 || out.Hunks[0].OldStart <= 1) && len(out.Hunks[0].Lines) > 0 {
+		first := strings.TrimPrefix(out.Hunks[0].Lines[0].Text, "\xef\xbb\xbf")
+		if strings.HasPrefix(first, "%PDF-") {
+			out.Binary = true
+			out.Entry.Binary = true
+			out.Entry.Added = 0
+			out.Entry.Deleted = 0
+			out.Hunks = nil
+			return out
+		}
 	}
 	// Keep Added/Deleted accurate after incremental watch reloads.
 	if len(out.Hunks) > 0 {

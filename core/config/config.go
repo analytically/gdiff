@@ -27,6 +27,7 @@ type Config struct {
 	AgentNotes          *bool                     `toml:"agent_notes"`
 	HideMermaid         *bool                     `toml:"hide_mermaid"`
 	HideGoImports       *bool                     `toml:"hide_go_imports"`
+	CollapseGenerated   *bool                     `toml:"collapse_generated"`
 	RenderMarkdown      *bool                     `toml:"render_markdown"`
 	IgnoreWhitespace    *bool                     `toml:"ignore_whitespace"`
 	IgnoreMode          string                    `toml:"ignore_mode"`

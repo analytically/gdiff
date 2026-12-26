@@ -141,6 +141,7 @@ func (a *App) scrollDirectByWheel(delta int, sidebar bool) {
 		return
 	}
 	a.pendingDiffAnchor = diffScrollAnchor{}
+	a.noteManualDiffScroll()
 	a.scrollY += delta
 	a.clampScroll(a.bodyH())
 	if !a.focusSidebar {
@@ -280,6 +281,7 @@ func (a *App) diffTargetY() int {
 
 // scrollToDiff sets (or eases toward) an absolute diff-pane target row.
 func (a *App) scrollToDiff(target int) {
+	a.noteManualDiffScroll()
 	a.pendingDiffAnchor = diffScrollAnchor{}
 	maxScroll := a.maxDiffScroll(a.bodyH())
 	if target < 0 {
@@ -358,6 +360,7 @@ func (a *App) scrollByWheel(delta int, sidebar bool) {
 		return
 	}
 	if !sidebar {
+		a.noteManualDiffScroll()
 		a.pendingDiffAnchor = diffScrollAnchor{}
 	}
 	if !smoothScrollEnabled() || a.runCtx == nil || a.screen == nil {

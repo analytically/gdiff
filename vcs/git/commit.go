@@ -8,10 +8,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/diff"
 	"github.com/analytically/gdiff/diff/coverage"
+	"github.com/analytically/gdiff/diff/search"
 )
 
 // CommitMeta holds full metadata for a single commit shown in `gdiff show`.
@@ -134,6 +136,159 @@ func LoadCommitMeta(ctx context.Context, repoDir, ref string) (CommitMeta, error
 		Subject:   parts[8],
 		Body:      strings.TrimSpace(parts[9]),
 	}, nil
+}
+
+// CommitSearchHit represents a commit matching a message, author, SHA, or code-diff pickaxe query.
+type CommitSearchHit struct {
+	Meta      CommitMeta
+	MatchKind string // "sha", "message", "author", or "diff"
+	Snippet   string
+}
+
+// SearchCommits searches repository history by SHA prefix, commit message (`--grep`),
+// author (`--author`), and code diff pickaxe (`-S`) using smart-case matching.
+func SearchCommits(ctx context.Context, repoDir, query string, maxResults int) ([]CommitSearchHit, error) {
+	q := strings.TrimSpace(query)
+	if repoDir == "" || q == "" {
+		return nil, nil
+	}
+	if maxResults <= 0 {
+		maxResults = 60
+	}
+	hasUpper := false
+	for _, r := range q {
+		if unicode.IsUpper(r) {
+			hasUpper = true
+			break
+		}
+	}
+
+	var out []CommitSearchHit
+	seen := make(map[string]bool, maxResults)
+	addHit := func(m CommitMeta, kind, snippet string) {
+		if m.Hash == "" || seen[m.Hash] || len(out) >= maxResults {
+			return
+		}
+		seen[m.Hash] = true
+		out = append(out, CommitSearchHit{
+			Meta:      m,
+			MatchKind: kind,
+			Snippet:   snippet,
+		})
+	}
+
+	// 1. Direct commit SHA / ref lookup when query looks like a hex SHA prefix (>= 4 hex chars).
+	if isHexQuery(q) && len(q) >= 4 {
+		if m, err := LoadCommitMeta(ctx, repoDir, q); err == nil && strings.HasPrefix(strings.ToLower(m.Hash), strings.ToLower(q)) {
+			addHit(m, "sha", m.Subject)
+		}
+	}
+
+	// 2. Commit subject & body search (`git log --grep`).
+	grepArgs := []string{"log", "-n", strconv.Itoa(maxResults), "--fixed-strings"}
+	if !hasUpper {
+		grepArgs = append(grepArgs, "--regexp-ignore-case")
+	}
+	grepArgs = append(grepArgs, "--grep="+q)
+	for _, m := range runCommitSearchLog(ctx, repoDir, grepArgs) {
+		snip := m.Subject
+		if search.IndexSmartCase(m.Subject, q) < 0 && m.Body != "" {
+			for _, bl := range strings.Split(m.Body, "\n") {
+				bt := strings.TrimSpace(bl)
+				if bt != "" && search.IndexSmartCase(bt, q) >= 0 {
+					snip = m.Subject + " — " + bt
+					break
+				}
+			}
+		}
+		addHit(m, "message", snip)
+	}
+
+	// 3. Commit author search (`git log --author`).
+	if len(out) < maxResults {
+		authArgs := []string{"log", "-n", strconv.Itoa(maxResults - len(out)), "--fixed-strings"}
+		if !hasUpper {
+			authArgs = append(authArgs, "--regexp-ignore-case")
+		}
+		authArgs = append(authArgs, "--author="+q)
+		for _, m := range runCommitSearchLog(ctx, repoDir, authArgs) {
+			addHit(m, "author", m.Subject+" ("+m.Author+")")
+		}
+	}
+
+	// 4. Code-diff pickaxe (`git log -S <query>`) for symbols/identifiers (>= 3 bytes).
+	if len(q) >= 3 && len(out) < maxResults && ctx.Err() == nil {
+		pickLimit := min(40, maxResults-len(out))
+		pickArgs := []string{"log", "-n", strconv.Itoa(pickLimit)}
+		if !hasUpper {
+			pickArgs = append(pickArgs, "--regexp-ignore-case")
+		}
+		pickArgs = append(pickArgs, "-S"+q)
+		for _, m := range runCommitSearchLog(ctx, repoDir, pickArgs) {
+			addHit(m, "diff", "[code diff] "+m.Subject)
+		}
+	}
+
+	return out, nil
+}
+
+func isHexQuery(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return len(s) > 0
+}
+
+func runCommitSearchLog(ctx context.Context, repoDir string, extraArgs []string) []CommitMeta {
+	const fieldSep = "\x1f"
+	const recSep = "\x1e"
+	format := "%H" + fieldSep + "%h" + fieldSep + "%P" + fieldSep + "%D" + fieldSep + "%an" + fieldSep + "%ad" + fieldSep + "%ct" + fieldSep + "%s" + fieldSep + "%b" + recSep
+	args := make([]string, 0, len(extraArgs)+4)
+	args = append(args, "--no-optional-locks")
+	args = append(args, extraArgs...)
+	args = append(args, "--date=format-local:%Y-%m-%d", "--decorate=short", "--format="+format)
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = repoDir
+	cmd.Env = append(gitEnv(), "TZ=UTC")
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	if err := cmd.Run(); err != nil && stdout.Len() == 0 {
+		return nil
+	}
+	raw := stdout.String()
+	recs := strings.Split(raw, recSep)
+	out := make([]CommitMeta, 0, len(recs))
+	for _, rec := range recs {
+		rec = strings.TrimLeft(rec, "\r\n")
+		if rec == "" {
+			continue
+		}
+		parts := strings.SplitN(rec, fieldSep, 9)
+		if len(parts) < 9 {
+			continue
+		}
+		ts, _ := strconv.ParseInt(strings.TrimSpace(parts[6]), 10, 64)
+		day := ""
+		if ts > 0 {
+			day = time.Unix(ts, 0).Local().Format("Jan 2, 2006")
+		}
+		out = append(out, CommitMeta{
+			Hash:      strings.TrimSpace(parts[0]),
+			Short:     strings.TrimSpace(parts[1]),
+			Parents:   strings.TrimSpace(parts[2]),
+			Refs:      strings.TrimSpace(parts[3]),
+			Author:    parts[4],
+			Date:      parts[5],
+			Timestamp: ts,
+			Day:       day,
+			Subject:   parts[7],
+			Body:      strings.TrimSpace(parts[8]),
+		})
+	}
+	return out
 }
 
 // BuildAgentReviewPack formats a full commit (metadata + patch + inline notes + uncovered lines + rebase recipe)

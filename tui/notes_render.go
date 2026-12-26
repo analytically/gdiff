@@ -598,6 +598,7 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 					}
 					a.recordCodeRow(ry, contentL, subjEnd-contentL, selSideUnified, head, 0)
 					a.registerIssueLinks(contentL, ry, subjEnd, head)
+					a.highlightPlainRowSearch(contentL, ry, subjEnd, head)
 				}
 			} else if subjEnd > x+6 {
 				sx := drawText(a.screen, x+2, ry, subjEnd, " ", st)
@@ -609,6 +610,7 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 				}
 				drawText(a.screen, sx, ry, subjEnd, " ", st)
 				a.recordCodeRow(ry, x+3, subjEnd-(x+4), selSideUnified, head, 0)
+				a.highlightPlainRowSearch(x+3, ry, subjEnd-1, head)
 			}
 		case cardH - 1:
 			trackW := w
@@ -688,6 +690,7 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 			}
 			drawTextEllipRight(a.screen, contentL, ry, contentR, lines[i], st)
 			a.recordCodeRow(ry, contentL, contentR-contentL, selSideUnified, lines[i], 0)
+			a.highlightPlainRowSearch(contentL, ry, contentR, lines[i])
 			if bodyScroll == 0 && i == 0 && m.IsMerge() && strings.Contains(lines[i], " parents: ") {
 				a.registerParentCommitLinks(contentL, ry, contentR, lines[i], m)
 			} else {
@@ -697,4 +700,37 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 		drawn++
 	}
 	return drawn
+}
+
+func (a *App) highlightPlainRowSearch(xStart, y, xEnd int, text string) {
+	if a.searchQuery == "" || text == "" || xStart >= xEnd {
+		return
+	}
+	spans := findAllCaseInsensitive(text, a.searchQuery)
+	if len(spans) == 0 {
+		return
+	}
+	hiSt := tcell.StyleDefault.Background(a.theme.SearchBG).Foreground(a.theme.SearchFG).Bold(true)
+	col := xStart
+	byteOff := 0
+	si := 0
+	for _, r := range text {
+		if col >= xEnd || si >= len(spans) {
+			break
+		}
+		rw := textDisplayWidth(string(r))
+		inMatch := byteOff >= spans[si].Start && byteOff < spans[si].End
+		if inMatch && col+rw <= xEnd {
+			ch, comb, _, _ := a.screen.GetContent(col, y)
+			if ch == '…' {
+				break
+			}
+			a.screen.SetContent(col, y, r, comb, hiSt)
+		}
+		byteOff += len(string(r))
+		for si < len(spans) && byteOff >= spans[si].End {
+			si++
+		}
+		col += rw
+	}
 }

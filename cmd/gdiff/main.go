@@ -350,6 +350,7 @@ func isReviewFlag(flag string) bool {
 	switch name {
 	case "--mode", "--cursor-line", "--theme", "--agent-context", "--coverage", "--no-coverage",
 		"--hide-mermaid", "--no-hide-mermaid", "--hide-go-imports", "--no-hide-go-imports",
+		"--collapse-generated", "--no-collapse-generated",
 		"--render-markdown", "--no-render-markdown",
 		"--italic-comments", "--no-italic-comments",
 		"--ignore-whitespace", "--no-ignore-whitespace", "--ignore-all-space", "--pager",
@@ -1490,6 +1491,10 @@ func runReview(ctx context.Context, cmd string, args []string, experimental bool
 			opts.HideGoImports = true
 		case a == "--no-hide-go-imports":
 			opts.HideGoImports = false
+		case a == "--collapse-generated":
+			opts.CollapseGenerated = true
+		case a == "--no-collapse-generated":
+			opts.CollapseGenerated = false
 		case a == "--render-markdown":
 			opts.RenderMarkdown = true
 		case a == "--no-render-markdown":
@@ -1814,19 +1819,20 @@ func runReview(ctx context.Context, cmd string, args []string, experimental bool
 func defaultOptions(repoDir string) changeset.Options {
 	cfg := config.Load(repoDir)
 	opts := changeset.Options{
-		Source:         changeset.SourceWorkingTree,
-		Mode:           parseMode(cfg.Mode),
-		CursorLine:     "row",
-		ShowSidebar:    true,
-		LineNumbers:    true,
-		HunkHeaders:    true,
-		AgentNotes:     true,
-		ItalicComments: true,
-		TabWidth:       4,
-		FileGap:        1,
-		ScrollOff:      3,
-		Theme:          cfg.Theme,
-		RepoDir:        repoDir,
+		Source:            changeset.SourceWorkingTree,
+		Mode:              parseMode(cfg.Mode),
+		CursorLine:        "row",
+		ShowSidebar:       true,
+		LineNumbers:       true,
+		HunkHeaders:       true,
+		AgentNotes:        true,
+		ItalicComments:    true,
+		CollapseGenerated: true,
+		TabWidth:          4,
+		FileGap:           1,
+		ScrollOff:         3,
+		Theme:             cfg.Theme,
+		RepoDir:           repoDir,
 	}
 	if opts.Theme == "" {
 		opts.Theme = theme.DefaultThemeID
@@ -1858,6 +1864,9 @@ func defaultOptions(repoDir string) changeset.Options {
 	}
 	if cfg.HideGoImports != nil {
 		opts.HideGoImports = *cfg.HideGoImports
+	}
+	if cfg.CollapseGenerated != nil {
+		opts.CollapseGenerated = *cfg.CollapseGenerated
 	}
 	if cfg.RenderMarkdown != nil {
 		opts.RenderMarkdown = *cfg.RenderMarkdown
@@ -1962,6 +1971,9 @@ func defaultOptions(repoDir string) changeset.Options {
 	if prefs.HideGoImports != nil {
 		opts.HideGoImports = *prefs.HideGoImports
 	}
+	if prefs.CollapseGenerated != nil {
+		opts.CollapseGenerated = *prefs.CollapseGenerated
+	}
 	if prefs.RenderMarkdown != nil {
 		opts.RenderMarkdown = *prefs.RenderMarkdown
 	}
@@ -2047,6 +2059,10 @@ func applyReviewFlags(opts *changeset.Options, args []string) error {
 			opts.HideGoImports = true
 		case a == "--no-hide-go-imports":
 			opts.HideGoImports = false
+		case a == "--collapse-generated":
+			opts.CollapseGenerated = true
+		case a == "--no-collapse-generated":
+			opts.CollapseGenerated = false
 		case a == "--render-markdown":
 			opts.RenderMarkdown = true
 		case a == "--no-render-markdown":

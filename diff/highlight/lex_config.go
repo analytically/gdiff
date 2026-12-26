@@ -821,3 +821,153 @@ func highlightTOMLLineState(text string, pal Palette, in LexState) ([]Span, LexS
 	}
 	return spans, out
 }
+
+// ---------------- Go Modules (go.mod, go.work, go.sum) ----------------
+
+func nextGoModLexState(text string, in LexState) LexState {
+	return nextJSONLexState(text, in)
+}
+
+func isGoModDirective(word string) bool {
+	switch word {
+	case "module", "go", "toolchain", "require", "replace", "exclude", "retract", "use", "godebug", "ignore":
+		return true
+	}
+	return false
+}
+
+func isGoModVersionToken(tok string) bool {
+	if len(tok) < 2 {
+		return false
+	}
+	if tok[0] == 'v' && tok[1] >= '0' && tok[1] <= '9' {
+		return true
+	}
+	if tok[0] >= '0' && tok[0] <= '9' && strings.IndexByte(tok, '.') > 0 {
+		return true
+	}
+	if strings.HasPrefix(tok, "go1.") && len(tok) > 4 && tok[4] >= '0' && tok[4] <= '9' {
+		return true
+	}
+	return tok == "default" || tok == "latest" || tok == "none" || tok == "upgrade" || tok == "patch"
+}
+
+func highlightGoModLineState(text string, pal Palette, in LexState) ([]Span, LexState) {
+	n := len(text)
+	var spans []Span
+	i := 0
+	out := StateNormal
+	if in == stateBlockComment {
+		var open bool
+		spans, i, open = consumeBlockCommentPrefix(text, pal)
+		if open {
+			return spans, stateBlockComment
+		}
+	}
+
+	firstTok := true
+	for i < n {
+		ch := text[i]
+		if ch == ' ' || ch == '\t' || ch == '\r' {
+			i++
+			continue
+		}
+		if ch == '/' && i+1 < n && text[i+1] == '/' {
+			spans = appendSpan(spans, n, Span{Start: i, End: n, FG: pal.Comment, Italic: pal.commentItalic()})
+			break
+		}
+		if ch == '/' && i+1 < n && text[i+1] == '*' {
+			j := i + 2
+			for j+1 < n && (text[j] != '*' || text[j+1] != '/') {
+				j++
+			}
+			end := n
+			if j+1 < n {
+				end = j + 2
+			} else {
+				out = stateBlockComment
+			}
+			spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
+			i = end
+			continue
+		}
+		if ch == '=' && i+1 < n && text[i+1] == '>' {
+			spans = appendSpan(spans, n, Span{Start: i, End: i + 2, FG: pal.Keyword})
+			i += 2
+			firstTok = false
+			continue
+		}
+		if ch == '(' || ch == ')' || ch == '[' || ch == ']' || ch == ',' {
+			if pal.Muted != 0 {
+				spans = appendSpan(spans, n, Span{Start: i, End: i + 1, FG: pal.Muted})
+			}
+			i++
+			firstTok = false
+			continue
+		}
+		if ch == '"' || ch == '`' {
+			q := ch
+			j := i + 1
+			for j < n {
+				if q == '"' && text[j] == '\\' && j+1 < n {
+					j += 2
+					continue
+				}
+				if text[j] == q {
+					j++
+					break
+				}
+				j++
+			}
+			spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.String})
+			i = j
+			firstTok = false
+			continue
+		}
+
+		// Scan whitespace-delimited bare token (stopping before //, /*, =>, or punctuation).
+		j := i
+		for j < n {
+			c := text[j]
+			if c == ' ' || c == '\t' || c == '\r' || c == '(' || c == ')' || c == '[' || c == ']' || c == ',' || c == '"' || c == '`' {
+				break
+			}
+			if c == '/' && j+1 < n && (text[j+1] == '/' || text[j+1] == '*') {
+				break
+			}
+			if c == '=' && j+1 < n && text[j+1] == '>' {
+				break
+			}
+			j++
+		}
+		if j == i {
+			i++
+			continue
+		}
+		tok := text[i:j]
+		switch {
+		case firstTok && isGoModDirective(tok):
+			spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Keyword})
+		case strings.HasPrefix(tok, "h1:") && len(tok) > 3:
+			spans = appendSpan(spans, n, Span{Start: i, End: i + 3, FG: pal.Func})
+			spans = appendSpan(spans, n, Span{Start: i + 3, End: j, FG: pal.String})
+		case strings.HasSuffix(tok, "/go.mod") && isGoModVersionToken(tok[:len(tok)-len("/go.mod")]):
+			split := j - len("/go.mod")
+			spans = appendSpan(spans, n, Span{Start: i, End: split, FG: pal.Number})
+			spans = appendSpan(spans, n, Span{Start: split, End: j, FG: pal.Keyword})
+		case isGoModVersionToken(tok):
+			spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
+		case strings.IndexByte(tok, '=') > 0:
+			eq := strings.IndexByte(tok, '=')
+			spans = appendSpan(spans, n, Span{Start: i, End: i + eq, FG: pal.Func})
+			if i+eq+1 < j {
+				spans = appendSpan(spans, n, Span{Start: i + eq + 1, End: j, FG: pal.Number})
+			}
+		default:
+			spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Type})
+		}
+		firstTok = false
+		i = j
+	}
+	return spans, out
+}

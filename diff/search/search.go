@@ -16,28 +16,64 @@ import (
 	"github.com/analytically/gdiff/core/changeset"
 )
 
-// Scope selects whether to search only changed files or the full repository.
+// Scope selects whether to search changed files, the full repository, or commit history.
 type Scope byte
 
 const (
 	ScopeModified Scope = iota
 	ScopeRepo
+	ScopeCommits
 )
 
 func (s Scope) String() string {
-	if s == ScopeRepo {
+	switch s {
+	case ScopeRepo:
 		return "repo"
+	case ScopeCommits:
+		return "commits"
+	default:
+		return "modified"
 	}
-	return "modified"
 }
 
 // Match represents one search hit.
 type Match struct {
-	File     string
-	Line     int
-	Col      int
-	Text     string
-	Modified bool
+	File       string
+	Line       int
+	Col        int
+	Text       string
+	Modified   bool
+	OldSide    bool   // true when hit is on a deleted (-) diff line (Line == OldNum)
+	CommitHash string // non-empty for ScopeCommits hits
+	CommitMeta bool   // true when hit is in the active commit's message/author/SHA
+}
+
+// IndexCaseFold returns the byte index of query in text matched case-insensitively,
+// or -1 if absent. Matches the on-screen yellow highlight behavior in tui/render.go.
+func IndexCaseFold(text, query string) int {
+	if query == "" {
+		return 0
+	}
+	return indexSmartCaseBytes(text, query, false)
+}
+
+// SearchDiffsCaseFold scans loaded diffs case-insensitively (matching terminal Cmd+F
+// and gdiff's on-screen yellow search highlight spans).
+func SearchDiffsCaseFold(query string, modSet map[string]bool, diffs []changeset.FileDiff, maxResults int) []Match {
+	q := strings.TrimSpace(query)
+	if q == "" || maxResults <= 0 {
+		return nil
+	}
+	return searchInMemoryWithCase(q, modSet, diffs, maxResults, false, false)
+}
+
+// IndexSmartCase returns the byte index of query in text using smart-case
+// (case-insensitive unless query contains an uppercase letter), or -1 if absent.
+func IndexSmartCase(text, query string) int {
+	if query == "" {
+		return 0
+	}
+	return indexSmartCaseBytes(text, query, hasUpperRune(query))
 }
 
 // HasRipgrep reports whether `rg` is available on PATH.
@@ -49,6 +85,12 @@ func HasRipgrep() bool {
 // Run executes a fast fixed-string smart-case search using ripgrep when available,
 // falling back to scanning loaded diffs in memory.
 func Run(ctx context.Context, repoDir, query string, scope Scope, modifiedPaths []string, diffs []changeset.FileDiff, maxResults int) ([]Match, string) {
+	return RunAtRef(ctx, repoDir, "", query, scope, modifiedPaths, diffs, maxResults)
+}
+
+// RunAtRef behaves like Run, but when gitRef is non-empty and scope is ScopeRepo,
+// it searches the exact Git tree at gitRef via `git grep` instead of the working tree on disk.
+func RunAtRef(ctx context.Context, repoDir, gitRef, query string, scope Scope, modifiedPaths []string, diffs []changeset.FileDiff, maxResults int) ([]Match, string) {
 	q := strings.TrimSpace(query)
 	if q == "" {
 		return nil, ""
@@ -59,6 +101,16 @@ func Run(ctx context.Context, repoDir, query string, scope Scope, modifiedPaths 
 	modSet := make(map[string]bool, len(modifiedPaths))
 	for _, p := range modifiedPaths {
 		modSet[filepath.ToSlash(p)] = true
+	}
+
+	trimmedRef := strings.TrimSpace(gitRef)
+	if scope == ScopeRepo && repoDir != "" && trimmedRef != "" && !strings.HasPrefix(trimmedRef, "-") {
+		if matches, err := runGitGrepRef(ctx, repoDir, trimmedRef, q, modSet, maxResults); err == nil {
+			return matches, "git"
+		}
+		if ctx.Err() != nil {
+			return nil, "git"
+		}
 	}
 
 	if repoDir != "" && HasRipgrep() {
@@ -161,6 +213,52 @@ func runRipgrep(ctx context.Context, repoDir, query string, scope Scope, modifie
 	return out, nil
 }
 
+func runGitGrepRef(ctx context.Context, repoDir, gitRef, query string, modSet map[string]bool, maxResults int) ([]Match, error) {
+	args := []string{
+		"--no-optional-locks",
+		"grep",
+		"--no-color",
+		"-n",
+		"--column",
+		"-I",
+		"-F",
+		"--max-depth", "-1",
+	}
+	if !hasUpperRune(query) {
+		args = append(args, "-i")
+	}
+	args = append(args, "-e", query, gitRef)
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = repoDir
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	err := cmd.Run()
+	if err != nil && stdout.Len() == 0 {
+		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 {
+			return nil, nil
+		}
+		return nil, err
+	}
+	prefix := gitRef + ":"
+	var out []Match
+	sc := bufio.NewScanner(&stdout)
+	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		line := strings.TrimPrefix(sc.Text(), prefix)
+		m, ok := parseRGLine(line)
+		if !ok {
+			continue
+		}
+		m.File = strings.TrimPrefix(filepath.ToSlash(m.File), "./")
+		m.Modified = modSet[m.File]
+		out = append(out, m)
+		if len(out) >= maxResults {
+			break
+		}
+	}
+	return out, nil
+}
+
 // parseRGLine parses `file:line:col:text` without breaking on colons inside file paths or text.
 func parseRGLine(raw string) (Match, bool) {
 	// Scan for the first `:digits:digits:` boundary where file is non-empty.
@@ -244,7 +342,10 @@ func searchInMemory(query string, modSet map[string]bool, diffs []changeset.File
 }
 
 func searchInMemoryFiltered(query string, modSet map[string]bool, diffs []changeset.FileDiff, maxResults int, deletedOnly bool) []Match {
-	caseSensitive := hasUpperRune(query)
+	return searchInMemoryWithCase(query, modSet, diffs, maxResults, deletedOnly, hasUpperRune(query))
+}
+
+func searchInMemoryWithCase(query string, modSet map[string]bool, diffs []changeset.FileDiff, maxResults int, deletedOnly, caseSensitive bool) []Match {
 	var out []Match
 	for _, f := range diffs {
 		if f.Binary || f.Skipped {
@@ -257,8 +358,9 @@ func searchInMemoryFiltered(query string, modSet map[string]bool, diffs []change
 					continue
 				}
 				if idx := indexSmartCaseBytes(ln.Text, query, caseSensitive); idx >= 0 {
+					oldSide := ln.Kind == changeset.LineDelete
 					lineNum := ln.NewNum
-					if ln.Kind == changeset.LineDelete {
+					if oldSide {
 						lineNum = ln.OldNum
 					}
 					out = append(out, Match{
@@ -267,6 +369,7 @@ func searchInMemoryFiltered(query string, modSet map[string]bool, diffs []change
 						Col:      idx + 1,
 						Text:     ln.Text,
 						Modified: modSet[filepath.ToSlash(f.Entry.Path)],
+						OldSide:  oldSide,
 					})
 					if len(out) >= maxResults {
 						return out

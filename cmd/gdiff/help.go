@@ -128,6 +128,8 @@ Options:
   --no-hide-mermaid             show fenced mermaid diagrams in Markdown diffs
   --hide-go-imports             collapse import blocks in Go diffs
   --no-hide-go-imports          show import blocks in Go diffs
+  --collapse-generated          auto-collapse generated, lockfile, and vendored diffs
+  --no-collapse-generated       expand generated, lockfile, and vendored diffs by default
   --render-markdown             render Markdown diffs as styled prose
   --no-render-markdown          show raw Markdown syntax in diffs
   --ignore-whitespace           ignore whitespace-only changes (git diff -w)
@@ -182,6 +184,8 @@ Options:
   --no-hide-mermaid             show fenced mermaid diagrams in Markdown diffs
   --hide-go-imports             collapse import blocks in Go diffs
   --no-hide-go-imports          show import blocks in Go diffs
+  --collapse-generated          auto-collapse generated, lockfile, and vendored diffs
+  --no-collapse-generated       expand generated, lockfile, and vendored diffs by default
   --render-markdown             render Markdown diffs as styled prose
   --no-render-markdown          show raw Markdown syntax in diffs
   --ignore-whitespace           ignore whitespace-only changes (git diff -w)

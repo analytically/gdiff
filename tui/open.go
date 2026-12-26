@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -13,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/core/linguist"
 	"github.com/analytically/gdiff/core/theme"
 	"github.com/analytically/gdiff/diff/highlight"
 	"github.com/gdamore/tcell/v2"
@@ -66,11 +66,14 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 		}
 	}
 
+	openAttrs := linguist.LoadGitAttributes(opts.RepoDir)
 	var curPath string
+	var curHLPath string
 	var lines []string
 	var loadMsg string
 	loadFile := func(p string) {
 		curPath = p
+		curHLPath = p
 		loadMsg = ""
 		st, err := os.Stat(p)
 		if err != nil {
@@ -81,6 +84,15 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 		if st.IsDir() {
 			lines = nil
 			loadMsg = "(directory — press Enter to open)"
+			return
+		}
+		if linguist.IsBinaryPath(p) {
+			lines = nil
+			if isPDFPath(p) {
+				loadMsg = fmt.Sprintf("PDF document (%s)", formatByteSize(st.Size()))
+			} else {
+				loadMsg = fmt.Sprintf("binary file (%s)", formatByteSize(st.Size()))
+			}
 			return
 		}
 		if st.Size() > maxOpenFileBytes {
@@ -94,16 +106,13 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 			loadMsg = err.Error()
 			return
 		}
-		sample := raw
-		if len(sample) > 8192 {
-			sample = sample[:8192]
-		}
-		if bytes.IndexByte(sample, 0) >= 0 {
+		if linguist.IsBinaryContent(p, raw) {
 			lines = nil
 			loadMsg = "binary file"
 			return
 		}
 		lines = strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+		curHLPath = resolveSliceHLPathWithAttrs(p, opts.RepoDir, openAttrs, lines)
 	}
 
 	if initialFile != "" {
@@ -263,11 +272,9 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 				scrollX = 0
 			}
 			lastMaxScrollX = visMax
-			hlPath := curPath
-			if filepath.Ext(curPath) == "" && len(lines) > 0 {
-				if syn := highlight.DetectLangByShebang(lines[0]); syn != "" {
-					hlPath = syn
-				}
+			hlPath := curHLPath
+			if hlPath == "" {
+				hlPath = curPath
 			}
 			lexState := highlight.StateNormal
 			for li := 0; li < scrollY && li < len(lines); li++ {

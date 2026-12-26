@@ -22,6 +22,7 @@ type Preferences struct {
 	TransparentCode    *bool  `json:"transparentCode,omitempty"`
 	HideMermaid        *bool  `json:"hideMermaid,omitempty"`
 	HideGoImports      *bool  `json:"hideGoImports,omitempty"`
+	CollapseGenerated  *bool  `json:"collapseGenerated,omitempty"`
 	RenderMarkdown     *bool  `json:"renderMarkdown,omitempty"`
 	IgnoreWhitespace   *bool  `json:"ignoreWhitespace,omitempty"`
 	IgnoreMode         string `json:"ignoreMode,omitempty"`

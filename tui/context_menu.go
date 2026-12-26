@@ -41,6 +41,29 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 			return nil
 		}
 		m := a.searchMatches[a.searchCursor]
+		if m.CommitHash != "" {
+			short := m.CommitHash
+			if len(short) > 10 {
+				short = short[:10]
+			}
+			return []menuItem{
+				{label: "Open commit " + short, hint: "↵", action: func(a *App) bool {
+					a.jumpToSearchMatch()
+					return false
+				}},
+				{separator: true},
+				{label: "Copy commit SHA", action: func(a *App) bool {
+					_ = copyToClipboard(m.CommitHash)
+					a.statusMsg = "copied " + short
+					return false
+				}},
+				{label: "Copy subject", action: func(a *App) bool {
+					_ = copyToClipboard(strings.TrimSpace(m.Text))
+					a.statusMsg = "copied commit subject"
+					return false
+				}},
+			}
+		}
 		ptr := fmt.Sprintf("%s:%d", m.File, m.Line)
 		disp := ellipsizeLeft(ptr, 30)
 		_, inDiff := a.pathIndex[m.File]
@@ -267,9 +290,7 @@ func (a *App) buildContextMenuItems(mx, my int) []menuItem {
 					return false
 				}},
 				{label: collapseLabel, action: func(a *App) bool {
-					a.slots[idx].collapsed = !a.slots[idx].collapsed
-					a.layout.updateFile(a.slots, idx, a.currentSplit(), a.opts.HunkHeaders)
-					a.clampScroll(a.bodyH())
+					a.toggleSlotCollapsed(idx)
 					return false
 				}},
 				{label: "Expand/collapse context", action: func(a *App) bool {

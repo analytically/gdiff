@@ -63,9 +63,12 @@ func (s LexState) base() LexState {
 // SupportsMultilineState reports whether filePath has cross-line lexical state
 // (multiline block comments, raw/triple strings, heredocs, code fences, or embedded <script>/<style>).
 func SupportsMultilineState(filePath string) bool {
+	if strings.HasPrefix(filePath, "chroma:") {
+		return false
+	}
 	ext := fastExtLower(filePath)
 	switch detectLangPath(filePath, ext) {
-	case langGo, langMarkdown, langC, langRust, langJS, langPython, langSQL,
+	case langGo, langGoMod, langMarkdown, langC, langRust, langJS, langPython, langSQL,
 		langJava, langSwift, langKotlin, langZig, langHTML, langCSS, langHCL,
 		langProto, langJSON, langTOML, langShell, langNix, langDockerfile,
 		langAsm, langPTX:
@@ -107,49 +110,6 @@ func elixirTripleStateParams(in LexState) (quote byte, raw bool, ok bool) {
 
 func isRawElixirHeredoc(text string, i int) bool {
 	return i >= 2 && text[i-2] == '~' && text[i-1] >= 'A' && text[i-1] <= 'Z' && (i == 2 || !isFastIdentPart(text[i-3]))
-}
-
-// DetectLangByShebang maps a '#!' first line to a synthetic filename so
-// extensionless scripts get syntax highlighting (matching GitHub's behavior).
-func DetectLangByShebang(firstLine string) string {
-	if !strings.HasPrefix(firstLine, "#!") {
-		return ""
-	}
-	line := strings.TrimSpace(firstLine[2:])
-	fields := strings.Fields(line)
-	if len(fields) == 0 {
-		return ""
-	}
-	cmd := filepath.Base(fields[0])
-	if cmd == "env" {
-		for _, f := range fields[1:] {
-			if strings.HasPrefix(f, "-") || strings.Contains(f, "=") {
-				continue
-			}
-			cmd = filepath.Base(f)
-			break
-		}
-	}
-	switch {
-	case cmd == "sh" || cmd == "bash" || cmd == "zsh" || cmd == "dash" || cmd == "ksh" || cmd == "ash":
-		return "script.sh"
-	case strings.HasPrefix(cmd, "python"):
-		return "script.py"
-	case cmd == "node" || cmd == "nodejs" || cmd == "deno" || cmd == "bun":
-		return "script.js"
-	case cmd == "ruby":
-		return "script.rb"
-	case cmd == "perl":
-		return "script.pl"
-	case strings.HasPrefix(cmd, "lua"):
-		return "script.lua"
-	case strings.HasPrefix(cmd, "tclsh") || cmd == "wish" || cmd == "expect":
-		return "script.tcl"
-	case cmd == "awk" || cmd == "gawk":
-		return "script.awk"
-	default:
-		return ""
-	}
 }
 
 // Span represents a colored byte range within a single line.
@@ -278,6 +238,9 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 	}
 	ext := fastExtLower(filePath)
 	lang := detectLangPath(filePath, ext)
+	if lang == langPTX && ext == ".sass" && isSassStylesheetLine(text) {
+		lang = langCSS
+	}
 	if lang == langShell {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -373,6 +336,9 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 
 	ext := fastExtLower(filePath)
 	lang := detectLangPath(filePath, ext)
+	if lang == langPTX && ext == ".sass" && isSassStylesheetLine(text) {
+		lang = langCSS
+	}
 	isElixir := ext == ".ex" || ext == ".exs"
 	if in != StateNormal {
 		switch {
@@ -418,9 +384,9 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 		}
 	}
 
-	// Native zero-regex scanner path for all 25 built-in languages.
+	// Native zero-regex scanner path for all 26 built-in languages.
 	if lang != langNone {
-		key := langCacheKey(ext, lang)
+		key := langCacheKey(lang)
 		fc, ok := h.cache[key]
 		if !ok {
 			fc = &fileCache{lines: make(map[string][]Span), states: make(map[string]LexState)}
@@ -459,16 +425,22 @@ func (h *Highlighter) chromaLineStateLocked(filePath, ext, text string, isElixir
 	fc, ok := h.cache[filePath]
 	if !ok {
 		lexKey := ext
-		if lexKey == "" {
+		if strings.HasPrefix(filePath, "chroma:") {
+			lexKey = filePath
+		} else if lexKey == "" || lexKey == ".txt" {
 			lexKey = filepath.Base(filePath)
 		}
 		lex, lCached := h.extLexerCache[lexKey]
 		if !lCached {
-			matchName := filePath
-			if alias := chromaMatchAlias(ext); alias != "" {
-				matchName = alias
+			if strings.HasPrefix(filePath, "chroma:") {
+				lex = lexers.Get(strings.TrimPrefix(filePath, "chroma:"))
+			} else {
+				matchName := filePath
+				if alias := chromaMatchAlias(ext); alias != "" {
+					matchName = alias
+				}
+				lex = lexers.Match(matchName)
 			}
-			lex = lexers.Match(matchName)
 			if lex != nil {
 				lex = chroma.Coalesce(lex)
 			}

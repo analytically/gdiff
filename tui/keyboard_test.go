@@ -134,12 +134,16 @@ func TestConsistentListNavigationKeys(t *testing.T) {
 	}
 	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone))
 
-	// Search modal: Backtab, End, Home, PgDn, PgUp
+	// Search modal: Backtab (reverse 3-tab cycle: modified -> commits -> repo), End, Home, PgDn, PgUp
 	app.showSearchModal = true
 	app.searchScope = search.ScopeModified
 	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyBacktab, 0, tcell.ModNone))
+	if app.searchScope != search.ScopeCommits {
+		t.Fatalf("search Backtab expected ScopeCommits, got %v", app.searchScope)
+	}
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyBacktab, 0, tcell.ModNone))
 	if app.searchScope != search.ScopeRepo {
-		t.Fatalf("search Backtab expected ScopeRepo, got %v", app.searchScope)
+		t.Fatalf("search second Backtab expected ScopeRepo, got %v", app.searchScope)
 	}
 	app.searchMatches = make([]search.Match, 15)
 	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyEnd, 0, tcell.ModNone))

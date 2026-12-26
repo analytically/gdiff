@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -10,7 +11,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/analytically/gdiff/core/linguist"
 	"github.com/analytically/gdiff/diff/highlight"
+	"github.com/analytically/gdiff/vcs/git"
 	"github.com/gdamore/tcell/v2"
 )
 
@@ -27,35 +30,58 @@ func (a *App) loadRepoFileLines(relPath string) ([]string, error) {
 	if strings.HasPrefix(cleanRel, "../") || cleanRel == ".." || filepath.IsAbs(relPath) {
 		return nil, os.ErrPermission
 	}
+	treeRef := a.activeGitTreeRef()
+	cacheKey := cleanRel
+	if treeRef != "" {
+		cacheKey = treeRef + "\x00" + cleanRel
+	}
 	if a.peekCache != nil {
-		if cached, ok := a.peekCache[cleanRel]; ok {
+		if cached, ok := a.peekCache[cacheKey]; ok {
 			return cached, nil
 		}
 	}
-	root, err := os.OpenRoot(a.opts.RepoDir)
-	if err != nil {
-		return nil, err
+	var data []byte
+	loadedFromRef := false
+	if treeRef != "" {
+		ctx := a.runCtx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		if blob, err := git.ReadBlobAtRef(ctx, a.opts.RepoDir, treeRef, cleanRel, maxPeekFileBytes); err == nil {
+			if bytes.IndexByte(blob, 0) >= 0 {
+				return nil, os.ErrInvalid
+			}
+			data = blob
+			loadedFromRef = true
+		}
 	}
-	defer func() { _ = root.Close() }()
-	localRel := filepath.FromSlash(cleanRel)
-	info, err := root.Lstat(localRel)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || info.Size() > maxPeekFileBytes {
-		return nil, os.ErrInvalid
-	}
-	f, err := root.Open(localRel)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, maxPeekFileBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > maxPeekFileBytes || bytes.IndexByte(data, 0) >= 0 {
-		return nil, os.ErrInvalid
+	if !loadedFromRef {
+		root, err := os.OpenRoot(a.opts.RepoDir)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = root.Close() }()
+		localRel := filepath.FromSlash(cleanRel)
+		info, err := root.Lstat(localRel)
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() || info.Size() > maxPeekFileBytes {
+			return nil, os.ErrInvalid
+		}
+		f, err := root.Open(localRel)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = f.Close() }()
+		var rerr error
+		data, rerr = io.ReadAll(io.LimitReader(f, maxPeekFileBytes+1))
+		if rerr != nil {
+			return nil, rerr
+		}
+		if len(data) > maxPeekFileBytes || bytes.IndexByte(data, 0) >= 0 {
+			return nil, os.ErrInvalid
+		}
 	}
 	raw := strings.ReplaceAll(string(data), "\r\n", "\n")
 	raw = strings.TrimSuffix(raw, "\n")
@@ -72,7 +98,7 @@ func (a *App) loadRepoFileLines(relPath string) ([]string, error) {
 			break
 		}
 	}
-	a.peekCache[cleanRel] = lines
+	a.peekCache[cacheKey] = lines
 	return lines, nil
 }
 
@@ -327,12 +353,7 @@ func (a *App) drawPeekCodeSlice(x, y, w, h int, filePath string, lines []string,
 	tabW := a.tabWidthForFile(filePath)
 	selBG := tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.FG)
 	numW := 5
-	hlPath := filePath
-	if filepath.Ext(filePath) == "" && len(lines) > 0 {
-		if syn := highlight.DetectLangByShebang(lines[0]); syn != "" {
-			hlPath = syn
-		}
-	}
+	hlPath := resolveSliceHLPathWithAttrs(filePath, a.opts.RepoDir, a.repoGitAttrs(), lines)
 	lexState := highlight.StateNormal
 	for li := 0; li < startIdx && li < len(lines); li++ {
 		lexState = a.hl.NextLexState(hlPath, lines[li], lexState)
@@ -422,4 +443,29 @@ func (a *App) drawFilePeekOverlay(w, h int) {
 			drawText(a.screen, rx, by+boxH-2, bx+boxW-2, pos, bg.Foreground(a.theme.Muted))
 		}
 	}
+}
+
+func resolveSliceHLPathWithAttrs(filePath, repoDir string, attrs *linguist.Attributes, lines []string) string {
+	langOverride := ""
+	if attrs != nil {
+		rel := filePath
+		if repoDir != "" && filepath.IsAbs(filePath) {
+			if r, err := filepath.Rel(repoDir, filePath); err == nil && !strings.HasPrefix(r, "..") {
+				rel = r
+			}
+		}
+		langOverride = attrs.Eval(rel).Language
+	}
+	var sample [28]string
+	n := 0
+	for i := 0; i < len(lines) && i < 24; i++ {
+		sample[n] = lines[i]
+		n++
+	}
+	start := max(24, len(lines)-4)
+	for i := start; i < len(lines) && n < len(sample); i++ {
+		sample[n] = lines[i]
+		n++
+	}
+	return highlight.ResolvePathWithContent(filePath, langOverride, sample[:n])
 }

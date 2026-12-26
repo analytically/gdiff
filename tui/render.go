@@ -341,6 +341,14 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 			} else {
 				drawText(a.screen, x+2, y+drawn, x+w, sr.message, st)
 			}
+			if slot.diff != nil && slot.diff.Binary && (isPDFPath(slot.entry.Path) || isPDFPath(slot.entry.OldPath)) {
+				a.fileBarHits = append(a.fileBarHits, fileBarHit{
+					y:       y + drawn,
+					startX:  x,
+					endX:    x + w,
+					fileIdx: fileIdx,
+				})
+			}
 			drawn++
 			if !pngPreviewShown && a.termCaps.KittyGraphics && slot.diff != nil && slot.diff.Binary && strings.HasSuffix(strings.ToLower(slot.entry.Path), ".png") {
 				if fs, ok := a.screen.(*fastScreen); ok && fs.useRaw && h-drawn >= 4 && w > 12 {
@@ -578,6 +586,12 @@ func (a *App) drawFileBar(x, y, w int, slot *fileSlot) {
 	}
 	covText, covFG := a.formatFileCovBadge(slot)
 	proofText, proofFG := a.formatFileProofBadge(slot)
+	genText := ""
+	if e.Vendored {
+		genText = "vendor"
+	} else if e.Generated {
+		genText = "gen"
+	}
 	if a.opts.Structural && !slot.entry.Binary && diff.SupportsStructuralDiff(slot.entry.Path) {
 		if slot.structuralLoading {
 			if proofText == "" {
@@ -591,9 +605,12 @@ func (a *App) drawFileBar(x, y, w int, slot *fileSlot) {
 	}
 	badgeText := ""
 	covW := 0
+	if genText != "" {
+		covW += len(genText) + 2
+	}
 	if covText != "" {
 		badgeText = covText
-		covW = textDisplayWidth(covText) + 2
+		covW += textDisplayWidth(covText) + 2
 	}
 	if proofText != "" {
 		covW += textDisplayWidth(proofText) + 2
@@ -658,8 +675,14 @@ func (a *App) drawFileBar(x, y, w int, slot *fileSlot) {
 			fileIdx: e.Index,
 		})
 	}
-	if (badgeText != "" || proofText != "") && (x+w-1-statsW-covW) > cx {
+	if (genText != "" || badgeText != "" || proofText != "") && (x+w-1-statsW-covW) > cx {
 		bx := x + w - 1 - statsW - covW
+		if genText != "" {
+			bx = drawText(a.screen, bx, y, x+w-1-statsW, genText, st.Foreground(a.theme.Muted).Bold(false))
+			if proofText != "" || badgeText != "" {
+				bx += 2
+			}
+		}
 		if proofText != "" {
 			bx = drawText(a.screen, bx, y, x+w-1-statsW, proofText, st.Foreground(proofFG))
 			if badgeText != "" {
@@ -1497,23 +1520,80 @@ func (a *App) prepareCodeLine(filePath, text string) (renderText string, synSpan
 
 func slotHLPath(slot *fileSlot) string {
 	p := slot.entry.Path
-	if filepath.Ext(p) != "" || slot.diff == nil || len(slot.diff.Hunks) == 0 {
-		return p
+	override := slot.entry.LanguageOverride
+	if slot.resolvedHLPath != "" && slot.resolvedHLDiff == slot.diff && slot.resolvedHLOverride == override {
+		return slot.resolvedHLPath
 	}
-	hk := slot.diff.Hunks[0]
-	for _, ln := range hk.Lines {
-		if ln.Kind == changeset.LineDelete && ln.OldNum > 1 {
-			continue
-		}
-		if ln.Kind != changeset.LineDelete && ln.NewNum > 1 {
-			continue
-		}
-		if syn := highlight.DetectLangByShebang(ln.Text); syn != "" {
-			return syn
-		}
-		break
+	if slot.diff == nil || len(slot.diff.Hunks) == 0 {
+		res := highlight.ResolvePathWithContent(p, override, nil)
+		slot.resolvedHLPath = res
+		slot.resolvedHLDiff = slot.diff
+		slot.resolvedHLOverride = override
+		return res
 	}
-	return p
+
+	var sample [28]string
+	n := 0
+	hk0 := &slot.diff.Hunks[0]
+	nearTop := hk0.NewStart <= 10 || hk0.OldStart <= 10
+	ext := strings.ToLower(filepath.Ext(p))
+	needsHeuristics := ext == ".sass" || ext == ".mod" || ext == ".m" || ext == ".v" || ext == ".pl" || ext == ".pm" || ext == ".inc"
+	if nearTop || needsHeuristics {
+		for _, ln := range hk0.Lines {
+			if ln.Kind == changeset.LineDelete && hk0.NewCount > 0 {
+				continue
+			}
+			// If extensionless without override, line 1 must actually be line 1 for a `#!` shebang.
+			if ext == "" && n == 0 && !nearTop {
+				break
+			}
+			txt := ln.Text
+			if n == 0 && strings.HasPrefix(txt, "#!") {
+				lineNo := ln.NewNum
+				if ln.Kind == changeset.LineDelete {
+					lineNo = ln.OldNum
+				}
+				if lineNo > 1 {
+					// Prevent a `#!` on line > 1 (e.g. inside a heredoc) from being treated as a line-1 shebang.
+					txt = " " + txt
+				}
+			}
+			sample[n] = txt
+			n++
+			if n == 24 {
+				break
+			}
+		}
+	}
+	// Include last lines of the final hunk so bottom-of-file Vim modelines are caught too.
+	if len(slot.diff.Hunks) > 0 && n < len(sample) {
+		lastHk := &slot.diff.Hunks[len(slot.diff.Hunks)-1]
+		start := max(0, len(lastHk.Lines)-4)
+		for i := start; i < len(lastHk.Lines) && n < len(sample); i++ {
+			ln := lastHk.Lines[i]
+			if ln.Kind == changeset.LineDelete && lastHk.NewCount > 0 {
+				continue
+			}
+			txt := ln.Text
+			if n == 0 && strings.HasPrefix(txt, "#!") {
+				lineNo := ln.NewNum
+				if ln.Kind == changeset.LineDelete {
+					lineNo = ln.OldNum
+				}
+				if lineNo > 1 {
+					txt = " " + txt
+				}
+			}
+			sample[n] = txt
+			n++
+		}
+	}
+
+	res := highlight.ResolvePathWithContent(p, override, sample[:n])
+	slot.resolvedHLPath = res
+	slot.resolvedHLDiff = slot.diff
+	slot.resolvedHLOverride = override
+	return res
 }
 
 func isMultilineLexFile(path string) bool {
@@ -2177,7 +2257,7 @@ func (a *App) drawBreadcrumbs(x, y, w int) {
 		}
 	}
 
-	nameSt := st.Foreground(a.fileTypeColor(fileExtLower(name))).Bold(true)
+	nameSt := st.Foreground(a.fileTypeColor(linguistFileLabel(name))).Bold(true)
 	cx = drawText(a.screen, cx, y, leftMaxX, name, nameSt)
 
 	if ctxBody != "" && cx+sepW+2 < leftMaxX {
@@ -2250,6 +2330,10 @@ func (a *App) drawFooter(w, y int) {
 	a.footerMDHit = [2]int{}
 	a.footerHelpHit = [2]int{}
 	a.filterClearHit = [2]int{}
+	a.findPillOpenHit = [2]int{}
+	a.findPillPrevHit = [2]int{}
+	a.findPillNextHit = [2]int{}
+	a.findPillClearHit = [2]int{}
 
 	sepSt := st.Foreground(a.theme.Border)
 	mutedSt := st.Foreground(a.theme.Muted)
@@ -2369,6 +2453,62 @@ func (a *App) drawFooter(w, y int) {
 		}
 	}
 
+	if q := strings.TrimSpace(a.searchQuery); q != "" {
+		disp := ellipsizeRight(q, 14)
+		hasResolved := a.findQuery == q && !a.findLoading
+		noHits := hasResolved && len(a.findMatches) == 0
+		var countLbl string
+		switch {
+		case hasResolved && len(a.findMatches) > 0:
+			curIdx := min(max(0, a.findCursor), len(a.findMatches)-1)
+			countLbl = fmt.Sprintf(" (%d/%d)", curIdx+1, len(a.findMatches))
+		case a.findLoading:
+			countLbl = " (…)"
+		case noHits:
+			countLbl = " (0)"
+		}
+		openText := " find: " + disp + countLbl + " "
+		navText := "▲ ▼ "
+		if noHits {
+			navText = ""
+		}
+		clearText := "× "
+		pillW := textDisplayWidth(openText) + textDisplayWidth(navText) + textDisplayWidth(clearText)
+		pillX := lx + 2
+		if pillX+pillW < w-4 {
+			pillBase := tcell.StyleDefault.Background(a.theme.SidebarSel).Foreground(a.theme.FG)
+			px := pillX
+			openStart := px
+			px = drawText(a.screen, px, y, w-4, " find: ", pillBase.Foreground(a.theme.Accent).Bold(true))
+			qSt := pillBase.Bold(true)
+			if noHits {
+				qSt = pillBase.Foreground(a.theme.DelFG).Bold(true)
+			}
+			px = drawText(a.screen, px, y, w-4, disp, qSt)
+			if countLbl != "" {
+				cSt := pillBase.Foreground(a.theme.Muted)
+				if noHits {
+					cSt = pillBase.Foreground(a.theme.DelFG)
+				}
+				px = drawText(a.screen, px, y, w-4, countLbl, cSt)
+			}
+			px = drawText(a.screen, px, y, w-4, " ", pillBase)
+			a.findPillOpenHit = [2]int{openStart, px}
+			if !noHits {
+				prevStart := px
+				px = drawText(a.screen, px, y, w-4, "▲ ", pillBase.Foreground(a.theme.Accent).Bold(true))
+				a.findPillPrevHit = [2]int{prevStart, px}
+				nextStart := px
+				px = drawText(a.screen, px, y, w-4, "▼ ", pillBase.Foreground(a.theme.Accent).Bold(true))
+				a.findPillNextHit = [2]int{nextStart, px}
+			}
+			clearStart := px
+			px = drawText(a.screen, px, y, w-4, clearText, pillBase.Foreground(a.theme.Muted))
+			a.findPillClearHit = [2]int{clearStart, px}
+			lx = px
+		}
+	}
+
 	// Right rail: [wide hints]  [telemetry]  [loading 14/15 ▓▓░]  [?]
 	rightX := w - 2
 	if rightX > lx+2 {
@@ -2378,7 +2518,7 @@ func (a *App) drawFooter(w, y int) {
 		rightX = qStart - 2
 	}
 
-	if len(a.slots) > 0 && a.loadedCount < len(a.slots) {
+	if a.hasActiveDiffLoad() {
 		const barCells = 3
 		filled := (a.loadedCount * barCells) / len(a.slots)
 		if filled == 0 && a.loadedCount > 0 {
@@ -2560,7 +2700,7 @@ func (a *App) drawHelpOverlay(w, h int) {
 			{"w", "Toggle line wrap"},
 			{"s  S-Tab", "Files / commits sidebar"},
 			{"P", "Render markdown diffs"},
-			{"M  I", "Hide mermaid / Go imports"},
+			{"M  I  V", "Hide mermaid / imports / gen"},
 			{"W  B", "Ignore space / blame"},
 			{"a", "Structural AST diff"},
 			{"S  z", "Moved blocks / context"},

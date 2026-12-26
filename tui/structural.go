@@ -44,6 +44,7 @@ func (a *App) toggleStructural() {
 	} else {
 		a.statusMsg = "structural AST diff: off"
 	}
+	a.refreshActiveFindIfNeeded()
 }
 
 func (a *App) enqueueStructuralVisible() {

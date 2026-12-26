@@ -18,6 +18,7 @@ import (
 	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/core/config"
 	"github.com/analytically/gdiff/core/diag"
+	"github.com/analytically/gdiff/core/linguist"
 	"github.com/analytically/gdiff/core/theme"
 	"github.com/analytically/gdiff/diff"
 	"github.com/analytically/gdiff/diff/coverage"
@@ -62,10 +63,11 @@ type watchFiredEvent struct {
 func (e *watchFiredEvent) When() time.Time { return e.when }
 
 type indexRefreshedEvent struct {
-	when    time.Time
-	gen     uint64
-	entries []changeset.FileEntry
-	err     error
+	when      time.Time
+	gen       uint64
+	fromWatch bool
+	entries   []changeset.FileEntry
+	err       error
 }
 
 func (e *indexRefreshedEvent) When() time.Time { return e.when }
@@ -135,6 +137,11 @@ type App struct {
 	sidebarFileToRow    map[int]int
 	sidebarTreeMode     bool
 	sidebarRowsDirty    bool
+	gitAttrs            *linguist.Attributes
+	gitAttrsLoaded      bool
+	watchIndexInFlight  bool
+	watchIndexDirty     bool
+	commitForceReload   bool
 
 	showHelp                 bool
 	showPalette              bool
@@ -303,6 +310,10 @@ type App struct {
 	lastMouseBtns            tcell.ButtonMask
 	pdfTempDir               string
 	filterClearHit           [2]int
+	findPillOpenHit          [2]int
+	findPillPrevHit          [2]int
+	findPillNextHit          [2]int
+	findPillClearHit         [2]int
 	draggingScrollbar        bool
 	scrollbarGrabOffset      int
 	scrollbarLastY           int
@@ -326,8 +337,26 @@ type App struct {
 	pendingReloadState       string
 	hotReloadBinPath         string
 	searchBox                [4]int
-	searchTabHits            [2]searchTabHit
+	searchTabHits            [3]searchTabHit
 	searchRowHits            []searchRowHit
+	searchDiffCacheKey       string
+	searchDiffCache          map[string]changeset.FileDiff
+	searchCommitMetaCache    map[string]git.CommitMeta
+	findPboard               findPasteboardBridge
+	findPollInterval         time.Duration
+	termFocused              bool
+	findFocusLatched         bool
+	liveFindSeq              uint64
+	liveFindCancel           context.CancelFunc
+	findQuery                string
+	findMatches              []search.Match
+	findCursor               int
+	findLoading              bool
+	findSessionActive        bool
+	findUserScrolled         bool
+	findOriginScrollY        int
+	lastFindJumpY            int
+	hasLastFindJump          bool
 	showCommitsSidebar       bool
 	commits                  []git.CommitMeta
 	commitsCursor            int
@@ -467,6 +496,8 @@ func New(opts changeset.Options) *App {
 		filterDirty:        true,
 		commitFilterDirty:  true,
 		sidebarRowsDirty:   true,
+		termFocused:        true,
+		findFocusLatched:   true,
 	}
 }
 
@@ -492,6 +523,7 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	screen.EnableMouse()
 	screen.EnablePaste()
+	screen.EnableFocus()
 
 	activeScreen := screen
 	if shouldUseFastScreen(screen) {
@@ -537,9 +569,13 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 	a.cancel = cancel
 	a.runCtx = runCtx
 	defer func() {
+		a.cancelLiveFind()
 		a.closeACP()
 		cancel()
 		a.wg.Wait()
+		if a.findPboard != nil {
+			a.findPboard.Close()
+		}
 	}()
 
 	a.applyEntries(entries)
@@ -649,6 +685,7 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 	}()
 	a.startSysStatsPoller(runCtx)
 	a.startHotReloadWatcher(runCtx)
+	a.startFindPasteboardWatcher(runCtx)
 
 	if rs := consumeReloadState(); rs != nil {
 		a.applyReloadState(rs)
@@ -700,12 +737,20 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 					break
 				}
 				if e.err != nil {
-					a.statusMsg = "refresh error: " + e.err.Error()
-					dirty = true
+					if !e.fromWatch {
+						a.statusMsg = "refresh error: " + e.err.Error()
+						dirty = true
+					}
 					break
 				}
-				a.onIndexRefreshed(e.entries)
-				dirty = true
+				if e.fromWatch {
+					if a.onWatchIndexRefreshed(e.entries) {
+						dirty = true
+					}
+				} else {
+					a.onIndexRefreshed(e.entries)
+					dirty = true
+				}
 
 			case *watchFiredEvent:
 				a.onWatchEvent(runCtx, e.ev)
@@ -914,6 +959,18 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 					dirty = true
 				}
 
+			case *tcell.EventFocus:
+				a.handleFocusEvent(e)
+
+			case *findPasteboardEvent:
+				if a.handleFindPasteboardEvent(runCtx, e) {
+					dirty = true
+				}
+
+			case *liveFindResultsEvent:
+				a.applyLiveFindResults(e)
+				dirty = true
+
 			case *tcell.EventMouse:
 				if a.handleMouseWheelCommitsOnly(e) {
 					commitsOnly = true
@@ -1033,8 +1090,44 @@ func RunBenchmark(ctx context.Context, opts changeset.Options) (BenchmarkResult,
 	return res, nil
 }
 
+func (a *App) repoGitAttrs() *linguist.Attributes {
+	if !a.gitAttrsLoaded {
+		a.gitAttrs = linguist.LoadGitAttributes(a.opts.RepoDir)
+		a.gitAttrsLoaded = true
+	}
+	return a.gitAttrs
+}
+
+func (a *App) ensureEntriesClassified(entries []changeset.FileEntry) {
+	var attrs *linguist.Attributes
+	attrsReady := false
+	for i := range entries {
+		e := &entries[i]
+		if e.Generated || e.Vendored || e.GeneratedExplicitFalse || e.LanguageOverride != "" {
+			continue
+		}
+		if !attrsReady {
+			attrs = a.repoGitAttrs()
+			attrsReady = true
+		}
+		linguist.ClassifyEntry(e, attrs)
+	}
+}
+
+func (a *App) shouldAutoCollapseEntries(n int) bool {
+	if !a.opts.CollapseGenerated || n <= 0 {
+		return false
+	}
+	if n == 1 && (len(a.opts.Pathspecs) > 0 || a.opts.Source == changeset.SourceFiles) {
+		return false
+	}
+	return true
+}
+
 func (a *App) applyEntries(entries []changeset.FileEntry) {
 	a.generation++
+	a.ensureEntriesClassified(entries)
+	autoCol := a.shouldAutoCollapseEntries(len(entries))
 	a.slots = make([]fileSlot, len(entries))
 	a.pathIndex = make(map[string]int, len(entries))
 	a.totalAdded = 0
@@ -1045,7 +1138,8 @@ func (a *App) applyEntries(entries []changeset.FileEntry) {
 	a.fileTypeSummary, a.fileTypeItems, a.fileTypeOther = buildFileTypeSummary(entries)
 	for i, e := range entries {
 		e.Index = i
-		a.slots[i] = fileSlot{entry: e}
+		col := autoCol && (e.Generated || e.Vendored)
+		a.slots[i] = fileSlot{entry: e, collapsed: col, autoCollapsed: col}
 		a.pathIndex[e.Path] = i
 		a.totalAdded += e.Added
 		a.totalDeleted += e.Deleted
@@ -1073,6 +1167,9 @@ func (a *App) hasPendingLoadsThrough(maxIdx int) bool {
 	}
 	for i := 0; i <= maxIdx; i++ {
 		s := &a.slots[i]
+		if s.collapsed {
+			continue
+		}
 		if s.diff == nil || !s.diff.Loaded {
 			return true
 		}
@@ -1109,8 +1206,19 @@ func (a *App) onPatchLoaded(idx int, fd changeset.FileDiff) {
 	a.totalAdded += fd.Entry.Added - slot.entry.Added
 	a.totalDeleted += fd.Entry.Deleted - slot.entry.Deleted
 	rawCopy := fd
+	for hi := range rawCopy.Hunks {
+		if len(rawCopy.Hunks[hi].SplitRows) == 0 && len(rawCopy.Hunks[hi].Lines) > 0 {
+			rawCopy.Hunks[hi].SplitRows = diff.BuildSplitRows(rawCopy.Hunks[hi].Lines)
+		}
+	}
+	linguist.ClassifyDiffContent(&rawCopy)
 	slot.rawDiff = &rawCopy
-	slot.entry = fd.Entry
+	slot.entry = rawCopy.Entry
+	if !wasLoaded && !slot.userToggledCollapse && !slot.collapsed &&
+		a.shouldAutoCollapseEntries(len(a.slots)) && (slot.entry.Generated || slot.entry.Vendored) {
+		slot.collapsed = true
+		slot.autoCollapsed = true
+	}
 	a.fuseSlotSingleLineMiddleGaps(slot)
 	a.applySlotFilters(slot)
 	slot.loading = false
@@ -1171,11 +1279,15 @@ func (a *App) onPatchLoaded(idx int, fd changeset.FileDiff) {
 		// File was likely reverted back to clean (or deleted); refresh index once in background.
 		a.onWatchEvent(a.runCtx, watch.Event{FullRefresh: true})
 	}
+	if wasWatchReload {
+		a.refreshActiveFindIfNeeded()
+	}
 	a.pushSessionState()
 }
 
 func (a *App) onIndexRefreshed(entries []changeset.FileEntry) {
 	// Full refresh resets safely while preserving the active file, in-file scroll offset, and sidebar state.
+	a.gitAttrsLoaded = false
 	a.stopMomentum()
 	prevScrollY := a.scrollY
 	prevScrollX := a.scrollX
@@ -1188,7 +1300,32 @@ func (a *App) onIndexRefreshed(entries []changeset.FileEntry) {
 		anchorPath = a.slots[cur].entry.Path
 		localOffset = a.scrollY - (a.streamCommitHeaderHeight() + a.layout.offsets[cur])
 	}
+	var prevUserCollapsed map[string]bool
+	for i := range a.slots {
+		if a.slots[i].userToggledCollapse {
+			if prevUserCollapsed == nil {
+				prevUserCollapsed = make(map[string]bool)
+			}
+			prevUserCollapsed[a.slots[i].entry.Path] = a.slots[i].collapsed
+		}
+	}
 	a.applyEntries(entries)
+	if len(prevUserCollapsed) > 0 {
+		changed := false
+		for i := range a.slots {
+			if col, ok := prevUserCollapsed[a.slots[i].entry.Path]; ok {
+				a.slots[i].userToggledCollapse = true
+				a.slots[i].autoCollapsed = false
+				if a.slots[i].collapsed != col {
+					a.slots[i].collapsed = col
+					changed = true
+				}
+			}
+		}
+		if changed {
+			a.layout.rebuild(a.slots, a.currentSplit(), a.opts.HunkHeaders)
+		}
+	}
 	a.scrollX = prevScrollX
 	a.sidebarCursor = prevSidebarCursor
 	a.sidebarScroll = prevSidebarScroll
@@ -1234,7 +1371,198 @@ func (a *App) onIndexRefreshed(entries []changeset.FileEntry) {
 		a.clampScroll(a.bodyH())
 	}
 	a.statusMsg = fmt.Sprintf("reloaded (%d files)", len(entries))
+	a.refreshActiveFindIfNeeded()
 	a.pushSessionState()
+}
+
+func entryStatsEqual(a, b changeset.FileEntry) bool {
+	return a.Path == b.Path &&
+		a.OldPath == b.OldPath &&
+		a.Status == b.Status &&
+		a.Added == b.Added &&
+		a.Deleted == b.Deleted &&
+		a.Binary == b.Binary &&
+		a.Untracked == b.Untracked
+}
+
+func entriesMatchSlots(entries []changeset.FileEntry, slots []fileSlot) bool {
+	if len(entries) != len(slots) {
+		return false
+	}
+	for i := range entries {
+		if !entryStatsEqual(entries[i], slots[i].entry) {
+			return false
+		}
+	}
+	return true
+}
+
+// onWatchIndexRefreshed reconciles a background watcher index refresh without
+// wiping unchanged slots, resetting loadedCount to 0, or spamming statusMsg.
+// Returns false when the index did not actually change (e.g. .git/index stat-cache touch).
+func (a *App) onWatchIndexRefreshed(entries []changeset.FileEntry) bool {
+	a.gitAttrsLoaded = false
+	a.ensureEntriesClassified(entries)
+	if entriesMatchSlots(entries, a.slots) {
+		return false
+	}
+
+	anchorPath := ""
+	localOffset := 0
+	if cur := a.activeFileIdx(); cur >= 0 && cur < len(a.slots) && cur < len(a.layout.offsets) {
+		anchorPath = a.slots[cur].entry.Path
+		localOffset = a.scrollY - (a.streamCommitHeaderHeight() + a.layout.offsets[cur])
+	}
+	prevScrollY := a.scrollY
+	prevSidebarManual := a.sidebarManualScroll
+
+	oldByPath := make(map[string]*fileSlot, len(a.slots))
+	for i := range a.slots {
+		oldByPath[a.slots[i].entry.Path] = &a.slots[i]
+	}
+
+	autoCol := a.shouldAutoCollapseEntries(len(entries))
+	newSlots := make([]fileSlot, len(entries))
+	newPathIndex := make(map[string]int, len(entries))
+	totalAdded, totalDeleted, loadedCount := 0, 0, 0
+
+	a.generation++
+	for i, e := range entries {
+		e.Index = i
+		newPathIndex[e.Path] = i
+		totalAdded += e.Added
+		totalDeleted += e.Deleted
+
+		if prev, ok := oldByPath[e.Path]; ok && entryStatsEqual(e, prev.entry) {
+			preserved := *prev
+			preserved.entry = e
+			if preserved.diff != nil && preserved.diff.Loaded {
+				loadedCount++
+			}
+			newSlots[i] = preserved
+			continue
+		}
+
+		col := autoCol && (e.Generated || e.Vendored)
+		var userToggled bool
+		if prev, ok := oldByPath[e.Path]; ok && prev.userToggledCollapse {
+			col = prev.collapsed
+			userToggled = true
+		}
+		newSlots[i] = fileSlot{
+			entry:               e,
+			collapsed:           col,
+			autoCollapsed:       col && !userToggled,
+			userToggledCollapse: userToggled,
+			watchReload:         true,
+		}
+	}
+
+	a.slots = newSlots
+	a.pathIndex = newPathIndex
+	a.totalAdded = totalAdded
+	a.totalDeleted = totalDeleted
+	a.loadedCount = loadedCount
+	a.fileTypeSummary, a.fileTypeItems, a.fileTypeOther = buildFileTypeSummary(entries)
+
+	a.mu.Lock()
+	a.workGen = a.generation
+	a.workOpts = a.opts
+	a.workQueue = nil
+	clear(a.inFlight)
+	clear(a.dirtyInFlight)
+	a.mu.Unlock()
+
+	a.filterDirty = true
+	a.sidebarRowsDirty = true
+	a.layout.offsets = nil
+	a.layout.rebuild(a.slots, a.currentSplit(), a.opts.HunkHeaders)
+
+	if rows := a.sidebarRows(a.sidebarWidth()); len(rows) == 0 {
+		a.sidebarCursor = 0
+		a.sidebarScroll = 0
+	} else {
+		if a.sidebarCursor >= len(rows) {
+			a.sidebarCursor = len(rows) - 1
+		}
+		if a.sidebarCursor < 0 {
+			a.sidebarCursor = 0
+		}
+		if maxScroll := len(rows) - a.sidebarPanelH(); maxScroll >= 0 && a.sidebarScroll > maxScroll {
+			a.sidebarScroll = maxScroll
+		} else if maxScroll < 0 {
+			a.sidebarScroll = 0
+		}
+	}
+
+	if anchorPath != "" {
+		if idx, ok := a.pathIndex[anchorPath]; ok {
+			a.scrollY = max(0, a.streamCommitHeaderHeight()+a.layout.offsets[idx]+localOffset)
+			a.clampScroll(a.bodyH())
+			if !prevSidebarManual {
+				a.syncSidebarToFile(idx)
+			}
+		} else {
+			a.scrollY = prevScrollY
+			a.clampScroll(a.bodyH())
+		}
+	} else {
+		a.scrollY = prevScrollY
+		a.clampScroll(a.bodyH())
+	}
+
+	a.enqueueVisible()
+	a.refreshActiveFindIfNeeded()
+	a.pushSessionState()
+	return true
+}
+
+func (a *App) scheduleWatchIndexRefresh(ctx context.Context) {
+	if a.screen == nil {
+		return
+	}
+	a.mu.Lock()
+	if a.watchIndexInFlight {
+		a.watchIndexDirty = true
+		a.mu.Unlock()
+		return
+	}
+	a.watchIndexInFlight = true
+	a.watchIndexDirty = false
+	a.mu.Unlock()
+
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		for {
+			a.mu.Lock()
+			gen := a.generation
+			opts := a.opts
+			screen := a.screen
+			a.mu.Unlock()
+
+			entries, err := git.LoadIndex(ctx, opts)
+			if ctx.Err() == nil && screen != nil {
+				_ = screen.PostEvent(&indexRefreshedEvent{
+					when:      time.Now(),
+					gen:       gen,
+					fromWatch: true,
+					entries:   entries,
+					err:       err,
+				})
+			}
+
+			a.mu.Lock()
+			if !a.watchIndexDirty || ctx.Err() != nil {
+				a.watchIndexInFlight = false
+				a.watchIndexDirty = false
+				a.mu.Unlock()
+				return
+			}
+			a.watchIndexDirty = false
+			a.mu.Unlock()
+		}
+	}()
 }
 
 func (a *App) reloadActiveView(ctx context.Context) {
@@ -1254,8 +1582,32 @@ func (a *App) reloadActiveView(ctx context.Context) {
 		a.statusMsg = "reloading commits…"
 		return
 	}
-	a.onWatchEvent(ctx, watch.Event{FullRefresh: true})
+	a.triggerManualIndexRefresh(ctx)
 	a.statusMsg = "refreshing…"
+}
+
+func (a *App) triggerManualIndexRefresh(ctx context.Context) {
+	if a.screen == nil {
+		return
+	}
+	a.wg.Add(1)
+	gen := a.generation
+	opts := a.opts
+	screen := a.screen
+	go func() {
+		defer a.wg.Done()
+		entries, err := git.LoadIndex(ctx, opts)
+		if ctx.Err() != nil || screen == nil {
+			return
+		}
+		_ = screen.PostEvent(&indexRefreshedEvent{
+			when:      time.Now(),
+			gen:       gen,
+			fromWatch: false,
+			entries:   entries,
+			err:       err,
+		})
+	}()
 }
 
 func (a *App) onWatchEvent(ctx context.Context, ev watch.Event) {
@@ -1263,8 +1615,8 @@ func (a *App) onWatchEvent(ctx context.Context, ev watch.Event) {
 		if a.savedReview != nil {
 			a.savedReview.dirty = true
 		}
-		if ev.FullRefresh {
-			a.refreshCommitsPreservingView()
+		if ev.FullRefresh && !ev.IndexOnly {
+			a.watchRefreshCommits()
 		}
 		return
 	}
@@ -1272,23 +1624,7 @@ func (a *App) onWatchEvent(ctx context.Context, ev watch.Event) {
 		return
 	}
 	if ev.FullRefresh || len(ev.Paths) == 0 {
-		a.wg.Add(1)
-		gen := a.generation
-		opts := a.opts
-		screen := a.screen
-		go func() {
-			defer a.wg.Done()
-			entries, err := git.LoadIndex(ctx, opts)
-			if ctx.Err() != nil || screen == nil {
-				return
-			}
-			_ = screen.PostEvent(&indexRefreshedEvent{
-				when:    time.Now(),
-				gen:     gen,
-				entries: entries,
-				err:     err,
-			})
-		}()
+		a.scheduleWatchIndexRefresh(ctx)
 		return
 	}
 
@@ -1304,9 +1640,7 @@ func (a *App) onWatchEvent(ctx context.Context, ev watch.Event) {
 		}
 	}
 	if len(unmatched) > 0 && a.screen != nil {
-		gen := a.generation
 		opts := a.opts
-		screen := a.screen
 		probePaths := append([]string(nil), unmatched...)
 		a.wg.Add(1)
 		go func() {
@@ -1316,19 +1650,10 @@ func (a *App) onWatchEvent(ctx context.Context, ev watch.Event) {
 			if !dirty && ctx.Err() == nil {
 				dirty = git.HasUntrackedPaths(ctx, opts, probePaths)
 			}
-			if !dirty || ctx.Err() != nil || screen == nil {
+			if !dirty || ctx.Err() != nil {
 				return
 			}
-			entries, ierr := git.LoadIndex(ctx, opts)
-			if ctx.Err() != nil {
-				return
-			}
-			_ = screen.PostEvent(&indexRefreshedEvent{
-				when:    time.Now(),
-				gen:     gen,
-				entries: entries,
-				err:     ierr,
-			})
+			a.scheduleWatchIndexRefresh(ctx)
 		}()
 	}
 	if len(matched) == 0 {
@@ -1343,6 +1668,9 @@ func (a *App) onWatchEvent(ctx context.Context, ev watch.Event) {
 		slot := &a.slots[idx]
 		slot.watchReload = true
 		delete(a.pngCache, slot.entry.Path)
+		if a.searchDiffCache != nil {
+			delete(a.searchDiffCache, slot.entry.Path)
+		}
 		if a.inFlight[idx] {
 			a.dirtyInFlight[idx] = true
 			continue
@@ -1361,7 +1689,7 @@ func (a *App) onWatchEvent(ctx context.Context, ev watch.Event) {
 	a.mu.Unlock()
 	if queued > 0 {
 		a.enqueueVisible()
-		a.statusMsg = fmt.Sprintf("updated %d file(s)", queued)
+		a.refreshActiveFindIfNeeded()
 	}
 }
 
@@ -1484,7 +1812,7 @@ func (a *App) enqueueVisible() {
 			if i < 0 || seen[i] {
 				continue
 			}
-			if a.slots[i].diff == nil && !a.inFlight[i] {
+			if !a.slots[i].collapsed && a.slots[i].diff == nil && !a.inFlight[i] {
 				seen[i] = true
 				queue = append(queue, workerJob{idx: i, entry: a.slots[i].entry})
 			}
@@ -1838,12 +2166,16 @@ func (a *App) scrollHoriz(delta, bodyH int) {
 }
 
 func (a *App) clampScroll(bodyH int) {
+	prevY := a.scrollY
 	maxScroll := a.maxDiffScroll(bodyH)
 	if a.scrollY > maxScroll {
 		a.scrollY = maxScroll
 	}
 	if a.scrollY < 0 {
 		a.scrollY = 0
+	}
+	if a.hasLastFindJump && prevY == a.lastFindJumpY {
+		a.lastFindJumpY = a.scrollY
 	}
 	if a.scrollX < 0 {
 		a.scrollX = 0
@@ -2339,6 +2671,11 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 	case tcell.KeyCtrlF:
 		a.openSearchModal(ctx, search.ScopeModified)
 		return false
+	case tcell.KeyCtrlG:
+		if a.searchQuery != "" {
+			a.jumpSearch(1)
+		}
+		return false
 	case tcell.KeyCtrlR, tcell.KeyF5:
 		a.reloadActiveView(ctx)
 		return false
@@ -2352,8 +2689,7 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 		} else if a.agentRespOpen && a.agentRespAnchored {
 			a.closeAgentResponse()
 		} else if a.searchQuery != "" {
-			a.searchQuery = ""
-			a.statusMsg = ""
+			a.clearActiveSearch()
 		} else if a.sidebarFilter != "" {
 			a.clearSidebarFilter(false)
 		}
@@ -2430,6 +2766,27 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 		}
 		return false
 	case tcell.KeyRune:
+		if ev.Modifiers()&(tcell.ModMeta|tcell.ModAlt|tcell.ModHyper) != 0 {
+			switch ev.Rune() {
+			case 'f', 'F':
+				a.openSearchModal(ctx, search.ScopeModified)
+				return false
+			case 'g':
+				if a.searchQuery != "" {
+					if ev.Modifiers()&tcell.ModShift != 0 {
+						a.jumpSearch(-1)
+					} else {
+						a.jumpSearch(1)
+					}
+				}
+				return false
+			case 'G':
+				if a.searchQuery != "" {
+					a.jumpSearch(-1)
+				}
+				return false
+			}
+		}
 		switch ev.Rune() {
 		case 'q', 'Q':
 			return true
@@ -2613,6 +2970,8 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) bool {
 			a.toggleRenderMarkdown()
 		case 'I':
 			a.toggleHideGoImports()
+		case 'V':
+			a.toggleCollapseGenerated()
 		case 'U':
 			a.jumpNextUncovered()
 		case 'y':
@@ -3160,6 +3519,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			a.draggingScrollbar = false
 		} else {
 			if maxScr > 0 && bodyH > 2 {
+				a.noteManualDiffScroll()
 				a.stopMomentum()
 				if ev.Modifiers()&(tcell.ModCtrl|tcell.ModShift) != 0 {
 					// Fine-scrub mode: Ctrl+drag (or Shift+drag where forwarded) scrolls by half-page steps per row.
@@ -3358,6 +3718,22 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 			a.statusMsg = "filter cleared"
 			return
 		}
+		if a.findPillOpenHit[1] > a.findPillOpenHit[0] && mx >= a.findPillOpenHit[0] && mx < a.findPillOpenHit[1] {
+			a.openSearchModal(a.runCtx, search.ScopeModified)
+			return
+		}
+		if a.findPillPrevHit[1] > a.findPillPrevHit[0] && mx >= a.findPillPrevHit[0] && mx < a.findPillPrevHit[1] {
+			a.jumpSearch(-1)
+			return
+		}
+		if a.findPillNextHit[1] > a.findPillNextHit[0] && mx >= a.findPillNextHit[0] && mx < a.findPillNextHit[1] {
+			a.jumpSearch(1)
+			return
+		}
+		if a.findPillClearHit[1] > a.findPillClearHit[0] && mx >= a.findPillClearHit[0] && mx < a.findPillClearHit[1] {
+			a.clearActiveSearch()
+			return
+		}
 	}
 	// Allow clicking links (e.g. #3134 issue refs) or drag-selecting text inside the pinned commit header card.
 	if btns&tcell.Button1 != 0 && mx >= diffX && mx < diffX+diffW && my >= topBodyY && my < diffTop {
@@ -3384,9 +3760,7 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 						_ = copyToClipboard(p)
 						a.statusMsg = "copied " + p
 					case fileActCollapse:
-						a.slots[fh.fileIdx].collapsed = !a.slots[fh.fileIdx].collapsed
-						a.layout.updateFile(a.slots, fh.fileIdx, a.currentSplit(), a.opts.HunkHeaders)
-						a.clampScroll(a.bodyH())
+						a.toggleSlotCollapsed(fh.fileIdx)
 					default:
 						a.toggleAllContextInFile(a.runCtx, fh.fileIdx)
 					}
@@ -3549,6 +3923,7 @@ func (a *App) stepVertical(delta int, shift bool) {
 		a.stepFocusedSidebar(delta, shift)
 		return
 	}
+	a.noteManualDiffScroll()
 	a.stopMomentum()
 	a.pendingDiffAnchor = diffScrollAnchor{}
 	a.scrollY += delta
@@ -3644,6 +4019,13 @@ func (a *App) activateSidebarCursor() bool {
 		targetIdx = item.fileIdx
 	}
 	if targetIdx >= 0 && targetIdx < len(a.slots) {
+		if item.kind == sidebarRowFile && a.slots[targetIdx].collapsed && a.slots[targetIdx].autoCollapsed {
+			a.slots[targetIdx].collapsed = false
+			a.slots[targetIdx].autoCollapsed = false
+			a.slots[targetIdx].userToggledCollapse = true
+			a.layout.updateFile(a.slots, targetIdx, a.currentSplit(), a.opts.HunkHeaders)
+			a.enqueueVisible()
+		}
 		a.scrollY = a.streamCommitHeaderHeight() + a.layout.offsets[targetIdx]
 		a.clampScroll(a.bodyH())
 		if a.hasPendingLoadsThrough(targetIdx) {
@@ -3665,6 +4047,9 @@ func isSmoothJumpKey(ev *tcell.EventKey) bool {
 	case tcell.KeyPgUp, tcell.KeyPgDn, tcell.KeyHome, tcell.KeyEnd:
 		return true
 	case tcell.KeyRune:
+		if ev.Modifiers()&(tcell.ModMeta|tcell.ModAlt|tcell.ModHyper) != 0 {
+			return false
+		}
 		switch ev.Rune() {
 		case '[', ']', ',', '.', 'd', 'u', ' ', 'g', 'G':
 			return true
@@ -3793,7 +4178,7 @@ func (a *App) jumpHunk(delta int) {
 		// do not loop back to the top of the last file.
 		for next := cur + 1; next < len(a.slots); next++ {
 			ns := &a.slots[next]
-			if ns.diff != nil && ns.diff.Loaded && len(ns.hunkOffsets) == 0 {
+			if ns.collapsed || (ns.diff != nil && ns.diff.Loaded && len(ns.hunkOffsets) == 0) {
 				continue
 			}
 			firstHi := 0
@@ -3827,7 +4212,7 @@ func (a *App) jumpHunk(delta int) {
 	}
 	for prev := cur - 1; prev >= 0; prev-- {
 		ps := &a.slots[prev]
-		if ps.diff != nil && ps.diff.Loaded && len(ps.hunkOffsets) == 0 {
+		if ps.collapsed || (ps.diff != nil && ps.diff.Loaded && len(ps.hunkOffsets) == 0) {
 			continue
 		}
 		if len(ps.hunkOffsets) > 0 {
@@ -3966,20 +4351,80 @@ func (a *App) jumpNote(delta int) {
 }
 
 func (a *App) jumpSearch(dir int) {
-	if a.searchQuery == "" || len(a.slots) == 0 {
+	if a.searchQuery == "" {
 		return
 	}
-	q := a.searchQuery
-	split := a.currentSplit()
+	q := strings.TrimSpace(a.searchQuery)
+	if q == "" {
+		return
+	}
+	a.findUserScrolled = true
+	if a.findQuery == q && len(a.findMatches) > 0 {
+		n := len(a.findMatches)
+		var next int
+		if a.hasLastFindJump && a.scrollY == a.lastFindJumpY {
+			next = (a.findCursor + dir + n) % n
+		} else if dir >= 0 {
+			next = 0
+			for i, m := range a.findMatches {
+				if a.approxMatchStreamRow(m) > a.scrollY {
+					next = i
+					break
+				}
+			}
+		} else {
+			next = n - 1
+			for i := n - 1; i >= 0; i-- {
+				if a.approxMatchStreamRow(a.findMatches[i]) < a.scrollY {
+					next = i
+					break
+				}
+			}
+		}
+		a.jumpToFindMatch(next, false)
+		return
+	}
+	if a.runCtx != nil && !a.findLoading && a.findQuery != q {
+		a.triggerLiveFind(a.runCtx, q, false)
+	}
 	hdrH := a.streamCommitHeaderHeight()
+	headerMatches := a.commitMeta != nil && commitMetaMatchesQuery(*a.commitMeta, q)
+	if len(a.slots) == 0 {
+		if headerMatches {
+			a.scrollY = 0
+			a.stopMomentum()
+			a.statusMsg = fmt.Sprintf("commit message match: %s", q)
+		}
+		return
+	}
+	// If currently scrolled below the commit header and cycling wraps onto the commit header, land on it.
+	if headerMatches && hdrH > 0 && a.scrollY >= hdrH && dir < 0 {
+		// Check if there is any match between row 0 and curStream-1 first; handled below before wrapping.
+	}
+	split := a.currentSplit()
 	curStream := max(0, a.scrollY-hdrH)
 	start := curStream + dir
+	if headerMatches && a.scrollY < hdrH && dir > 0 {
+		start = 0
+	}
 	n := a.layout.totalRows
 	if n <= 0 {
+		if headerMatches {
+			a.scrollY = 0
+			a.stopMomentum()
+			a.statusMsg = fmt.Sprintf("commit message match: %s", q)
+		}
 		return
 	}
 	for step := 0; step < n; step++ {
-		row := (start + step*dir) % n
+		rawRow := start + step*dir
+		if headerMatches && hdrH > 0 && ((dir > 0 && rawRow == n) || (dir < 0 && rawRow == -1)) && a.scrollY >= hdrH {
+			a.scrollY = 0
+			a.stopMomentum()
+			a.statusMsg = fmt.Sprintf("commit message match: %s", q)
+			return
+		}
+		row := rawRow % n
 		if row < 0 {
 			row += n
 		}
@@ -4003,6 +4448,12 @@ func (a *App) jumpSearch(dir int) {
 			a.statusMsg = fmt.Sprintf("match: %s", a.searchQuery)
 			return
 		}
+	}
+	if headerMatches {
+		a.scrollY = 0
+		a.stopMomentum()
+		a.statusMsg = fmt.Sprintf("commit message match: %s", q)
+		return
 	}
 	a.statusMsg = fmt.Sprintf("no match: %s", a.searchQuery)
 }
@@ -4456,6 +4907,7 @@ func (a *App) toggleRenderMarkdown() {
 	} else {
 		a.statusMsg = "render markdown: off"
 	}
+	a.refreshActiveFindIfNeeded()
 }
 
 func (a *App) toggleItalicComments() {

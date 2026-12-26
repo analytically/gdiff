@@ -750,6 +750,7 @@ func (a *App) toggleHideMermaid() {
 	} else {
 		a.statusMsg = "mermaid diffs: shown"
 	}
+	a.refreshActiveFindIfNeeded()
 }
 
 func (a *App) toggleHideGoImports() {
@@ -770,5 +771,53 @@ func (a *App) toggleHideGoImports() {
 		}
 	} else {
 		a.statusMsg = "go import changes: shown"
+	}
+	a.refreshActiveFindIfNeeded()
+}
+
+func (a *App) toggleSlotCollapsed(idx int) {
+	if idx < 0 || idx >= len(a.slots) {
+		return
+	}
+	s := &a.slots[idx]
+	s.collapsed = !s.collapsed
+	s.autoCollapsed = false
+	s.userToggledCollapse = true
+	a.layout.updateFile(a.slots, idx, a.currentSplit(), a.opts.HunkHeaders)
+	a.clampScroll(a.bodyH())
+	if !s.collapsed {
+		a.enqueueVisible()
+	}
+}
+
+func (a *App) toggleCollapseGenerated() {
+	a.opts.CollapseGenerated = !a.opts.CollapseGenerated
+	a.savePref(func(p *config.Preferences) { p.CollapseGenerated = ptrBool(a.opts.CollapseGenerated) })
+	affected := 0
+	a.rebuildLayoutPreservingActiveFile(func() {
+		autoCol := a.shouldAutoCollapseEntries(len(a.slots))
+		for i := range a.slots {
+			s := &a.slots[i]
+			s.userToggledCollapse = false
+			if !(s.entry.Generated || s.entry.Vendored) {
+				continue
+			}
+			affected++
+			if autoCol {
+				s.collapsed = true
+				s.autoCollapsed = true
+			} else if s.autoCollapsed || s.collapsed {
+				s.collapsed = false
+				s.autoCollapsed = false
+			}
+		}
+	})
+	if !a.opts.CollapseGenerated {
+		a.enqueueVisible()
+		a.statusMsg = "generated & vendored files: expanded"
+	} else if affected > 0 {
+		a.statusMsg = fmt.Sprintf("generated & vendored files: collapsed (%d file%s)", affected, pluralS(affected))
+	} else {
+		a.statusMsg = "generated & vendored files: auto-collapse on (none in review)"
 	}
 }

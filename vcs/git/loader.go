@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/core/linguist"
 	"github.com/analytically/gdiff/diff"
 )
 
@@ -77,6 +78,7 @@ func LoadIndex(ctx context.Context, opts changeset.Options) ([]changeset.FileEnt
 		for i, sl := range slices {
 			entries[i] = sl.Entry
 		}
+		linguist.ClassifyEntries(entries, linguist.LoadGitAttributes(opts.RepoDir))
 		return entries, nil
 
 	case changeset.SourceFiles:
@@ -91,10 +93,14 @@ func LoadIndex(ctx context.Context, opts changeset.Options) ([]changeset.FileEnt
 			return nil, err
 		}
 		slices := diff.IndexPatch(raw)
+		attrs := linguist.LoadGitAttributes(opts.RepoDir)
 		entries := make([]changeset.FileEntry, len(slices))
 		for i, sl := range slices {
-			fd := diff.ParseSingleFile(raw[sl.Offset:sl.Offset+sl.Length], sl.Entry)
-			e := fd.Entry
+			e := sl.Entry
+			linguist.ClassifyEntry(&e, attrs)
+			fd := diff.ParseSingleFile(raw[sl.Offset:sl.Offset+sl.Length], e)
+			linguist.ClassifyDiffContent(&fd)
+			e = fd.Entry
 			e.Binary = fd.Binary
 			e.Index = i
 			entries[i] = e
@@ -189,6 +195,7 @@ func LoadIndex(ctx context.Context, opts changeset.Options) ([]changeset.FileEnt
 		entries = append(entries, e)
 	}
 
+	linguist.ClassifyEntries(entries, linguist.LoadGitAttributes(opts.RepoDir))
 	return entries, nil
 }
 
@@ -205,7 +212,9 @@ func LoadFileDiff(ctx context.Context, opts changeset.Options, entry changeset.F
 		if start < 0 || end > len(opts.RawPatch) || start >= end {
 			return changeset.FileDiff{Entry: entry, Loaded: true}
 		}
-		return diff.ParseSingleFile(opts.RawPatch[start:end], entry)
+		fd := diff.ParseSingleFile(opts.RawPatch[start:end], entry)
+		linguist.ClassifyDiffContent(&fd)
+		return fd
 
 	case changeset.SourceFiles:
 		args := []string{"diff", "--no-index", "--no-color", "--no-ext-diff", "-U3"}
@@ -215,7 +224,9 @@ func LoadFileDiff(ctx context.Context, opts changeset.Options, entry changeset.F
 		if err != nil {
 			return changeset.FileDiff{Entry: entry, Loaded: true, LoadErr: err}
 		}
-		return diff.ParseSingleFile(raw, entry)
+		fd := diff.ParseSingleFile(raw, entry)
+		linguist.ClassifyDiffContent(&fd)
+		return fd
 
 	case changeset.SourceStash:
 		if err := validateRefOpts(opts); err != nil {
@@ -225,11 +236,21 @@ func LoadFileDiff(ctx context.Context, opts changeset.Options, entry changeset.F
 		if err != nil {
 			return changeset.FileDiff{Entry: entry, Loaded: true, LoadErr: err}
 		}
-		return parseMatchingSlice(raw, entry)
+		fd := parseMatchingSlice(raw, entry)
+		linguist.ClassifyDiffContent(&fd)
+		return fd
 	}
 
 	if err := validateRefOpts(opts); err != nil {
 		return changeset.FileDiff{Entry: entry, Loaded: true, LoadErr: err}
+	}
+	if entry.Binary || linguist.IsBinaryPath(entry.Path) {
+		entry.Binary = true
+		entry.Added = 0
+		entry.Deleted = 0
+		fd := changeset.FileDiff{Entry: entry, Binary: true, Loaded: true}
+		populateBinarySizes(ctx, opts, &fd)
+		return fd
 	}
 
 	var args []string
@@ -261,6 +282,7 @@ func LoadFileDiff(ctx context.Context, opts changeset.Options, entry changeset.F
 	if fd.Binary {
 		populateBinarySizes(ctx, opts, &fd)
 	}
+	linguist.ClassifyDiffContent(&fd)
 	return fd
 }
 
@@ -331,7 +353,9 @@ func LoadFileDiffBatchOpts(ctx context.Context, opts changeset.Options, entries 
 		}
 		for i, e := range entries {
 			if sl, ok := byPath[e.Path]; ok && sl.Offset >= 0 && sl.Length > 0 && sl.Offset+sl.Length <= len(raw) {
-				out[i] = diff.ParseSingleFileOpts(raw[sl.Offset:sl.Offset+sl.Length], e, buildSplitRows)
+				fd := diff.ParseSingleFileOpts(raw[sl.Offset:sl.Offset+sl.Length], e, buildSplitRows)
+				linguist.ClassifyDiffContent(&fd)
+				out[i] = fd
 			} else {
 				out[i] = changeset.FileDiff{Entry: e, Loaded: true}
 			}
@@ -412,6 +436,7 @@ func LoadFileDiffBatchOpts(ctx context.Context, opts changeset.Options, entries 
 		if out[i].Binary {
 			populateBinarySizes(ctx, opts, &out[i])
 		}
+		linguist.ClassifyDiffContent(&out[i])
 	}
 	return out
 }
@@ -419,6 +444,14 @@ func LoadFileDiffBatchOpts(ctx context.Context, opts changeset.Options, entries 
 func loadSingleShowDiff(ctx context.Context, opts changeset.Options, entry changeset.FileEntry, buildSplitRows bool) changeset.FileDiff {
 	if err := validateRefOpts(opts); err != nil {
 		return changeset.FileDiff{Entry: entry, Loaded: true, LoadErr: err}
+	}
+	if entry.Binary || linguist.IsBinaryPath(entry.Path) {
+		entry.Binary = true
+		entry.Added = 0
+		entry.Deleted = 0
+		fd := changeset.FileDiff{Entry: entry, Binary: true, Loaded: true}
+		populateBinarySizes(ctx, opts, &fd)
+		return fd
 	}
 	args := buildGitDiffCommand(opts, "--patch", "-U3")
 	args = append(args, "--")
@@ -451,6 +484,7 @@ func loadSingleShowDiff(ctx context.Context, opts changeset.Options, entry chang
 	if fd.Binary {
 		populateBinarySizes(ctx, opts, &fd)
 	}
+	linguist.ClassifyDiffContent(&fd)
 	return fd
 }
 
@@ -534,6 +568,7 @@ func LoadCommitIndexAndDiffs(ctx context.Context, opts changeset.Options, preloa
 		e.Index = i
 		entries[i] = e
 	}
+	linguist.ClassifyEntries(entries, linguist.LoadGitAttributes(opts.RepoDir))
 	if len(slices) == 0 || preloadMax <= 0 {
 		return entries, nil, nil
 	}
@@ -544,6 +579,9 @@ func LoadCommitIndexAndDiffs(ctx context.Context, opts changeset.Options, preloa
 		fd := diff.ParseSingleFileOpts(raw[sl.Offset:sl.Offset+sl.Length], entries[i], false)
 		if fd.Binary {
 			populateBinarySizes(ctx, opts, &fd)
+		}
+		if linguist.ClassifyDiffContent(&fd) {
+			entries[i].Generated = true
 		}
 		diffs[i] = fd
 	}
@@ -773,6 +811,7 @@ func LoadCommitFastFirst(ctx context.Context, opts changeset.Options, preloadMax
 			RawPairs: inRangePairs.Bytes(),
 		}
 	}
+	linguist.ClassifyEntries(entries, linguist.LoadGitAttributes(opts.RepoDir))
 	if len(entries) == 0 || preloadMax <= 0 {
 		return entries, nil, deferred, nil
 	}
@@ -789,6 +828,9 @@ func LoadCommitFastFirst(ctx context.Context, opts changeset.Options, preloadMax
 		fd := diff.ParseSingleFileOpts(raw[sl.Offset:sl.Offset+sl.Length], entries[i], false)
 		if fd.Binary {
 			populateBinarySizes(ctx, opts, &fd)
+		}
+		if linguist.ClassifyDiffContent(&fd) {
+			entries[i].Generated = true
 		}
 		diffs[i] = fd
 	}
@@ -821,6 +863,7 @@ func LoadDeferredCommitDiffs(ctx context.Context, opts changeset.Options, entrie
 					if fd.Binary {
 						populateBinarySizes(ctx, opts, &fd)
 					}
+					linguist.ClassifyDiffContent(&fd)
 					out[k] = fd
 				} else {
 					out[k] = loadSingleShowDiff(ctx, opts, e, buildSplitRows)
@@ -1013,6 +1056,7 @@ func loadFilesIndex(ctx context.Context, opts changeset.Options) ([]changeset.Fi
 		e.Binary = st.binary
 		break
 	}
+	linguist.ClassifyEntry(&e, linguist.LoadGitAttributes(opts.RepoDir))
 	return []changeset.FileEntry{e}, nil
 }
 
@@ -1046,6 +1090,18 @@ func loadUntrackedFile(repoDir string, entry changeset.FileEntry) changeset.File
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 		return changeset.FileDiff{Entry: entry, Loaded: true, Skipped: true, SkipReason: "special file"}
 	}
+	if entry.Binary || linguist.IsBinaryPath(entry.Path) {
+		entry.Binary = true
+		entry.Added = 0
+		entry.Deleted = 0
+		return changeset.FileDiff{
+			Entry:    entry,
+			Binary:   true,
+			Loaded:   true,
+			NewSize:  info.Size(),
+			HasSizes: true,
+		}
+	}
 	if info.Size() > maxUntrackedBytes {
 		return changeset.FileDiff{
 			Entry:      entry,
@@ -1058,16 +1114,22 @@ func loadUntrackedFile(repoDir string, entry changeset.FileEntry) changeset.File
 	if err != nil {
 		return changeset.FileDiff{Entry: entry, Loaded: true, LoadErr: err}
 	}
-	// Binary check: NUL byte in the first 8 KiB.
-	sample := content
-	if len(sample) > 8192 {
-		sample = sample[:8192]
-	}
-	if bytes.IndexByte(sample, 0) >= 0 {
+	// Binary check: NUL byte in the first 8 KiB or %PDF- document magic header.
+	if linguist.IsBinaryContent(entry.Path, content) {
 		entry.Binary = true
-		return changeset.FileDiff{Entry: entry, Binary: true, Loaded: true}
+		entry.Added = 0
+		entry.Deleted = 0
+		return changeset.FileDiff{
+			Entry:    entry,
+			Binary:   true,
+			Loaded:   true,
+			NewSize:  info.Size(),
+			HasSizes: true,
+		}
 	}
-	return diff.BuildUntrackedDiff(entry, content)
+	fd := diff.BuildUntrackedDiff(entry, content)
+	linguist.ClassifyDiffContent(&fd)
+	return fd
 }
 
 func buildGitDiffCommand(opts changeset.Options, modeFlags ...string) []string {
