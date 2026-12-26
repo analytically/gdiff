@@ -1180,6 +1180,32 @@ func TestThemeSyntaxPalettes(t *testing.T) {
 			t.Fatalf("%s: got Keyword=%v String=%v, want Keyword=%v String=%v",
 				tc.themeName, pal.Keyword, pal.String, tc.wantKeyword, tc.wantString)
 		}
+		// Shared highlighter helper used by both App and `gdiff open` must apply theme palette & italic comments.
+		hl := newThemeHighlighter(app.theme, changeset.Options{Theme: tc.themeName})
+		line := `func Load() *App { return &App{Name: "x"} } // note`
+		spans := hl.Line("app.go", line)
+		hasKW, hasFunc, hasType, hasStr, hasItalicCmt := false, false, false, false, false
+		for _, sp := range spans {
+			tok := line[sp.Start:sp.End]
+			switch tok {
+			case "func":
+				hasKW = sp.FG == pal.Keyword
+			case "Load":
+				hasFunc = sp.FG == pal.Func
+			case "App":
+				if sp.FG == pal.Type {
+					hasType = true
+				}
+			case `"x"`:
+				hasStr = sp.FG == pal.String
+			case "// note":
+				hasItalicCmt = sp.FG == pal.Comment && sp.Italic
+			}
+		}
+		if !hasKW || !hasFunc || !hasType || !hasStr || !hasItalicCmt {
+			t.Fatalf("%s: newThemeHighlighter mismatch (kw=%v fn=%v typ=%v str=%v cmt=%v), spans=%+v",
+				tc.themeName, hasKW, hasFunc, hasType, hasStr, hasItalicCmt, spans)
+		}
 	}
 }
 

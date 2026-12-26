@@ -415,6 +415,63 @@ func TestGoSemanticHighlighting(t *testing.T) {
 			want:    map[string]tcell.Color{"case": pal.Keyword, "Ident": pal.Type, "return": pal.Keyword, "Span": pal.Type, "Start": pal.Number},
 			plainFG: []string{"ast"},
 		},
+		{
+			line:    "func Apply(fn func(x CustomIn) CustomOut, ctx context.Context) Result {",
+			want:    map[string]tcell.Color{"func": pal.Keyword, "Apply": pal.Func, "CustomIn": pal.Type, "CustomOut": pal.Type, "Context": pal.Type, "Result": pal.Type},
+			plainFG: []string{"fn", "x", "ctx", "context"},
+		},
+		{
+			line:    "\tif fn, ok := v.(func(x Foo) Bar); ok && c.Ready {",
+			want:    map[string]tcell.Color{"if": pal.Keyword, "func": pal.Keyword, "Foo": pal.Type, "Bar": pal.Type, "Ready": pal.Number},
+			plainFG: []string{"fn", "ok", "v", "x", "c"},
+		},
+		{
+			line:    "\t) && c.Ready {",
+			want:    map[string]tcell.Color{"Ready": pal.Number},
+			plainFG: []string{"c"},
+		},
+		{
+			line: "\t) (*App, error) {",
+			want: map[string]tcell.Color{"App": pal.Type, "error": pal.Type},
+		},
+		{
+			line:    "\tgetChan(ctx) <- msg",
+			want:    map[string]tcell.Color{"getChan": pal.Func},
+			plainFG: []string{"ctx", "msg"},
+		},
+		{
+			line:    "type Writer interface { Write(p []byte) (n int, err CustomErr) }",
+			want:    map[string]tcell.Color{"type": pal.Keyword, "Writer": pal.Type, "interface": pal.Keyword, "Write": pal.Func, "byte": pal.Type, "int": pal.Type},
+			plainFG: []string{"p", "n", "err"},
+		},
+		{
+			line: "\tOld, New *FileDiff",
+			want: map[string]tcell.Color{"Old": pal.Number, "New": pal.Number, "FileDiff": pal.Type},
+		},
+		{
+			line:    "\tFG, BG tcell.Color",
+			want:    map[string]tcell.Color{"FG": pal.Number, "BG": pal.Number, "Color": pal.Type},
+			plainFG: []string{"tcell"},
+		},
+		{
+			line:    "\tapp *App,",
+			want:    map[string]tcell.Color{"App": pal.Type},
+			plainFG: []string{"app"},
+		},
+		{
+			line:    "\titems []Span,",
+			want:    map[string]tcell.Color{"Span": pal.Type},
+			plainFG: []string{"items"},
+		},
+		{
+			line:    "\tcfg atomic.Pointer[pkg.Config],",
+			want:    map[string]tcell.Color{"Pointer": pal.Type, "Config": pal.Type},
+			plainFG: []string{"cfg", "atomic", "pkg"},
+		},
+		{
+			line: "\tclose() error",
+			want: map[string]tcell.Color{"close": pal.Func, "error": pal.Type},
+		},
 	}
 	for _, tc := range extraCases {
 		spans := h.Line("app.go", tc.line)

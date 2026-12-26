@@ -94,13 +94,13 @@ func paletteFromTheme(th Theme) highlight.Palette {
 			Muted:   tcell.NewRGBColor(0x6c, 0x70, 0x7e),
 			Accent:  tcell.NewRGBColor(0x35, 0x74, 0xf0),
 			Keyword: tcell.NewRGBColor(0x00, 0x33, 0xb3), // JetBrains navy blue keywords
-			Type:    tcell.NewRGBColor(0x00, 0x7e, 0x8a), // GoLand deep teal types, interfaces & struct tags
+			Type:    tcell.NewRGBColor(0x00, 0x73, 0x80), // GoLand deep teal types, interfaces & struct tags (WCAG AA on diff rows)
 			Func:    tcell.NewRGBColor(0x00, 0x62, 0x7a), // GoLand teal-blue function/method decls & calls
 			String:  tcell.NewRGBColor(0x06, 0x7d, 0x17), // JetBrains forest green strings
 			Number:  tcell.NewRGBColor(0x87, 0x10, 0x94), // JetBrains purple struct fields & constants
 			Warning: tcell.NewRGBColor(0x9e, 0x5c, 0x00), // GoLand amber escapes, fmt verbs & builtins
 			Error:   tcell.NewRGBColor(0xc7, 0x22, 0x2d),
-			Comment: tcell.NewRGBColor(0x8c, 0x8c, 0x8c),
+			Comment: tcell.NewRGBColor(0x70, 0x74, 0x80),
 		}
 	}
 	return highlight.Palette{
@@ -116,6 +116,17 @@ func paletteFromTheme(th Theme) highlight.Palette {
 		Error:   th.DelFG,
 		Comment: th.Muted,
 	}
+}
+
+func newThemeHighlighter(th Theme, opts changeset.Options) *highlight.Highlighter {
+	italicComments := opts.ItalicComments
+	if !opts.NoItalicComments && !opts.ItalicComments {
+		italicComments = true
+	}
+	hl := highlight.New(th.ChromaStyle)
+	hl.SetItalicComments(italicComments)
+	hl.SetPalette(paletteFromTheme(th))
+	return hl
 }
 
 func isMarkdownFile(path string) bool {

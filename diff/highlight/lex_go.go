@@ -259,14 +259,13 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 	}
 	trimmed := text[ws:]
 	isFuncSig := strings.HasPrefix(trimmed, "func ") || strings.HasPrefix(trimmed, "func\t") || strings.HasPrefix(trimmed, "func(")
+	isInterfaceMethodSig := false
 	funcSigStart := ws
 	funcSigEnd := n
 	if isFuncSig {
-		if brace := findGoFuncBodyBrace(text[funcSigStart:]); brace >= 0 {
-			funcSigEnd = funcSigStart + brace
-		}
+		funcSigEnd = funcSigStart + findGoFuncSigEnd(text[funcSigStart:])
 	}
-	isTypeDecl := strings.HasPrefix(trimmed, "type ") || strings.HasPrefix(trimmed, "type\t")
+	isTypeDecl := !isFuncSig && (strings.HasPrefix(trimmed, "type ") || strings.HasPrefix(trimmed, "type\t"))
 	typeDeclStart, typeDeclEnd := -1, -1
 	if isTypeDecl {
 		ts, te := detectGoTypeDeclName(text[i:])
@@ -274,9 +273,10 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 			typeDeclStart, typeDeclEnd = i+ts, i+te
 		}
 	}
-	if !isFuncSig && !isTypeDecl {
+	if i == 0 && !isFuncSig && !isTypeDecl {
 		if nameLen, ok := detectGoInterfaceMethodSig(trimmed); ok {
 			isFuncSig = true
+			isInterfaceMethodSig = true
 			funcSigStart = ws + nameLen
 			funcSigEnd = n
 		} else if retEnd, ok := detectGoMultilineReturnSig(trimmed); ok {
@@ -299,7 +299,7 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 		}
 	}
 	isMultilineParam, multilineParamTypeStart := false, n
-	if !isFuncSig && !isTypeDecl && !isStructField && !isVarDecl {
+	if i == 0 && !isFuncSig && !isTypeDecl && !isStructField && !isVarDecl {
 		if off, ok := detectGoMultilineParam(trimmed); ok {
 			isMultilineParam, multilineParamTypeStart = true, ws+off
 		}
@@ -308,6 +308,7 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 	var delimStack [32]byte
 	var delimPos [32]int
 	delimDepth := 0
+	braceDepth := 0
 	lastParenOpen := -1
 	lastParenHasNamed := false
 	expectTypeExpr := false
@@ -441,7 +442,7 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 			hasBracketAfter := j < n && text[j] == '['
 			inSig := isFuncSig && i >= funcSigStart && i < funcSigEnd
 			inDeclTypeZone := topDelim != 'A' && !inSig && ((isStructField && i >= typeZoneStart) ||
-				(isTypeDecl && i > typeDeclEnd) ||
+				(isTypeDecl && i > typeDeclEnd && braceDepth == 0) ||
 				(isVarDecl && i >= varTypeStart && i < varTypeEnd) ||
 				(isMultilineParam && i >= multilineParamTypeStart))
 
@@ -477,7 +478,7 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 					nextBracketTag = 'T'
 				}
 				expectTypeExpr = false
-			case isStructField && i == fieldStart && j == fieldEnd:
+			case isStructField && i >= fieldStart && j <= fieldEnd:
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
 				expectTypeExpr = false
 			case tokKind == goTokKeyword:
@@ -492,14 +493,10 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 					}
 				case "func":
 					expectTypeExpr = false
-					if !isFuncSig || i != funcSigStart {
+					if !inSig {
 						isFuncSig = true
 						funcSigStart = i
-						if brace := findGoFuncBodyBrace(text[i:]); brace >= 0 {
-							funcSigEnd = i + brace
-						} else {
-							funcSigEnd = n
-						}
+						funcSigEnd = i + findGoFuncSigEnd(text[i:])
 					}
 				default:
 					expectTypeExpr = false
@@ -510,7 +507,7 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 			case tokKind == goTokType:
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Type})
 				expectTypeExpr = false
-			case tokKind == goTokBuiltin && isCall:
+			case tokKind == goTokBuiltin && isCall && !(isInterfaceMethodSig && i == ws):
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Warning})
 				expectTypeExpr = false
 				if word == "new" {
@@ -615,6 +612,7 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 				delimPos[delimDepth] = i
 			}
 			delimDepth++
+			braceDepth++
 			expectTypeExpr = false
 			expectTypeAfterParen = false
 			nextBracketTag = 0
@@ -623,6 +621,9 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 		case '}':
 			if delimDepth > 0 {
 				delimDepth--
+			}
+			if braceDepth > 0 {
+				braceDepth--
 			}
 			expectTypeExpr = false
 			expectTypeAfterParen = false
@@ -812,7 +813,7 @@ func isGoTypeStartAt(s string, k int) bool {
 		return strings.HasPrefix(s[k:], "...")
 	}
 	if ch == '<' {
-		return strings.HasPrefix(s[k:], "<-")
+		return strings.HasPrefix(s[k:], "<-chan") && len(s) > k+6 && !isIdentChar(s[k+6])
 	}
 	return false
 }
@@ -921,7 +922,7 @@ func isGoSigIdentTypeFast(text string, sigStart, sigEnd, i, j, delimDepth int, t
 	}
 	if p >= sigStart {
 		switch text[p] {
-		case '*', ']', '.':
+		case '*', ']', '.', ')':
 			return true
 		case '-':
 			if p > sigStart && text[p-1] == '<' {
@@ -1006,7 +1007,10 @@ func detectGoInterfaceMethodSig(trimmed string) (nameLen int, ok bool) {
 	for j < n && isIdentChar(trimmed[j]) {
 		j++
 	}
-	if j >= n || trimmed[j] != '(' || lookupGoIdent(trimmed[:j]) != goTokNone {
+	if j >= n || trimmed[j] != '(' {
+		return 0, false
+	}
+	if k := lookupGoIdent(trimmed[:j]); k != goTokNone && k != goTokBuiltin {
 		return 0, false
 	}
 	closeIdx := scanGoBalancedClose(trimmed, j, '(', ')')
@@ -1064,9 +1068,31 @@ func detectGoMultilineReturnSig(trimmed string) (sigEndOffset int, ok bool) {
 	if brace < 0 {
 		return 0, false
 	}
-	between := trimmed[1 : 1+brace]
-	if strings.ContainsAny(between, "=;") {
+	between := strings.TrimSpace(stripTrailingGoComment(trimmed[1 : 1+brace]))
+	if between == "" {
+		return 1 + brace, true
+	}
+	if between[0] != '(' && !isGoTypeStartAt(between, 0) {
 		return 0, false
+	}
+	for i := 0; i < len(between); i++ {
+		ch := between[i]
+		if ch == '/' && i+1 < len(between) && between[i+1] == '*' {
+			i += 2
+			for i+1 < len(between) && (between[i] != '*' || between[i+1] != '/') {
+				i++
+			}
+			i++
+			continue
+		}
+		switch ch {
+		case '=', ';', '&', '|', '!', '+', '/', '%', ':', '>', '"', '\'', '`':
+			return 0, false
+		case '<':
+			if i+1 >= len(between) || between[i+1] != '-' {
+				return 0, false
+			}
+		}
 	}
 	return 1 + brace, true
 }
@@ -1144,7 +1170,10 @@ func detectGoMultilineParam(trimmed string) (typeOffset int, ok bool) {
 		for j < len(trimmed) && isIdentChar(trimmed[j]) {
 			j++
 		}
-		if j == i || lookupGoIdent(trimmed[i:j]) != goTokNone {
+		if j == i {
+			return 0, false
+		}
+		if k := lookupGoIdent(trimmed[i:j]); k != goTokNone && k != goTokBuiltin {
 			return 0, false
 		}
 		wsStart := j
@@ -1304,6 +1333,104 @@ func isGoCasePtrType(text string, identStart int, word string) bool {
 	return strings.HasPrefix(text[cStart:], "case ") || strings.HasPrefix(text[cStart:], "case\t")
 }
 
+// findGoFuncSigEnd returns the byte offset (relative to text starting at "func")
+// where a Go function signature or bodiless inline func(...) type ends: either at
+// its body '{', at an outer closing/separating delimiter (')', ']', '}', ',', ';'),
+// or len(text) for a multiline signature.
+func findGoFuncSigEnd(text string) int {
+	n := len(text)
+	paren := 0
+	bracket := 0
+	typeBrace := 0
+	for i := 0; i < n; i++ {
+		ch := text[i]
+		if ch == '/' && i+1 < n && text[i+1] == '/' {
+			return n
+		}
+		if ch == '/' && i+1 < n && text[i+1] == '*' {
+			i += 2
+			for i+1 < n && (text[i] != '*' || text[i+1] != '/') {
+				i++
+			}
+			i++
+			continue
+		}
+		if ch == '`' {
+			i++
+			for i < n && text[i] != '`' {
+				i++
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			q := ch
+			i++
+			for i < n {
+				if text[i] == '\\' && i+1 < n {
+					i += 2
+					continue
+				}
+				if text[i] == q {
+					break
+				}
+				i++
+			}
+			continue
+		}
+		switch ch {
+		case '(':
+			paren++
+		case ')':
+			if paren == 0 && bracket == 0 && typeBrace == 0 {
+				return i
+			}
+			if paren > 0 {
+				paren--
+			}
+		case '[':
+			bracket++
+		case ']':
+			if paren == 0 && bracket == 0 && typeBrace == 0 {
+				return i
+			}
+			if bracket > 0 {
+				bracket--
+			}
+		case ',', ';':
+			if paren == 0 && bracket == 0 && typeBrace == 0 {
+				return i
+			}
+		case '{':
+			if paren == 0 && bracket == 0 && typeBrace == 0 {
+				k := i - 1
+				for k >= 0 && (text[k] == ' ' || text[k] == '\t') {
+					k--
+				}
+				end := k + 1
+				for k >= 0 && isIdentChar(text[k]) {
+					k--
+				}
+				if kw := text[k+1 : end]; kw == "interface" || kw == "struct" {
+					typeBrace++
+					continue
+				}
+				return i
+			}
+			if typeBrace > 0 {
+				typeBrace++
+			}
+		case '}':
+			if paren == 0 && bracket == 0 && typeBrace == 0 {
+				return i
+			}
+			if typeBrace > 0 {
+				typeBrace--
+			}
+		}
+	}
+	return n
+}
+
 // findGoFuncBodyBrace returns the byte index of the top-level '{' opening a Go
 // function body (parenDepth == 0 and outside strings/comments), skipping braces
 // inside parameter types such as interface{} or struct{...}.
@@ -1425,7 +1552,7 @@ func isTypeQualifiedSelector(text string, dotIdentStart int) bool {
 }
 
 // detectGoStructFieldDef detects single-line Go struct field declarations such as
-// "    kDFlash2DynConv1D unsafe.Pointer" or "    Name string `json:\"name\"`".
+// "    kDFlash2DynConv1D unsafe.Pointer", "    Start, End int", or "    Name string `json:\"name\"`".
 func detectGoStructFieldDef(text string) (fieldStart, fieldEnd, typeStart int, ok bool) {
 	n := len(text)
 	i := 0
@@ -1436,23 +1563,43 @@ func detectGoStructFieldDef(text string) (fieldStart, fieldEnd, typeStart int, o
 		return 0, 0, 0, false
 	}
 	fieldStart = i
-	for i < n && isIdentChar(text[i]) {
-		i++
-	}
-	fieldEnd = i
-	name := text[fieldStart:fieldEnd]
-	if k := lookupGoIdent(name); k == goTokKeyword || k == goTokConst || k == goTokType {
-		return 0, 0, 0, false
-	}
-	wsStart := i
-	for i < n && (text[i] == ' ' || text[i] == '\t') {
-		i++
-	}
-	if i == wsStart || i >= n {
-		return 0, 0, 0, false
+	for {
+		nameStart := i
+		for i < n && isIdentChar(text[i]) {
+			i++
+		}
+		if i == nameStart {
+			return 0, 0, 0, false
+		}
+		name := text[nameStart:i]
+		if k := lookupGoIdent(name); k == goTokKeyword || k == goTokConst || k == goTokType {
+			return 0, 0, 0, false
+		}
+		fieldEnd = i
+		wsStart := i
+		for i < n && (text[i] == ' ' || text[i] == '\t') {
+			i++
+		}
+		if i < n && text[i] == ',' {
+			i++
+			for i < n && (text[i] == ' ' || text[i] == '\t') {
+				i++
+			}
+			continue
+		}
+		if i == wsStart || i >= n {
+			return 0, 0, 0, false
+		}
+		break
 	}
 	typeStart = i
-	rest := text[typeStart:]
+	// Go struct fields never end with a trailing ',' (which marks multiline func parameters)
+	// or contain top-level '=' assignments.
+	clean := stripTrailingGoComment(text)
+	if len(clean) <= typeStart || clean[len(clean)-1] == ',' {
+		return 0, 0, 0, false
+	}
+	rest := clean[typeStart:]
 	switch {
 	case rest[0] == '*' && len(rest) > 1 && rest[1] != ' ' && rest[1] != '\t' && rest[1] != '=' && rest[1] != '/' && rest[1] != '*',
 		strings.HasPrefix(rest, "[]"),
@@ -1463,14 +1610,14 @@ func detectGoStructFieldDef(text string) (fieldStart, fieldEnd, typeStart int, o
 		strings.HasPrefix(rest, "func("),
 		strings.HasPrefix(rest, "interface{"),
 		strings.HasPrefix(rest, "struct{"):
-		return fieldStart, fieldEnd, typeStart, true
+		return fieldStart, fieldEnd, typeStart, !hasTopLevelAssign(rest)
 	case rest[0] == '[':
 		j := 1
 		for j < len(rest) && (isIdentChar(rest[j]) || rest[j] == '.') {
 			j++
 		}
 		if j > 1 && j+1 < len(rest) && rest[j] == ']' && (isIdentStart(rest[j+1]) || rest[j+1] == '*' || rest[j+1] == '[') {
-			return fieldStart, fieldEnd, typeStart, true
+			return fieldStart, fieldEnd, typeStart, !hasTopLevelAssign(rest)
 		}
 	case isIdentStart(rest[0]):
 		j := 1
@@ -1491,10 +1638,59 @@ func detectGoStructFieldDef(text string) (fieldStart, fieldEnd, typeStart int, o
 		after := strings.TrimLeft(rest[j:], " \t")
 		if after == "" || strings.HasPrefix(after, "//") || strings.HasPrefix(after, "/*") ||
 			after[0] == '`' || after[0] == ';' || after[0] == '}' || after[0] == '[' {
-			return fieldStart, fieldEnd, typeStart, true
+			return fieldStart, fieldEnd, typeStart, !hasTopLevelAssign(rest)
 		}
 	}
 	return 0, 0, 0, false
+}
+
+func hasTopLevelAssign(s string) bool {
+	pDepth, bDepth, brDepth := 0, 0, 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '`':
+			i++
+			for i < len(s) && s[i] != '`' {
+				i++
+			}
+		case '"', '\'':
+			q := s[i]
+			i++
+			for i < len(s) {
+				if s[i] == '\\' && i+1 < len(s) {
+					i += 2
+					continue
+				}
+				if s[i] == q {
+					break
+				}
+				i++
+			}
+		case '(':
+			pDepth++
+		case ')':
+			if pDepth > 0 {
+				pDepth--
+			}
+		case '[':
+			bDepth++
+		case ']':
+			if bDepth > 0 {
+				bDepth--
+			}
+		case '{':
+			brDepth++
+		case '}':
+			if brDepth > 0 {
+				brDepth--
+			}
+		case '=':
+			if pDepth == 0 && bDepth == 0 && brDepth == 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func isIdentStart(b byte) bool {

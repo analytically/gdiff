@@ -447,9 +447,7 @@ func New(opts changeset.Options) *App {
 		opts.ItalicComments = true
 	}
 	th := resolveTheme(opts.Theme)
-	hl := highlight.New(th.ChromaStyle)
-	hl.SetItalicComments(opts.ItalicComments)
-	hl.SetPalette(paletteFromTheme(th))
+	hl := newThemeHighlighter(th, opts)
 	return &App{
 		opts:               opts,
 		theme:              th,

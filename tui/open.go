@@ -53,7 +53,7 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 	defer screen.Fini()
 
 	th := theme.Resolve(opts.Theme)
-	hl := highlight.New(th.ChromaStyle)
+	hl := newThemeHighlighter(th, opts)
 
 	entries := scanDir(rootDir, 256)
 	cursor := 0
