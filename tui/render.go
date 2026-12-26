@@ -388,21 +388,27 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 				a.activeMDLineIdx = sr.lineIdx
 				a.activeMDIsGap = true
 			}
+			hlPath := slotHLPath(slot)
+			a.activeOldLexState, a.activeNewLexState = slot.gapLexState(a.hl, hlPath, sr.hunkIdx, sr.lineIdx)
+			a.activeLexState = a.activeNewLexState
 			if fileSplit {
 				half := (w - 1) / 2
 				rightX := x + half + 1
 				rightW := w - half - 1
 				divSt := tcell.StyleDefault.Background(baseBG).Foreground(a.theme.Border)
 				a.screen.SetContent(x+half, y+drawn, '│', nil, divSt)
-				a.drawSplitSide(x, y+drawn, half, slot.entry.Path, changeset.LineContext, oldNum, sr.message, nil, true)
-				a.drawSplitSide(rightX, y+drawn, rightW, slot.entry.Path, changeset.LineContext, sr.lineIdx, sr.message, nil, false)
+				a.drawSplitSide(x, y+drawn, half, hlPath, changeset.LineContext, oldNum, sr.message, nil, true)
+				a.drawSplitSide(rightX, y+drawn, rightW, hlPath, changeset.LineContext, sr.lineIdx, sr.message, nil, false)
 			} else {
 				a.activeBlameSlot = slot
-				a.drawUnifiedLine(x, y+drawn, w, slot.entry.Path, changeset.DiffLine{
+				a.drawUnifiedLine(x, y+drawn, w, hlPath, changeset.DiffLine{
 					Kind: changeset.LineContext, OldNum: oldNum, NewNum: sr.lineIdx, Text: sr.message,
 				}, nil)
 				a.activeBlameSlot = nil
 			}
+			a.activeLexState = highlight.StateNormal
+			a.activeOldLexState = highlight.StateNormal
+			a.activeNewLexState = highlight.StateNormal
 			a.activeMDSlot = nil
 			a.activeMDIsGap = false
 			drawn++
@@ -440,7 +446,7 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 				}
 				wordSpans := slot.getUnifiedWordDiff(sr.hunkIdx, sr.lineIdx, hk.Lines, isMD, paletteFromTheme(a.theme))
 				hlPath := slotHLPath(slot)
-				a.activeLexState = a.hunkUnifiedLexState(hlPath, hk, sr.lineIdx)
+				a.activeLexState = slot.unifiedLexState(a.hl, hlPath, sr.hunkIdx, sr.lineIdx)
 				a.activeBlameSlot = slot
 				if a.opts.Wrap {
 					drawn += a.drawUnifiedLineWrapped(x, y+drawn, w, h-drawn, hlPath, ln, wordSpans)
@@ -490,7 +496,7 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 					newSpans = wp.newSpans
 				}
 				hlPath := slotHLPath(slot)
-				a.activeOldLexState, a.activeNewLexState = a.hunkSplitLexState(hlPath, hk, sr.lineIdx)
+				a.activeOldLexState, a.activeNewLexState = slot.splitLexState(a.hl, hlPath, sr.hunkIdx, sr.lineIdx)
 				if a.opts.Wrap {
 					drawn += a.drawSplitLineWrapped(x, y+drawn, w, h-drawn, hlPath, row, oldSpans, newSpans)
 				} else {
@@ -1480,15 +1486,7 @@ func slotHLPath(slot *fileSlot) string {
 }
 
 func isMultilineLexFile(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".go", ".rs", ".py", ".pyi", ".ex", ".exs",
-		".sh", ".bash", ".zsh", ".envrc",
-		".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts",
-		".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx",
-		".mm", ".cu", ".cuh", ".cl", ".metal", ".glsl", ".vert", ".frag", ".comp":
-		return true
-	}
-	return false
+	return highlight.SupportsMultilineState(path)
 }
 
 func (a *App) hunkUnifiedLexState(filePath string, hk *changeset.Hunk, lineIdx int) highlight.LexState {

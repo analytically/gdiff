@@ -99,19 +99,25 @@ func FuzzHighlightLineState(f *testing.F) {
 	f.Add("/* outer /* inner\ninner */ still outer\nouter */ val x = 1\n")
 	f.Add("x = \"hello ${\"/*\"}\"\nx = ''script ${\"''\"} tail''\nval s = \"outer ${\"inner ${\"}\"}\"}\" /*\n")
 	f.Add("let s = \"val = \\(#\")\"#)\" /*\n\\$${\"/*\"}\n")
+	f.Add("```golang\nfunc F() { /* open\nend */ }\n```\n~~~dockerfile\nRUN a \\\n\nUSER b\n~~~\n")
+	f.Add("<script\n  lang=\"ts\">\nconst s = `a\nb`; /* c\n*/</script><style>.a { /*\n*/ }</style>\n")
 
 	h := New("github-dark-default")
 	pal := defaultPalette()
 	h.SetPalette(pal)
 	files := []string{
-		"main.go", "kernel.cl", "engine.cpp", "lib.rs", "app.tsx", "train.py",
-		"q.sql", "S.java", "V.swift", "R.kt", "i.html", "t.css", "m.tf", "s.proto",
+		"main.go", "README.md", "kernel.cl", "engine.cpp", "lib.rs", "app.tsx", "train.py",
+		"q.sql", "S.java", "V.swift", "R.kt", "i.html", "App.vue", "t.css", "m.tf", "s.proto",
 		"c.jsonc", "cfg.toml", "flake.nix", "Dockerfile", "k.asm", "k.ptx",
 	}
 
 	rustRaw1 := rustRawStateForHashes(1)
 	rustRaw2 := rustRawStateForHashes(2)
 	rustRaw3 := rustRawStateForHashes(3)
+	mdGoFence := packMarkdownFenceState(false, 3, resolveMarkdownFenceLangID("go"), StateNormal)
+	mdDockerContFence := packMarkdownFenceState(true, 3, resolveMarkdownFenceLangID("dockerfile"), StateDockerCont)
+	htmlScriptComment := packHTMLSubState(StateHTMLScript, StateBlockComment)
+	htmlStyleComment := packHTMLSubState(StateHTMLStyle, StateBlockComment)
 
 	validInitState := func(file string, st LexState) bool {
 		if st == StateNormal {
@@ -120,6 +126,8 @@ func FuzzHighlightLineState(f *testing.F) {
 		switch file {
 		case "main.go", "kernel.cl", "engine.cpp", "app.tsx":
 			return st == StateBlockComment || st == StateRawString
+		case "README.md":
+			return st == mdGoFence || st == mdDockerContFence
 		case "lib.rs":
 			return st == StateBlockComment || st == StateRawString || st == rustRaw1 || st == rustRaw2 || st == rustRaw3
 		case "train.py":
@@ -132,8 +140,9 @@ func FuzzHighlightLineState(f *testing.F) {
 			return st == StateBlockComment || st == StatePyTripleDouble || LexState(uint16(StateBlockComment)|(1<<8)) == st
 		case "R.kt":
 			return st == StateBlockComment || st == StatePyRawTripleDouble || LexState(uint16(StateBlockComment)|(1<<8)) == st
-		case "i.html":
-			return st == StateHTMLComment || st == StateHTMLTag
+		case "i.html", "App.vue":
+			return st == StateHTMLComment || st == StateHTMLTag || st == StateHTMLScriptTag || st == StateHTMLStyleTag ||
+				st == StateHTMLScript || st == htmlScriptComment || st == StateHTMLStyle || st == htmlStyleComment
 		case "cfg.toml":
 			return st == StatePyTripleDouble || st == StatePyTripleSingle
 		case "flake.nix":
@@ -148,7 +157,10 @@ func FuzzHighlightLineState(f *testing.F) {
 	allStates := []LexState{
 		StateNormal, StateBlockComment, StateRawString,
 		StatePyTripleDouble, StatePyTripleSingle, StatePyRawTripleDouble, StatePyRawTripleSingle,
-		StateHTMLComment, StateHTMLTag, rustRaw1, rustRaw2, rustRaw3,
+		StateHTMLComment, StateHTMLTag, StateHTMLScriptTag, StateHTMLStyleTag,
+		StateHTMLScript, htmlScriptComment, StateHTMLStyle, htmlStyleComment,
+		mdGoFence, mdDockerContFence,
+		rustRaw1, rustRaw2, rustRaw3,
 		StateSQLDollarQuote, StateNixMultilineString, StateDockerCont,
 		LexState(uint16(StateBlockComment) | (1 << 8)),
 	}

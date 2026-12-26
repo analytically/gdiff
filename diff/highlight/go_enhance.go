@@ -144,6 +144,77 @@ func lookupGoIdent(word string) uint8 {
 	return goTokNone
 }
 
+func nextGoLexState(text string, in LexState) LexState {
+	n := len(text)
+	if n == 0 {
+		return in
+	}
+	i := 0
+	if in == StateBlockComment {
+		idx := strings.Index(text, "*/")
+		if idx < 0 {
+			return StateBlockComment
+		}
+		i = idx + 2
+	} else if in == StateRawString {
+		idx := strings.IndexByte(text, '`')
+		if idx < 0 {
+			return StateRawString
+		}
+		i = idx + 1
+	}
+	for i < n {
+		ch := text[i]
+		if ch == ' ' || ch == '\t' {
+			i++
+			continue
+		}
+		if ch == '/' && i+1 < n && text[i+1] == '/' {
+			return StateNormal
+		}
+		if ch == '/' && i+1 < n && text[i+1] == '*' {
+			j := i + 2
+			for j+1 < n && (text[j] != '*' || text[j+1] != '/') {
+				j++
+			}
+			if j+1 < n {
+				i = j + 2
+				continue
+			}
+			return StateBlockComment
+		}
+		if ch == '`' {
+			j := i + 1
+			for j < n && text[j] != '`' {
+				j++
+			}
+			if j < n {
+				i = j + 1
+				continue
+			}
+			return StateRawString
+		}
+		if ch == '"' || ch == '\'' {
+			q := ch
+			i++
+			for i < n {
+				if text[i] == '\\' && i+1 < n {
+					i += 2
+					continue
+				}
+				if text[i] == q {
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		}
+		i++
+	}
+	return StateNormal
+}
+
 // enhanceGoLine overlays crisp semantic Go highlighting (functions, methods,
 // builtins, primitive types, constants, struct tags, and italic comments) on top
 // of chroma spans so Go diffs pop cleanly across every theme.

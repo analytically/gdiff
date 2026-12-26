@@ -1072,17 +1072,48 @@ func renderJoinedMDParagraph(prefixes []string, prefixSpan0 highlight.Span, hasP
 	return out
 }
 
+func mdFenceRunPrefix(trimmed string) (marker string, ok bool) {
+	if len(trimmed) < 3 {
+		return "", false
+	}
+	fc := trimmed[0]
+	if (fc != '`' && fc != '~') || trimmed[1] != fc || trimmed[2] != fc {
+		return "", false
+	}
+	j := 3
+	for j < len(trimmed) && trimmed[j] == fc {
+		j++
+	}
+	if fc == '`' && strings.IndexByte(trimmed[j:], '`') >= 0 {
+		return "", false
+	}
+	return trimmed[:j], true
+}
+
+func isMDFenceCloser(trimmed, fenceMarker string) bool {
+	if len(fenceMarker) < 3 || len(trimmed) < len(fenceMarker) || trimmed[0] != fenceMarker[0] {
+		return false
+	}
+	j := 0
+	for j < len(trimmed) && trimmed[j] == fenceMarker[0] {
+		j++
+	}
+	if j < len(fenceMarker) {
+		return false
+	}
+	return strings.TrimSpace(trimmed[j:]) == ""
+}
+
 func initialFenceState(texts []string) (inFence bool, fenceMarker string) {
 	firstFenceMarker, firstFenceLang, fenceCount := "", "", 0
 	for _, raw := range texts {
 		_, trimmed := splitMDIndent(raw)
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			m := trimmed[:3]
+		if m, ok := mdFenceRunPrefix(trimmed); ok {
 			if firstFenceMarker == "" {
 				firstFenceMarker = m
-				firstFenceLang = strings.TrimSpace(strings.TrimLeft(trimmed, m[:1]))
+				firstFenceLang = strings.TrimSpace(trimmed[len(m):])
 			}
-			if m == firstFenceMarker {
+			if m[0] == firstFenceMarker[0] && len(m) >= len(firstFenceMarker) {
 				fenceCount++
 			}
 		}
@@ -1110,15 +1141,15 @@ func tableWidthsForLines(lines []changeset.DiffLine) [][]int {
 		raw := texts[i]
 		_, trimmed := splitMDIndent(raw)
 		if inFence {
-			if strings.HasPrefix(trimmed, fenceMarker) && strings.TrimSpace(strings.TrimLeft(trimmed, fenceMarker[:1])) == "" {
+			if isMDFenceCloser(trimmed, fenceMarker) {
 				inFence = false
 				fenceMarker = ""
 			}
 			i++
 			continue
 		}
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			fenceMarker = trimmed[:3]
+		if m, ok := mdFenceRunPrefix(trimmed); ok {
+			fenceMarker = m
 			inFence = true
 			i++
 			continue
@@ -1147,7 +1178,8 @@ func renderMarkdownStream(texts []string, pal highlight.Palette, hl *highlight.H
 func renderMarkdownStreamWithWidths(texts []string, tableWidths [][]int, pal highlight.Palette, hl *highlight.Highlighter) []renderedMDLine {
 	res := make([]renderedMDLine, len(texts))
 	inFence, fenceMarker := initialFenceState(texts)
-	fenceLang := ""
+	fenceFile := ""
+	var fenceLexState highlight.LexState
 	fenceWidth := 0
 
 	for i := 0; i < len(texts); {
@@ -1155,7 +1187,7 @@ func renderMarkdownStreamWithWidths(texts []string, tableWidths [][]int, pal hig
 		indent, trimmed := splitMDIndent(raw)
 
 		if inFence {
-			if strings.HasPrefix(trimmed, fenceMarker) && strings.TrimSpace(strings.TrimLeft(trimmed, fenceMarker[:1])) == "" {
+			if isMDFenceCloser(trimmed, fenceMarker) {
 				if fenceWidth > 0 {
 					rule := indent + strings.Repeat("─", fenceWidth)
 					res[i] = renderedMDLine{text: rule, spans: []highlight.Span{{Start: len(indent), End: len(rule), FG: pal.Muted}}}
@@ -1165,14 +1197,15 @@ func renderMarkdownStreamWithWidths(texts []string, tableWidths [][]int, pal hig
 				}
 				inFence = false
 				fenceMarker = ""
-				fenceLang = ""
+				fenceFile = ""
+				fenceLexState = highlight.StateNormal
 				fenceWidth = 0
 				i++
 				continue
 			}
 			var syn []highlight.Span
-			if hl != nil && fenceLang != "" {
-				syn = hl.Line("fence."+fenceLang, raw)
+			if hl != nil && fenceFile != "" {
+				syn, fenceLexState = hl.LineState(fenceFile, raw, fenceLexState)
 			} else if len(raw) > 0 {
 				syn = []highlight.Span{{Start: 0, End: len(raw), FG: pal.Type}}
 			}
@@ -1186,13 +1219,10 @@ func renderMarkdownStreamWithWidths(texts []string, tableWidths [][]int, pal hig
 			i++
 			continue
 		}
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			fenceMarker = trimmed[:3]
-			lang := strings.TrimSpace(strings.TrimLeft(trimmed, fenceMarker[:1]))
-			if spIdx := strings.IndexAny(lang, " \t{"); spIdx >= 0 {
-				lang = lang[:spIdx]
-			}
-			fenceLang = lang
+		if m, ok := mdFenceRunPrefix(trimmed); ok {
+			fenceMarker = m
+			fenceFile = highlight.ResolveFenceLangFile(trimmed[len(m):])
+			fenceLexState = highlight.StateNormal
 			t, sp, _ := renderMarkdownLine(raw, pal)
 			fenceWidth = textDisplayWidth(strings.TrimPrefix(t, indent))
 			res[i] = renderedMDLine{text: t, spans: sp}

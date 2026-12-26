@@ -149,10 +149,7 @@ func highlightFastLine(lang fastLang, text string, pal Palette) []Span {
 
 func highlightFastLineState(lang fastLang, text string, pal Palette, in LexState) ([]Span, LexState) {
 	if len(text) == 0 {
-		if in == StateDockerCont {
-			return nil, StateNormal
-		}
-		return nil, in
+		return nil, emptyLineLexState(in)
 	}
 	switch lang {
 	case langC:

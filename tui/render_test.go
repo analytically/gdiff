@@ -7,6 +7,7 @@ import (
 	"github.com/analytically/gdiff/agent/session"
 	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/diff"
+	"github.com/analytically/gdiff/diff/highlight"
 	"github.com/gdamore/tcell/v2"
 )
 
@@ -133,4 +134,96 @@ func readSimScreen(sim tcell.SimulationScreen, w, h int) string {
 		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+func TestMultilineLexStateCacheAcrossHunksGapsAndRenderedMarkdownFences(t *testing.T) {
+	hl := highlight.New("github-dark")
+	pal := highlight.Palette{
+		FG:      tcell.NewRGBColor(0xf0, 0xf6, 0xfc),
+		Muted:   tcell.NewRGBColor(0x91, 0x98, 0xa1),
+		Accent:  tcell.NewRGBColor(0x44, 0x93, 0xf8),
+		Keyword: tcell.NewRGBColor(0xff, 0x7b, 0x72),
+		Type:    tcell.NewRGBColor(0xff, 0xa6, 0x57),
+		Func:    tcell.NewRGBColor(0xd2, 0xa8, 0xff),
+		String:  tcell.NewRGBColor(0xa5, 0xd6, 0xff),
+		Number:  tcell.NewRGBColor(0x79, 0xc0, 0xff),
+		Warning: tcell.NewRGBColor(0xe0, 0xaf, 0x68),
+		Error:   tcell.NewRGBColor(0xf8, 0x51, 0x49),
+		Comment: tcell.NewRGBColor(0x8b, 0x94, 0x9e),
+	}
+	hl.SetPalette(pal)
+
+	// 1. SQL $$...$$ multiline state cached across hunks and propagated across a connected expanded gap.
+	hk0Lines := []changeset.DiffLine{
+		{Kind: changeset.LineContext, OldNum: 2, NewNum: 2, Text: "CREATE FUNCTION f() RETURNS void AS $$"},
+		{Kind: changeset.LineAdd, OldNum: 0, NewNum: 3, Text: "  PERFORM 1;"},
+	}
+	hk1Lines := []changeset.DiffLine{
+		{Kind: changeset.LineContext, OldNum: 5, NewNum: 6, Text: "$$ LANGUAGE sql;"},
+		{Kind: changeset.LineContext, OldNum: 6, NewNum: 7, Text: "SELECT 42;"},
+	}
+	slot := &fileSlot{
+		entry: changeset.FileEntry{Path: "schema.sql", Status: changeset.StatusModified},
+		diff: &changeset.FileDiff{
+			Loaded: true,
+			Hunks: []changeset.Hunk{
+				{OldStart: 2, OldCount: 1, NewStart: 2, NewCount: 2, Lines: hk0Lines, SplitRows: diff.BuildSplitRows(hk0Lines)},
+				{OldStart: 5, OldCount: 2, NewStart: 6, NewCount: 2, Lines: hk1Lines, SplitRows: diff.BuildSplitRows(hk1Lines)},
+			},
+		},
+		expandedGaps: make(map[int]gapState),
+	}
+
+	// Inside hunk 0 line 1, unified & split state should be StateSQLDollarQuote.
+	if got := slot.unifiedLexState(hl, "schema.sql", 0, 1); got != highlight.StateSQLDollarQuote {
+		t.Fatalf("expected hunk 0 line 1 unified state StateSQLDollarQuote, got %v", got)
+	}
+	if _, newSt := slot.splitLexState(hl, "schema.sql", 0, 1); newSt != highlight.StateSQLDollarQuote {
+		t.Fatalf("expected hunk 0 row 1 split newSt StateSQLDollarQuote, got %v", newSt)
+	}
+	// Before gap 1 (lines 4..5) is expanded, hunk 1 starts cleanly at StateNormal.
+	if got := slot.unifiedLexState(hl, "schema.sql", 1, 0); got != highlight.StateNormal {
+		t.Fatalf("expected unexpanded hunk 1 entry to start at StateNormal, got %v", got)
+	}
+	// Expand gap 1 completely (2 lines between NewStart+NewCount=4 and NewStart=6):
+	// state must invalidate and carry StateSQLDollarQuote through gap lines 4 & 5 into hunk 1 line 0,
+	// then close back to StateNormal on hunk 1 line 1!
+	slot.expandedGaps[1] = gapState{topLines: []string{"  PERFORM 2;", "  PERFORM 3;"}}
+	if _, gNew := slot.gapLexState(hl, "schema.sql", 1, 4); gNew != highlight.StateSQLDollarQuote {
+		t.Fatalf("expected expanded gap line 4 in StateSQLDollarQuote, got %v", gNew)
+	}
+	if got := slot.unifiedLexState(hl, "schema.sql", 1, 0); got != highlight.StateSQLDollarQuote {
+		t.Fatalf("expected connected hunk 1 line 0 to inherit StateSQLDollarQuote, got %v", got)
+	}
+	if got := slot.unifiedLexState(hl, "schema.sql", 1, 1); got != highlight.StateNormal {
+		t.Fatalf("expected hunk 1 line 1 after '$$' closer to return StateNormal, got %v", got)
+	}
+
+	// 2. Rendered Markdown stream resolves full language names (```python, ```typescript) and carries multiline state.
+	mdLines := renderMarkdownStream([]string{
+		"````markdown",
+		"```python",
+		"````",
+		"```python",
+		`doc = """multi`,
+		`end"""`,
+		"def greet(x: int) -> str: return 'ok'",
+		"```",
+	}, pal, hl)
+	if len(mdLines) != 8 {
+		t.Fatalf("unexpected rendered MD line count: %d", len(mdLines))
+	}
+	// Line 1 ("```python" inside 4-backtick outer fence) must NOT close on 3 backticks; line 5 ("end\"\"\"") must highlight as String; line 6 ("def") as Keyword.
+	if len(mdLines[5].spans) == 0 || mdLines[5].spans[0].FG != pal.String {
+		t.Fatalf("expected multiline Python docstring continuation in rendered Markdown highlighted as String, got %+v", mdLines[5].spans)
+	}
+	foundPyDef := false
+	for _, sp := range mdLines[6].spans {
+		if mdLines[6].text[sp.Start:sp.End] == "def" && sp.FG == pal.Keyword {
+			foundPyDef = true
+		}
+	}
+	if !foundPyDef {
+		t.Fatalf("expected ```python block in rendered Markdown to route to fast_lex Python and highlight 'def', got %+v", mdLines[6].spans)
+	}
 }

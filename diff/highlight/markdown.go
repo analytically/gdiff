@@ -10,10 +10,328 @@ func isMarkdownExt(ext string) bool {
 	return ext == ".md" || ext == ".mdx" || ext == ".markdown"
 }
 
+// ResolveFenceLangFile normalizes a Markdown fenced code block info language
+// (e.g. "python", "golang", "typescript", "rust", "dockerfile") to a synthetic
+// filename recognized by fast_lex and Chroma fallback.
+func ResolveFenceLangFile(fenceLang string) string {
+	s := strings.TrimSpace(fenceLang)
+	if s == "" {
+		return ""
+	}
+	if spIdx := strings.IndexAny(s, " \t{,;"); spIdx >= 0 {
+		s = s[:spIdx]
+	}
+	low := strings.ToLower(strings.TrimPrefix(s, "."))
+	switch low {
+	case "go", "golang":
+		return "fence.go"
+	case "rs", "rust":
+		return "fence.rs"
+	case "py", "python", "python3", "pyi", "starlark", "bzl":
+		return "fence.py"
+	case "js", "javascript", "mjs", "cjs", "node":
+		return "fence.js"
+	case "jsx":
+		return "fence.jsx"
+	case "ts", "typescript", "mts", "cts":
+		return "fence.ts"
+	case "tsx":
+		return "fence.tsx"
+	case "c", "h":
+		return "fence.c"
+	case "cpp", "c++", "cc", "cxx", "hpp", "hxx":
+		return "fence.cpp"
+	case "cuda", "cu", "cuh":
+		return "fence.cu"
+	case "opencl", "cl":
+		return "fence.cl"
+	case "metal":
+		return "fence.metal"
+	case "glsl", "hlsl", "wgsl", "shader":
+		return "fence.glsl"
+	case "sql", "postgres", "postgresql", "psql", "mysql", "sqlite", "plsql", "tsql":
+		return "fence.sql"
+	case "java":
+		return "fence.java"
+	case "kt", "kts", "kotlin":
+		return "fence.kt"
+	case "swift":
+		return "fence.swift"
+	case "zig":
+		return "fence.zig"
+	case "rb", "ruby":
+		return "fence.rb"
+	case "html", "htm", "xhtml":
+		return "fence.html"
+	case "xml", "svg", "xaml", "plist":
+		return "fence.xml"
+	case "vue":
+		return "fence.vue"
+	case "svelte":
+		return "fence.svelte"
+	case "jinja", "jinja2", "j2":
+		return "fence.j2"
+	case "css":
+		return "fence.css"
+	case "scss":
+		return "fence.scss"
+	case "less":
+		return "fence.less"
+	case "hcl", "tf", "tfvars", "terraform":
+		return "fence.tf"
+	case "proto", "protobuf", "proto3":
+		return "fence.proto"
+	case "dockerfile", "docker", "containerfile":
+		return "Dockerfile"
+	case "json":
+		return "fence.json"
+	case "jsonc", "json5", "jsonl", "ndjson":
+		return "fence.jsonc"
+	case "yaml", "yml":
+		return "fence.yaml"
+	case "toml", "ini":
+		return "fence.toml"
+	case "sh", "bash", "zsh", "shell", "console", "ksh", "dash", "ash", "fish":
+		return "fence.sh"
+	case "nix":
+		return "fence.nix"
+	case "asm", "s", "nasm", "x86", "arm64", "aarch64":
+		return "fence.s"
+	case "ptx":
+		return "fence.ptx"
+	case "sass":
+		return "fence.sass"
+	case "gitignore", "ignore", "dockerignore":
+		return ".gitignore"
+	case "gitattributes":
+		return ".gitattributes"
+	case "md", "markdown", "mdx":
+		return "fence.md"
+	case "ex", "exs", "elixir":
+		return "fence.ex"
+	case "cs", "csharp", "c#":
+		return "fence.cs"
+	case "makefile", "make", "mk":
+		return "Makefile"
+	case "graphql", "gql":
+		return "fence.graphql"
+	default:
+		return "fence." + low
+	}
+}
+
+func resolveMarkdownFenceLangID(lang string) uint32 {
+	f := ResolveFenceLangFile(lang)
+	if f == "" {
+		return 0
+	}
+	ext := fastExtLower(f)
+	if ext == ".go" {
+		return 1
+	}
+	if fastL := detectFastLangPath(f, ext); fastL != langNone {
+		return 1 + uint32(fastL)
+	}
+	return 0
+}
+
+func sanitizeMarkdownSubState(langID uint32, sub LexState) LexState {
+	if langID == 0 || langID == 1+uint32(langShell) {
+		return StateNormal
+	}
+	if uint32(sub) <= 0x1fff {
+		return sub
+	}
+	switch sub.base() {
+	case StateRustRaw:
+		return rustRawStateForHashes(min(int(sub>>8), 31))
+	case StateBlockComment:
+		return StateBlockComment | LexState(uint32(min(int(sub>>8), 31))<<8)
+	default:
+		return StateNormal
+	}
+}
+
+func packMarkdownFenceState(isTilde bool, fenceLen int, langID uint32, sub LexState) LexState {
+	fl := uint32(min(max(fenceLen, 3), 15))
+	var tildeBit uint32
+	if isTilde {
+		tildeBit = 1 << 8
+	}
+	cleanSub := uint32(sanitizeMarkdownSubState(langID, sub)) & 0x1fff
+	return StateMarkdownFence | LexState(tildeBit|(fl<<9)|((langID&0x3f)<<13)|(cleanSub<<19))
+}
+
+func unpackMarkdownFenceState(st LexState) (isTilde bool, fenceLen int, langID uint32, sub LexState) {
+	v := uint32(st)
+	isTilde = (v & (1 << 8)) != 0
+	fenceLen = int((v >> 9) & 0xf)
+	if fenceLen < 3 {
+		fenceLen = 3
+	}
+	langID = (v >> 13) & 0x3f
+	sub = LexState((v >> 19) & 0x1fff)
+	return isTilde, fenceLen, langID, sub
+}
+
+func matchMarkdownFenceCloser(text string, isTilde bool, minLen int) (ws, fenceEnd int, ok bool) {
+	n := len(text)
+	for ws < n && text[ws] == ' ' {
+		ws++
+	}
+	if ws > 3 || ws >= n {
+		return 0, 0, false
+	}
+	want := byte('`')
+	if isTilde {
+		want = '~'
+	}
+	if text[ws] != want {
+		return 0, 0, false
+	}
+	j := ws
+	for j < n && text[j] == want {
+		j++
+	}
+	if j-ws < minLen {
+		return 0, 0, false
+	}
+	fenceEnd = j
+	for j < n {
+		if text[j] != ' ' && text[j] != '\t' && text[j] != '\r' {
+			return 0, 0, false
+		}
+		j++
+	}
+	return ws, fenceEnd, true
+}
+
+func matchMarkdownFenceOpener(text string) (ws, fenceEnd, langStart, langEnd int, isTilde bool, ok bool) {
+	n := len(text)
+	for ws < n && text[ws] == ' ' {
+		ws++
+	}
+	if ws > 3 || ws+2 >= n {
+		return 0, 0, 0, 0, false, false
+	}
+	fc := text[ws]
+	if (fc != '`' && fc != '~') || text[ws+1] != fc || text[ws+2] != fc {
+		return 0, 0, 0, 0, false, false
+	}
+	j := ws + 3
+	for j < n && text[j] == fc {
+		j++
+	}
+	fenceEnd = j
+	if fc == '`' {
+		for k := fenceEnd; k < n; k++ {
+			if text[k] == '`' {
+				return 0, 0, 0, 0, false, false
+			}
+		}
+	}
+	for j < n && (text[j] == ' ' || text[j] == '\t') {
+		j++
+	}
+	langStart = j
+	for j < n && (isFastIdentPart(text[j]) || text[j] == '+' || text[j] == '-' || text[j] == '#' || text[j] == '.') {
+		j++
+	}
+	langEnd = j
+	return ws, fenceEnd, langStart, langEnd, fc == '~', true
+}
+
+func nextMarkdownFenceSubState(langID uint32, text string, subIn LexState) LexState {
+	if langID == 0 {
+		return StateNormal
+	}
+	if langID == 1 {
+		return nextGoLexState(text, subIn)
+	}
+	fastL := fastLang(langID - 1)
+	switch fastL {
+	case langHTML:
+		return nextHTMLLexState(text, subIn)
+	case langC:
+		return nextCLexState(text, subIn)
+	case langRust:
+		return nextRustLexState(text, subIn)
+	case langJS:
+		return nextJSLexState(text, subIn)
+	case langPy:
+		return nextPyLexState(text, subIn)
+	case langSQL:
+		return nextSQLLexState(text, subIn)
+	case langJava, langSwift, langKotlin, langZig:
+		return nextJVMOrSwiftLexState(fastL, text, subIn)
+	case langHCL:
+		return nextHCLLexState(text, subIn)
+	case langCSS:
+		return nextCSSLexState(text, subIn)
+	case langProto:
+		return nextProtoLexState(text, subIn)
+	case langJSON:
+		return nextJSONLexState(text, subIn)
+	case langTOML:
+		return nextTOMLLexState(text, subIn)
+	case langNix:
+		return nextNixLexState(text, subIn)
+	case langDockerfile:
+		return nextDockerfileLexState(text, subIn)
+	case langAsm:
+		return nextAsmLexState(text, subIn)
+	case langPTX:
+		return nextPTXLexState(text, subIn)
+	default:
+		return StateNormal
+	}
+}
+
+func nextMarkdownLexState(text string, in LexState) LexState {
+	if len(text) == 0 {
+		return emptyLineLexState(in)
+	}
+	if in.base() == StateMarkdownFence {
+		isTilde, fenceLen, langID, subIn := unpackMarkdownFenceState(in)
+		if _, _, ok := matchMarkdownFenceCloser(text, isTilde, fenceLen); ok {
+			return StateNormal
+		}
+		subOut := nextMarkdownFenceSubState(langID, text, subIn)
+		return packMarkdownFenceState(isTilde, fenceLen, langID, subOut)
+	}
+	if ws, fenceEnd, langStart, langEnd, isTilde, ok := matchMarkdownFenceOpener(text); ok {
+		langID := resolveMarkdownFenceLangID(text[langStart:langEnd])
+		return packMarkdownFenceState(isTilde, fenceEnd-ws, langID, StateNormal)
+	}
+	return StateNormal
+}
+
 func highlightMarkdownLine(text string, pal Palette) []Span {
+	spans, _ := highlightMarkdownLineState(text, pal, StateNormal)
+	return spans
+}
+
+func highlightMarkdownLineState(text string, pal Palette, in LexState) ([]Span, LexState) {
 	n := len(text)
 	if n == 0 {
-		return nil
+		return nil, emptyLineLexState(in)
+	}
+	if in.base() == StateMarkdownFence {
+		isTilde, fenceLen, langID, subIn := unpackMarkdownFenceState(in)
+		if ws, fenceEnd, ok := matchMarkdownFenceCloser(text, isTilde, fenceLen); ok {
+			return appendSpan(nil, n, Span{Start: ws, End: fenceEnd, FG: pal.Muted}), StateNormal
+		}
+		if langID == 0 {
+			return appendSpan(nil, n, Span{Start: 0, End: n, FG: pal.Type}), in
+		}
+		var spans []Span
+		var subOut LexState
+		if langID == 1 {
+			spans, subOut = enhanceGoLineState(text, nil, pal, subIn)
+		} else {
+			spans, subOut = highlightFastLineState(fastLang(langID-1), text, pal, subIn)
+		}
+		return spans, packMarkdownFenceState(isTilde, fenceLen, langID, subOut)
 	}
 
 	// Leading horizontal whitespace (CommonMark block starters allow at most 3 leading spaces, no tabs).
@@ -26,7 +344,7 @@ func highlightMarkdownLine(text string, pal Palette) []Span {
 		ws++
 	}
 	if ws >= n {
-		return nil
+		return nil, StateNormal
 	}
 	canStartBlock := !hasLeadingTab && ws <= 3
 
@@ -45,51 +363,28 @@ func highlightMarkdownLine(text string, pal Palette) []Span {
 				}
 			}
 			if hrOK && count >= 3 {
-				return appendSpan(nil, n, Span{Start: 0, End: n, FG: pal.Muted})
+				return appendSpan(nil, n, Span{Start: 0, End: n, FG: pal.Muted}), StateNormal
 			}
 		}
 	}
 
 	// 2. Fenced code block delimiter (```go, ```mermaid, ~~~, etc.).
-	if canStartBlock {
-		if fc := text[ws]; (fc == '`' || fc == '~') && ws+2 < n && text[ws+1] == fc && text[ws+2] == fc {
-			j := ws + 3
-			for j < n && text[j] == fc {
-				j++
+	if ws2, fenceEnd, langStart, langEnd, isTilde, ok := matchMarkdownFenceOpener(text); ok {
+		spans := appendSpan(nil, n, Span{Start: ws2, End: fenceEnd, FG: pal.Muted})
+		var langID uint32
+		if langEnd > langStart {
+			langStr := text[langStart:langEnd]
+			langID = resolveMarkdownFenceLangID(langStr)
+			fg := pal.Type
+			if asciiEqualFold(langStr, "mermaid") {
+				fg = pal.Keyword
 			}
-			fenceEnd := j
-			validFence := true
-			if fc == '`' {
-				for k := fenceEnd; k < n; k++ {
-					if text[k] == '`' {
-						validFence = false
-						break
-					}
-				}
-			}
-			if validFence {
-				for j < n && (text[j] == ' ' || text[j] == '\t') {
-					j++
-				}
-				langStart := j
-				for j < n && (isFastIdentPart(text[j]) || text[j] == '+' || text[j] == '-') {
-					j++
-				}
-				langEnd := j
-				spans := appendSpan(nil, n, Span{Start: ws, End: fenceEnd, FG: pal.Muted})
-				if langEnd > langStart {
-					fg := pal.Type
-					if asciiEqualFold(text[langStart:langEnd], "mermaid") {
-						fg = pal.Keyword
-					}
-					spans = appendSpan(spans, n, Span{Start: langStart, End: langEnd, FG: fg, Bold: true})
-				}
-				if langEnd < n {
-					spans = appendSpan(spans, n, Span{Start: langEnd, End: n, FG: pal.Muted})
-				}
-				return spans
-			}
+			spans = appendSpan(spans, n, Span{Start: langStart, End: langEnd, FG: fg, Bold: true})
 		}
+		if langEnd < n {
+			spans = appendSpan(spans, n, Span{Start: langEnd, End: n, FG: pal.Muted})
+		}
+		return spans, packMarkdownFenceState(isTilde, fenceEnd-ws2, langID, StateNormal)
 	}
 
 	// 3. ATX headings (# .. ###### followed by whitespace).
@@ -113,7 +408,7 @@ func highlightMarkdownLine(text string, pal Palette) []Span {
 			}
 			spans := appendSpan(nil, n, Span{Start: ws, End: j, FG: fg, Bold: true})
 			spans = appendSpan(spans, n, Span{Start: j, End: n, FG: fg, Bold: true})
-			return spans
+			return spans, StateNormal
 		}
 	}
 
@@ -135,12 +430,12 @@ func highlightMarkdownLine(text string, pal Palette) []Span {
 					if badgeEnd < n {
 						spans = highlightMarkdownInlineInto(spans, text, badgeEnd, n, pal, pal.FG, false, true, 0)
 					}
-					return spans
+					return spans, StateNormal
 				}
 			}
 		}
 		spans := appendSpan(nil, n, Span{Start: ws, End: ws + 1, FG: pal.Accent, Bold: true})
-		return highlightMarkdownInlineInto(spans, text, ws+1, n, pal, pal.Muted, false, true, 0)
+		return highlightMarkdownInlineInto(spans, text, ws+1, n, pal, pal.Muted, false, true, 0), StateNormal
 	}
 
 	// 5. List item (-, *, +, or 1. / 1)) with optional task checkbox ([ ], [x], [X]).
@@ -161,7 +456,7 @@ func highlightMarkdownLine(text string, pal Palette) []Span {
 			spans = appendSpan(spans, n, Span{Start: contentStart, End: boxEnd, FG: bfg, Bold: true})
 			contentStart = boxEnd
 		}
-		return highlightMarkdownInlineInto(spans, text, contentStart, n, pal, pal.FG, false, false, 0)
+		return highlightMarkdownInlineInto(spans, text, contentStart, n, pal, pal.FG, false, false, 0), StateNormal
 	}
 
 	// 6. Table rows (lines starting with pipe delimiter after optional whitespace).
@@ -184,10 +479,10 @@ func highlightMarkdownLine(text string, pal Palette) []Span {
 		if segStart < n {
 			spans = appendMarkdownTableCell(spans, text, segStart, n, pal)
 		}
-		return spans
+		return spans, StateNormal
 	}
 
-	return highlightMarkdownInlineInto(nil, text, 0, n, pal, pal.FG, false, false, 0)
+	return highlightMarkdownInlineInto(nil, text, 0, n, pal, pal.FG, false, false, 0), StateNormal
 }
 
 func markdownAlertColor(kind string, pal Palette) (tcell.Color, bool) {

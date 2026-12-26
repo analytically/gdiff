@@ -79,6 +79,222 @@ type fileSlot struct {
 	maxCtxCols      int
 	maxOldLineNum   int
 	maxNewLineNum   int
+	// Cached O(1) multiline LexState per hunk and expanded context gap.
+	lexCacheDiff *changeset.FileDiff
+	lexCacheGaps int
+	lexCachePath string
+	lexHunks     []hunkLexCache
+	lexGapTop    map[int][][2]highlight.LexState
+	lexGapBot    map[int][][2]highlight.LexState
+}
+
+type hunkLexCache struct {
+	entryOld highlight.LexState
+	entryNew highlight.LexState
+	unified  []highlight.LexState
+	split    [][2]highlight.LexState
+	endOld   highlight.LexState
+	endNew   highlight.LexState
+}
+
+func stepPairLexState(hl *highlight.Highlighter, hlPath, text string, oldSt, newSt highlight.LexState) (highlight.LexState, highlight.LexState) {
+	if oldSt == newSt {
+		next := hl.NextLexState(hlPath, text, oldSt)
+		return next, next
+	}
+	return hl.NextLexState(hlPath, text, oldSt), hl.NextLexState(hlPath, text, newSt)
+}
+
+func (s *fileSlot) ensureLexStates(hl *highlight.Highlighter, hlPath string) bool {
+	if s == nil || s.diff == nil || hl == nil || !highlight.SupportsMultilineState(hlPath) {
+		return false
+	}
+	gapCount := 0
+	for _, g := range s.expandedGaps {
+		gapCount += g.revealed()
+	}
+	if s.lexCacheDiff == s.diff && s.lexCacheGaps == gapCount && s.lexCachePath == hlPath && len(s.lexHunks) == len(s.diff.Hunks) {
+		return true
+	}
+	fd := s.diff
+	nh := len(fd.Hunks)
+	hunks := make([]hunkLexCache, nh)
+	var gapTop, gapBot map[int][][2]highlight.LexState
+	if gapCount > 0 {
+		gapTop = make(map[int][][2]highlight.LexState)
+		gapBot = make(map[int][][2]highlight.LexState)
+	}
+
+	curOld, curNew := highlight.StateNormal, highlight.StateNormal
+	if nh > 0 && fd.Hunks[0].NewStart > 1 {
+		if st0 := s.expandedGaps[0]; len(st0.bottomLines) > 0 {
+			bot := make([][2]highlight.LexState, len(st0.bottomLines))
+			st := highlight.StateNormal
+			for k, txt := range st0.bottomLines {
+				bot[k] = [2]highlight.LexState{st, st}
+				st = hl.NextLexState(hlPath, txt, st)
+			}
+			gapBot[0] = bot
+			curOld, curNew = st, st
+		}
+	}
+
+	for hi := 0; hi < nh; hi++ {
+		hk := &fd.Hunks[hi]
+		hc := hunkLexCache{
+			entryOld: curOld,
+			entryNew: curNew,
+			unified:  make([]highlight.LexState, len(hk.Lines)),
+		}
+		oSt, nSt := curOld, curNew
+		for i, ln := range hk.Lines {
+			switch ln.Kind {
+			case changeset.LineDelete:
+				hc.unified[i] = oSt
+				oSt = hl.NextLexState(hlPath, ln.Text, oSt)
+			case changeset.LineAdd:
+				hc.unified[i] = nSt
+				nSt = hl.NextLexState(hlPath, ln.Text, nSt)
+			default:
+				hc.unified[i] = oSt
+				oSt, nSt = stepPairLexState(hl, hlPath, ln.Text, oSt, nSt)
+			}
+		}
+		hc.endOld, hc.endNew = oSt, nSt
+		hunks[hi] = hc
+
+		g := hi + 1
+		gst := s.expandedGaps[g]
+		if g < nh {
+			gapStart := hk.NewStart + hk.NewCount
+			gap := fd.Hunks[g].NewStart - gapStart
+			gOld, gNew := oSt, nSt
+			if len(gst.topLines) > 0 {
+				top := make([][2]highlight.LexState, len(gst.topLines))
+				for k, txt := range gst.topLines {
+					top[k] = [2]highlight.LexState{gOld, gNew}
+					gOld, gNew = stepPairLexState(hl, hlPath, txt, gOld, gNew)
+				}
+				gapTop[g] = top
+			}
+			connected := gap <= gst.revealed()
+			if !connected {
+				gOld, gNew = highlight.StateNormal, highlight.StateNormal
+			}
+			if len(gst.bottomLines) > 0 {
+				bot := make([][2]highlight.LexState, len(gst.bottomLines))
+				for k, txt := range gst.bottomLines {
+					bot[k] = [2]highlight.LexState{gOld, gNew}
+					gOld, gNew = stepPairLexState(hl, hlPath, txt, gOld, gNew)
+				}
+				gapBot[g] = bot
+			}
+			if connected || len(gst.bottomLines) > 0 {
+				curOld, curNew = gOld, gNew
+			} else {
+				curOld, curNew = highlight.StateNormal, highlight.StateNormal
+			}
+		} else if len(gst.topLines) > 0 {
+			gOld, gNew := oSt, nSt
+			top := make([][2]highlight.LexState, len(gst.topLines))
+			for k, txt := range gst.topLines {
+				top[k] = [2]highlight.LexState{gOld, gNew}
+				gOld, gNew = stepPairLexState(hl, hlPath, txt, gOld, gNew)
+			}
+			gapTop[g] = top
+		}
+	}
+
+	s.lexCacheDiff = s.diff
+	s.lexCacheGaps = gapCount
+	s.lexCachePath = hlPath
+	s.lexHunks = hunks
+	s.lexGapTop = gapTop
+	s.lexGapBot = gapBot
+	return true
+}
+
+func (s *fileSlot) unifiedLexState(hl *highlight.Highlighter, hlPath string, hunkIdx, lineIdx int) highlight.LexState {
+	if !s.ensureLexStates(hl, hlPath) || hunkIdx < 0 || hunkIdx >= len(s.lexHunks) {
+		return highlight.StateNormal
+	}
+	u := s.lexHunks[hunkIdx].unified
+	if lineIdx < 0 || lineIdx >= len(u) {
+		return highlight.StateNormal
+	}
+	return u[lineIdx]
+}
+
+func (s *fileSlot) splitLexState(hl *highlight.Highlighter, hlPath string, hunkIdx, rowIdx int) (highlight.LexState, highlight.LexState) {
+	if !s.ensureLexStates(hl, hlPath) || hunkIdx < 0 || hunkIdx >= len(s.lexHunks) {
+		return highlight.StateNormal, highlight.StateNormal
+	}
+	hc := &s.lexHunks[hunkIdx]
+	hk := &s.diff.Hunks[hunkIdx]
+	if len(hc.split) != len(hk.SplitRows) && len(hk.SplitRows) > 0 {
+		sp := make([][2]highlight.LexState, len(hk.SplitRows))
+		oSt, nSt := hc.entryOld, hc.entryNew
+		for i, row := range hk.SplitRows {
+			sp[i] = [2]highlight.LexState{oSt, nSt}
+			if row.HasOld && row.HasNew && row.OldText == row.NewText && oSt == nSt {
+				next := hl.NextLexState(hlPath, row.NewText, nSt)
+				oSt, nSt = next, next
+			} else {
+				if row.HasOld {
+					oSt = hl.NextLexState(hlPath, row.OldText, oSt)
+				}
+				if row.HasNew {
+					nSt = hl.NextLexState(hlPath, row.NewText, nSt)
+				}
+			}
+		}
+		hc.split = sp
+	}
+	if rowIdx < 0 || rowIdx >= len(hc.split) {
+		return highlight.StateNormal, highlight.StateNormal
+	}
+	pair := hc.split[rowIdx]
+	return pair[0], pair[1]
+}
+
+func (s *fileSlot) gapLexState(hl *highlight.Highlighter, hlPath string, gapKey, newLineNum int) (highlight.LexState, highlight.LexState) {
+	if !s.ensureLexStates(hl, hlPath) || s.diff == nil {
+		return highlight.StateNormal, highlight.StateNormal
+	}
+	nh := len(s.diff.Hunks)
+	if gapKey == 0 && nh > 0 {
+		bot := s.lexGapBot[0]
+		idx := newLineNum - (s.diff.Hunks[0].NewStart - len(bot))
+		if idx >= 0 && idx < len(bot) {
+			return bot[idx][0], bot[idx][1]
+		}
+		return highlight.StateNormal, highlight.StateNormal
+	}
+	if gapKey >= 1 && gapKey < nh {
+		prev := s.diff.Hunks[gapKey-1]
+		gapStart := prev.NewStart + prev.NewCount
+		if top := s.lexGapTop[gapKey]; newLineNum >= gapStart && newLineNum-gapStart < len(top) {
+			p := top[newLineNum-gapStart]
+			return p[0], p[1]
+		}
+		if bot := s.lexGapBot[gapKey]; len(bot) > 0 {
+			botStart := s.diff.Hunks[gapKey].NewStart - len(bot)
+			if newLineNum >= botStart && newLineNum-botStart < len(bot) {
+				p := bot[newLineNum-botStart]
+				return p[0], p[1]
+			}
+		}
+		return highlight.StateNormal, highlight.StateNormal
+	}
+	if gapKey == nh && nh > 0 {
+		last := s.diff.Hunks[nh-1]
+		lastEnd := last.NewStart + last.NewCount
+		if top := s.lexGapTop[nh]; newLineNum >= lastEnd && newLineNum-lastEnd < len(top) {
+			p := top[newLineNum-lastEnd]
+			return p[0], p[1]
+		}
+	}
+	return highlight.StateNormal, highlight.StateNormal
 }
 
 func (s *fileSlot) lineWidths(tabW int) (delW, addW, ctxW, maxOldNum, maxNewNum int) {

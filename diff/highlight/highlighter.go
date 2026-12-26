@@ -44,7 +44,41 @@ const (
 	StateDockerCont
 	StateShellHeredoc
 	StateShellHeredocDash
+	StateMarkdownFence
+	StateHTMLScript
+	StateHTMLStyle
+	StateHTMLScriptTag
+	StateHTMLStyleTag
 )
+
+// SupportsMultilineState reports whether filePath has cross-line lexical state
+// (multiline block comments, raw/triple strings, heredocs, code fences, or embedded <script>/<style>).
+func SupportsMultilineState(filePath string) bool {
+	ext := fastExtLower(filePath)
+	fastL := detectFastLangPath(filePath, ext)
+	switch fastL {
+	case langC, langRust, langJS, langPy, langSQL, langJava, langSwift, langKotlin, langZig,
+		langHTML, langCSS, langHCL, langProto, langJSON, langTOML, langShell, langNix,
+		langDockerfile, langAsm, langPTX:
+		return true
+	case langYAML, langRuby, langIgnore, langGitAttributes:
+		return false
+	}
+	return ext == ".go" || isMarkdownExt(ext) || ext == ".ex" || ext == ".exs"
+}
+
+func emptyLineLexState(in LexState) LexState {
+	if in == StateDockerCont {
+		return StateNormal
+	}
+	if in.base() == StateMarkdownFence {
+		isTilde, fenceLen, langID, subIn := unpackMarkdownFenceState(in)
+		if langID == 1+uint32(langDockerfile) && subIn == StateDockerCont {
+			return packMarkdownFenceState(isTilde, fenceLen, langID, StateNormal)
+		}
+	}
+	return in
+}
 
 func elixirTripleStateParams(in LexState) (quote byte, raw bool, ok bool) {
 	switch in {
@@ -226,10 +260,7 @@ func (h *Highlighter) Line(filePath, text string) []Span {
 // syntax spans or acquiring the highlighter cache lock.
 func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState {
 	if len(text) == 0 {
-		if in == StateDockerCont {
-			return StateNormal
-		}
-		return in
+		return emptyLineLexState(in)
 	}
 	ext := fastExtLower(filePath)
 	isGo := ext == ".go"
@@ -286,53 +317,31 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 	case langYAML, langRuby, langIgnore, langGitAttributes:
 		return StateNormal
 	}
+	if isMarkdownExt(ext) {
+		return nextMarkdownLexState(text, in)
+	}
+	if isGo {
+		return nextGoLexState(text, in)
+	}
 	isElixir := ext == ".ex" || ext == ".exs"
-	if !isGo && !isElixir {
+	if !isElixir {
 		return StateNormal
 	}
 	n := len(text)
 	i := 0
-	if in == StateBlockComment && isGo {
-		if idx := strings.Index(text, "*/"); idx < 0 {
-			return StateBlockComment
-		} else {
-			i = idx + 2
+	if q, raw, ok := elixirTripleStateParams(in); ok {
+		end, closed := scanTripleQuote(text, 0, q, raw)
+		if !closed {
+			return in
 		}
-	} else if in == StateRawString && isGo {
-		if idx := strings.IndexByte(text, '`'); idx < 0 {
-			return StateRawString
-		} else {
-			i = idx + 1
-		}
-	} else if isElixir {
-		if q, raw, ok := elixirTripleStateParams(in); ok {
-			end, closed := scanTripleQuote(text, 0, q, raw)
-			if !closed {
-				return in
-			}
-			i = end
-		}
+		i = end
 	}
 	for i < n {
 		ch := text[i]
-		if isElixir && ch == '#' {
+		if ch == '#' {
 			break
 		}
-		if isGo && ch == '/' && i+1 < n && text[i+1] == '/' {
-			break
-		}
-		if isGo && ch == '/' && i+1 < n && text[i+1] == '*' {
-			j := i + 2
-			for j+1 < n && (text[j] != '*' || text[j+1] != '/') {
-				j++
-			}
-			if j+1 < n {
-				i = j + 2
-				continue
-			}
-			return StateBlockComment
-		}
-		if isElixir && (ch == '"' || ch == '\'') && i+2 < n && text[i+1] == ch && text[i+2] == ch && !(i > 0 && text[i-1] == '?') {
+		if (ch == '"' || ch == '\'') && i+2 < n && text[i+1] == ch && text[i+2] == ch && !(i > 0 && text[i-1] == '?') {
 			raw := isRawElixirHeredoc(text, i)
 			end, closed := scanTripleQuote(text, i+3, ch, raw)
 			if !closed {
@@ -351,7 +360,7 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 			continue
 		}
 		if ch == '"' || ch == '\'' {
-			if isElixir && i > 0 && text[i-1] == '?' {
+			if i > 0 && text[i-1] == '?' {
 				i++
 				continue
 			}
@@ -370,17 +379,6 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 			}
 			continue
 		}
-		if isGo && ch == '`' {
-			j := i + 1
-			for j < n && text[j] != '`' {
-				j++
-			}
-			if j < n {
-				i = j + 1
-				continue
-			}
-			return StateRawString
-		}
 		i++
 	}
 	return StateNormal
@@ -390,10 +388,7 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 // the resulting spans and ending lexical state for multiline constructs.
 func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, LexState) {
 	if len(text) == 0 {
-		if in == StateDockerCont {
-			return nil, StateNormal
-		}
-		return nil, in
+		return nil, emptyLineLexState(in)
 	}
 	if len(text) > maxLineBytes {
 		return nil, h.NextLexState(filePath, text, in)
@@ -415,6 +410,8 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 			return highlightFastLineState(fastL, text, h.effectivePalette(), in)
 		case ext == ".go":
 			return enhanceGoLineState(text, nil, h.effectivePalette(), in)
+		case isMarkdownExt(ext):
+			return highlightMarkdownLineState(text, h.effectivePalette(), in)
 		case isElixir:
 			if q, raw, ok := elixirTripleStateParams(in); ok {
 				end, closed := scanTripleQuote(text, 0, q, raw)
@@ -479,7 +476,7 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 		case ext == ".go":
 			spans, out = enhanceGoLineState(text, nil, h.effectivePalette(), StateNormal)
 		case isMarkdownExt(ext):
-			spans = highlightMarkdownLine(text, h.effectivePalette())
+			spans, out = highlightMarkdownLineState(text, h.effectivePalette(), StateNormal)
 		}
 		if fastL == langShell && out == StateNormal {
 			if spec, ok := parseShellHeredocOpener(text); ok {

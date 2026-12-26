@@ -2494,10 +2494,52 @@ func scanHTMLTemplateBlock(text string, i int) (end int, isComment, ok bool) {
 	return 0, false, false
 }
 
+const (
+	htmlRawNone uint8 = iota
+	htmlRawScript
+	htmlRawStyle
+)
+
+func classifyHTMLRawTag(tagName string, isClose bool) uint8 {
+	if isClose {
+		return htmlRawNone
+	}
+	if asciiEqualFold(tagName, "script") {
+		return htmlRawScript
+	}
+	if asciiEqualFold(tagName, "style") {
+		return htmlRawStyle
+	}
+	return htmlRawNone
+}
+
+func packHTMLSubState(base, sub LexState) LexState {
+	return base | ((sub & 0xff) << 8)
+}
+
+func findHTMLRawTextClose(text string, start int, tag string) int {
+	n := len(text)
+	need := 2 + len(tag)
+	for k := start; k+need <= n; k++ {
+		if text[k] == '<' && text[k+1] == '/' && asciiEqualFold(text[k+2:k+need], tag) {
+			endName := k + need
+			if endName == n || text[endName] == '>' || text[endName] == ' ' || text[endName] == '\t' || text[endName] == '\r' ||
+				(text[endName] == '/' && endName+1 < n && text[endName+1] == '>') {
+				return k
+			}
+		}
+	}
+	return -1
+}
+
 func nextHTMLLexState(text string, in LexState) LexState {
 	n := len(text)
 	i := 0
-	if in == StateHTMLComment {
+	pendingRaw := htmlRawNone
+	var pendingSub LexState
+
+	switch in.base() {
+	case StateHTMLComment:
 		j := 0
 		for j+2 < n && (text[j] != '-' || text[j+1] != '-' || text[j+2] != '>') {
 			j++
@@ -2506,14 +2548,54 @@ func nextHTMLLexState(text string, in LexState) LexState {
 			return StateHTMLComment
 		}
 		i = j + 3
-	} else if in == StateHTMLTag {
-		var closed bool
-		i, closed = skipHTMLTagAttrs(text, 0)
+	case StateHTMLTag, StateHTMLScriptTag, StateHTMLStyleTag:
+		var closed, selfClosed bool
+		i, closed, selfClosed = skipHTMLTagAttrs(text, 0)
 		if !closed {
-			return StateHTMLTag
+			return in
 		}
+		if !selfClosed {
+			if in == StateHTMLScriptTag {
+				pendingRaw = htmlRawScript
+			} else if in == StateHTMLStyleTag {
+				pendingRaw = htmlRawStyle
+			}
+		}
+	case StateHTMLScript:
+		pendingRaw = htmlRawScript
+		pendingSub = LexState((in >> 8) & 0xff)
+	case StateHTMLStyle:
+		pendingRaw = htmlRawStyle
+		pendingSub = LexState((in >> 8) & 0xff)
 	}
-	for i < n {
+
+	for {
+		if pendingRaw != htmlRawNone {
+			tag := "script"
+			baseSt := StateHTMLScript
+			if pendingRaw == htmlRawStyle {
+				tag = "style"
+				baseSt = StateHTMLStyle
+			}
+			closeAt := findHTMLRawTextClose(text, i, tag)
+			if closeAt < 0 {
+				subOut := pendingSub
+				if i < n {
+					if pendingRaw == htmlRawScript {
+						subOut = nextJSLexState(text[i:], pendingSub)
+					} else {
+						subOut = nextCSSLexState(text[i:], pendingSub)
+					}
+				}
+				return packHTMLSubState(baseSt, subOut)
+			}
+			i = closeAt
+			pendingRaw = htmlRawNone
+			pendingSub = StateNormal
+		}
+		if i >= n {
+			break
+		}
 		ch := text[i]
 		if ch == '<' {
 			if i+3 < n && text[i+1] == '!' && text[i+2] == '-' && text[i+3] == '-' {
@@ -2550,11 +2632,23 @@ func nextHTMLLexState(text string, in LexState) LexState {
 				i = j
 				continue
 			}
-			if _, nameEnd, isClose, ok := matchHTMLTagStart(text, i); ok {
-				var closed bool
-				i, closed = skipHTMLTagAttrs(text, nameEnd)
+			if brEnd, nameEnd, isClose, ok := matchHTMLTagStart(text, i); ok {
+				rawKind := classifyHTMLRawTag(text[brEnd:nameEnd], isClose)
+				var closed, selfClosed bool
+				i, closed, selfClosed = skipHTMLTagAttrs(text, nameEnd)
 				if !closed && !isClose {
-					return StateHTMLTag
+					switch rawKind {
+					case htmlRawScript:
+						return StateHTMLScriptTag
+					case htmlRawStyle:
+						return StateHTMLStyleTag
+					default:
+						return StateHTMLTag
+					}
+				}
+				if closed && !selfClosed && rawKind != htmlRawNone {
+					pendingRaw = rawKind
+					pendingSub = StateNormal
 				}
 				continue
 			}
@@ -2570,15 +2664,15 @@ func nextHTMLLexState(text string, in LexState) LexState {
 	return StateNormal
 }
 
-func skipHTMLTagAttrs(text string, i int) (int, bool) {
+func skipHTMLTagAttrs(text string, i int) (int, bool, bool) {
 	n := len(text)
 	for i < n {
 		c := text[i]
 		if c == '>' {
-			return i + 1, true
+			return i + 1, true, false
 		}
 		if c == '/' && i+1 < n && text[i+1] == '>' {
-			return i + 2, true
+			return i + 2, true, true
 		}
 		if c == '"' || c == '\'' {
 			q := c
@@ -2622,20 +2716,20 @@ func skipHTMLTagAttrs(text string, i int) (int, bool) {
 		}
 		i++
 	}
-	return n, false
+	return n, false, false
 }
 
-func appendHTMLTagAttrs(spans []Span, text string, i int, pal Palette) ([]Span, int, bool) {
+func appendHTMLTagAttrs(spans []Span, text string, i int, pal Palette) ([]Span, int, bool, bool) {
 	n := len(text)
 	for i < n {
 		c := text[i]
 		if c == '>' {
 			spans = appendSpan(spans, n, Span{Start: i, End: i + 1, FG: pal.Muted})
-			return spans, i + 1, true
+			return spans, i + 1, true, false
 		}
 		if c == '/' && i+1 < n && text[i+1] == '>' {
 			spans = appendSpan(spans, n, Span{Start: i, End: i + 2, FG: pal.Muted})
-			return spans, i + 2, true
+			return spans, i + 2, true, true
 		}
 		if c == '"' || c == '\'' {
 			q := c
@@ -2690,7 +2784,7 @@ func appendHTMLTagAttrs(spans []Span, text string, i int, pal Palette) ([]Span, 
 		}
 		i++
 	}
-	return spans, n, false
+	return spans, n, false, false
 }
 
 func highlightHTMLLineState(text string, pal Palette, in LexState) ([]Span, LexState) {
@@ -2698,7 +2792,11 @@ func highlightHTMLLineState(text string, pal Palette, in LexState) ([]Span, LexS
 	var spans []Span
 	i := 0
 	out := StateNormal
-	if in == StateHTMLComment {
+	pendingRaw := htmlRawNone
+	var pendingSub LexState
+
+	switch in.base() {
+	case StateHTMLComment:
 		j := 0
 		for j+2 < n && (text[j] != '-' || text[j+1] != '-' || text[j+2] != '>') {
 			j++
@@ -2709,15 +2807,76 @@ func highlightHTMLLineState(text string, pal Palette, in LexState) ([]Span, LexS
 		end := j + 3
 		spans = appendSpan(spans, n, Span{Start: 0, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
 		i = end
-	} else if in == StateHTMLTag {
-		var closed bool
-		spans, i, closed = appendHTMLTagAttrs(spans, text, 0, pal)
+	case StateHTMLTag, StateHTMLScriptTag, StateHTMLStyleTag:
+		var closed, selfClosed bool
+		spans, i, closed, selfClosed = appendHTMLTagAttrs(spans, text, 0, pal)
 		if !closed {
-			return spans, StateHTMLTag
+			return spans, in
 		}
+		if !selfClosed {
+			if in == StateHTMLScriptTag {
+				pendingRaw = htmlRawScript
+			} else if in == StateHTMLStyleTag {
+				pendingRaw = htmlRawStyle
+			}
+		}
+	case StateHTMLScript:
+		pendingRaw = htmlRawScript
+		pendingSub = LexState((in >> 8) & 0xff)
+	case StateHTMLStyle:
+		pendingRaw = htmlRawStyle
+		pendingSub = LexState((in >> 8) & 0xff)
 	}
 
-	for i < n {
+	for {
+		if pendingRaw != htmlRawNone {
+			tag := "script"
+			baseSt := StateHTMLScript
+			if pendingRaw == htmlRawStyle {
+				tag = "style"
+				baseSt = StateHTMLStyle
+			}
+			closeAt := findHTMLRawTextClose(text, i, tag)
+			if closeAt < 0 {
+				subOut := pendingSub
+				if i < n {
+					if pendingRaw == htmlRawScript {
+						mark := len(spans)
+						spans, subOut = highlightJSLineStateInto(spans, text[i:], pal, pendingSub, 0)
+						shiftSpansFrom(spans, mark, i)
+					} else {
+						var cssSpans []Span
+						cssSpans, subOut = highlightCSSLineState(text[i:], pal, pendingSub)
+						for _, sp := range cssSpans {
+							sp.Start += i
+							sp.End += i
+							spans = appendSpan(spans, n, sp)
+						}
+					}
+				}
+				return spans, packHTMLSubState(baseSt, subOut)
+			}
+			if closeAt > i {
+				if pendingRaw == htmlRawScript {
+					mark := len(spans)
+					spans, _ = highlightJSLineStateInto(spans, text[i:closeAt], pal, pendingSub, 0)
+					shiftSpansFrom(spans, mark, i)
+				} else {
+					cssSpans, _ := highlightCSSLineState(text[i:closeAt], pal, pendingSub)
+					for _, sp := range cssSpans {
+						sp.Start += i
+						sp.End += i
+						spans = appendSpan(spans, n, sp)
+					}
+				}
+			}
+			i = closeAt
+			pendingRaw = htmlRawNone
+			pendingSub = StateNormal
+		}
+		if i >= n {
+			break
+		}
 		ch := text[i]
 		if ch == '<' {
 			if i+3 < n && text[i+1] == '!' && text[i+2] == '-' && text[i+3] == '-' {
@@ -2761,17 +2920,29 @@ func highlightHTMLLineState(text string, pal Palette, in LexState) ([]Span, LexS
 				continue
 			}
 			if brEnd, nameEnd, isClose, ok := matchHTMLTagStart(text, i); ok {
+				rawKind := classifyHTMLRawTag(text[brEnd:nameEnd], isClose)
 				spans = appendSpan(spans, n, Span{Start: i, End: brEnd, FG: pal.Muted})
 				tagFG := pal.Keyword
 				if text[brEnd] >= 'A' && text[brEnd] <= 'Z' {
 					tagFG = pal.Type
 				}
 				spans = appendSpan(spans, n, Span{Start: brEnd, End: nameEnd, FG: tagFG})
-				var closed bool
-				spans, i, closed = appendHTMLTagAttrs(spans, text, nameEnd, pal)
+				var closed, selfClosed bool
+				spans, i, closed, selfClosed = appendHTMLTagAttrs(spans, text, nameEnd, pal)
 				if !closed && !isClose {
-					out = StateHTMLTag
+					switch rawKind {
+					case htmlRawScript:
+						out = StateHTMLScriptTag
+					case htmlRawStyle:
+						out = StateHTMLStyleTag
+					default:
+						out = StateHTMLTag
+					}
 					break
+				}
+				if closed && !selfClosed && rawKind != htmlRawNone {
+					pendingRaw = rawKind
+					pendingSub = StateNormal
 				}
 				continue
 			}

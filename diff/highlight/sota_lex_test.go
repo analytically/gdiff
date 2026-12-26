@@ -570,3 +570,135 @@ func TestRound2ReviewRegressions(t *testing.T) {
 		}
 	}
 }
+
+func TestPolyglotMarkdownFencesAndHTMLScriptStyle(t *testing.T) {
+	pal := Palette{
+		FG:      tcell.NewRGBColor(0xf0, 0xf6, 0xfc),
+		Muted:   tcell.NewRGBColor(0x91, 0x98, 0xa1),
+		Accent:  tcell.NewRGBColor(0x44, 0x93, 0xf8),
+		Keyword: tcell.NewRGBColor(0xff, 0x7b, 0x72),
+		Type:    tcell.NewRGBColor(0xff, 0xa6, 0x57),
+		Func:    tcell.NewRGBColor(0xd2, 0xa8, 0xff),
+		String:  tcell.NewRGBColor(0xa5, 0xd6, 0xff),
+		Number:  tcell.NewRGBColor(0x79, 0xc0, 0xff),
+		Warning: tcell.NewRGBColor(0xe0, 0xaf, 0x68),
+		Error:   tcell.NewRGBColor(0xf8, 0x51, 0x49),
+		Comment: tcell.NewRGBColor(0x8b, 0x94, 0x9e),
+	}
+	h := New("github-dark")
+	h.SetPalette(pal)
+
+	step := func(file, line string, in LexState) ([]Span, LexState) {
+		t.Helper()
+		wantNext := h.NextLexState(file, line, in)
+		spans, gotNext := h.LineState(file, line, in)
+		if gotNext != wantNext {
+			t.Fatalf("%s (%q, in=%v): LineState=%v != NextLexState=%v", file, line, in, gotNext, wantNext)
+		}
+		return spans, gotNext
+	}
+	hasTok := func(line string, spans []Span, tok string, wantFG tcell.Color) bool {
+		for _, sp := range spans {
+			if line[sp.Start:sp.End] == tok && sp.FG == wantFG {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 1. Raw Markdown fenced code block (```golang) with nested Go multiline block comment.
+	_, mdSt := step("README.md", "```golang", StateNormal)
+	if mdSt.base() != StateMarkdownFence {
+		t.Fatalf("expected ```golang to enter StateMarkdownFence, got %v", mdSt)
+	}
+	ln1 := "func Add(a, b int) int { /* multi"
+	sp1, mdSt := step("README.md", ln1, mdSt)
+	if !hasTok(ln1, sp1, "func", pal.Keyword) || !hasTok(ln1, sp1, "Add", pal.Func) || !hasTok(ln1, sp1, "/* multi", pal.Comment) {
+		t.Fatalf("expected Go tokens highlighted inside Markdown fence, got %+v", sp1)
+	}
+	ln2 := "still comment */ return a + b }"
+	sp2, mdSt := step("README.md", ln2, mdSt)
+	if !hasTok(ln2, sp2, "still comment */", pal.Comment) || !hasTok(ln2, sp2, "return", pal.Keyword) {
+		t.Fatalf("expected nested Go block comment closer & return highlighted inside fence, got %+v", sp2)
+	}
+	_, mdSt = step("README.md", "```", mdSt)
+	if mdSt != StateNormal {
+		t.Fatalf("expected closing ``` to return StateNormal, got %v", mdSt)
+	}
+
+	// 4-backtick outer fence ignores 3-backtick inner line; tilde ~~~sql tracks $$...$$; ```dockerfile clears continuation on blank line.
+	_, st4 := step("README.md", "````rust", StateNormal)
+	_, st4 = step("README.md", "```", st4)
+	if st4.base() != StateMarkdownFence {
+		t.Fatalf("expected 3-backtick line not to close 4-backtick fence, got %v", st4)
+	}
+	_, st4 = step("README.md", "`````", st4)
+	if st4 != StateNormal {
+		t.Fatalf("expected 5-backtick closer to close 4-backtick fence, got %v", st4)
+	}
+	_, dkMd := step("README.md", "```dockerfile", StateNormal)
+	_, dkMd = step("README.md", `RUN apt-get update \`, dkMd)
+	_, dkMd = step("README.md", "", dkMd)
+	dkSp, _ := step("README.md", "USER app", dkMd)
+	if !hasTok("USER app", dkSp, "USER", pal.Keyword) {
+		t.Fatalf("expected blank line inside ```dockerfile fence to end RUN continuation and highlight USER: %+v", dkSp)
+	}
+
+	// 2. HTML / Vue / Svelte <script> and <style> polyglot blocks (single-line, multiline, multiline tag opener, self-closing).
+	inlineHTML := `<script>export const count: number = 42;</script><div class="ok">hi</div>`
+	inlSp, inlSt := step("App.vue", inlineHTML, StateNormal)
+	if inlSt != StateNormal || !hasTok(inlineHTML, inlSp, "const", pal.Keyword) || !hasTok(inlineHTML, inlSp, "number", pal.Type) || !hasTok(inlineHTML, inlSp, "42", pal.Number) || !hasTok(inlineHTML, inlSp, "div", pal.Keyword) {
+		t.Fatalf("expected inline <script> TS + trailing <div> highlighted cleanly, st=%v spans=%+v", inlSt, inlSp)
+	}
+	if _, selfSt := step("index.html", `<script src="/bundle.js" />`, StateNormal); selfSt != StateNormal {
+		t.Fatalf("expected self-closing <script ... /> to stay StateNormal, got %v", selfSt)
+	}
+	_, vSt := step("App.vue", `<script`, StateNormal)
+	if vSt != StateHTMLScriptTag {
+		t.Fatalf("expected multiline <script opener to enter StateHTMLScriptTag, got %v", vSt)
+	}
+	_, vSt = step("App.vue", `  setup lang="ts">`, vSt)
+	if vSt.base() != StateHTMLScript {
+		t.Fatalf("expected <script ...> close to enter StateHTMLScript, got %v", vSt)
+	}
+	tsBody := "const msg = `hello ${user.name}`; /* open"
+	tsSp, vSt := step("App.vue", tsBody, vSt)
+	if !hasTok(tsBody, tsSp, "const", pal.Keyword) || !hasTok(tsBody, tsSp, "${", pal.Accent) || !hasTok(tsBody, tsSp, "/* open", pal.Comment) {
+		t.Fatalf("expected TS inside <script> highlighted, got %+v", tsSp)
+	}
+	tsClose := "still comment */ export default msg;"
+	tsSp2, vSt := step("App.vue", tsClose, vSt)
+	if !hasTok(tsClose, tsSp2, "still comment */", pal.Comment) || !hasTok(tsClose, tsSp2, "export", pal.Keyword) {
+		t.Fatalf("expected multiline JS comment inside <script> to close and highlight export, got %+v", tsSp2)
+	}
+	_, vSt = step("App.vue", `</script>`, vSt)
+	if vSt != StateNormal {
+		t.Fatalf("expected </script> to return StateNormal, got %v", vSt)
+	}
+
+	_, sSt := step("App.vue", `<style lang="scss">`, StateNormal)
+	if sSt.base() != StateHTMLStyle {
+		t.Fatalf("expected <style> to enter StateHTMLStyle, got %v", sSt)
+	}
+	cssLn := `.card:hover { color: #7aa2f7; /* multi`
+	cssSp, sSt := step("App.vue", cssLn, sSt)
+	if !hasTok(cssLn, cssSp, ".card", pal.Type) || !hasTok(cssLn, cssSp, "color", pal.Type) || !hasTok(cssLn, cssSp, "#7aa2f7", pal.Number) {
+		t.Fatalf("expected SCSS inside <style> highlighted, got %+v", cssSp)
+	}
+	_, sSt = step("App.vue", `end */ }</style>`, sSt)
+	if sSt != StateNormal {
+		t.Fatalf("expected </style> to return StateNormal, got %v", sSt)
+	}
+
+	// 3. SupportsMultilineState coverage check across all stateful modes.
+	for _, f := range []string{"a.go", "README.md", "k.cu", "lib.rs", "app.tsx", "api.py", "q.sql", "A.java", "V.swift", "R.kt", "m.zig", "App.vue", "a.scss", "m.tf", "s.proto", "c.jsonc", "c.toml", "run.sh", "flake.nix", "Dockerfile", "k.s", "k.ptx", "plug.ex"} {
+		if !SupportsMultilineState(f) {
+			t.Fatalf("expected SupportsMultilineState(%q) == true", f)
+		}
+	}
+	for _, f := range []string{"ci.yml", "job.rb", ".gitignore", ".gitattributes"} {
+		if SupportsMultilineState(f) {
+			t.Fatalf("expected SupportsMultilineState(%q) == false", f)
+		}
+	}
+}
