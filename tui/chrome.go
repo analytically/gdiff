@@ -743,6 +743,7 @@ func (a *App) drawMenuBar(w int) {
 			x++ // reserve trailing cell for wide ⧉ glyph rendering
 		}
 		a.marqueeGap = [2]int{}
+		a.menuBarConvTagShown = false
 		a.mu.Lock()
 		a.marqueeStop = true
 		a.mu.Unlock()
@@ -753,6 +754,7 @@ func (a *App) drawMenuBar(w int) {
 				limit := w - 1 - sumW - 1
 				if tx+textDisplayWidth(tag) <= limit {
 					x = drawText(a.screen, tx, 0, limit, tag, st.Foreground(a.theme.Accent).Bold(true))
+					a.menuBarConvTagShown = true
 				}
 			}
 		}

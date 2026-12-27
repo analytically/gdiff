@@ -1131,12 +1131,11 @@ func (a *App) renderCommitsSidebarOnly() {
 }
 
 // splitConventionalSubject splits "<type>[(<scope>)][!]: <summary>" onto two
-// parts so commit cards can place the conventional prefix on row 0 and the
-// message summary on rows 1–2.
+// parts so commit cards and headers can highlight the conventional prefix.
 func splitConventionalSubject(subject string) (prefix, rest string, ok bool) {
 	s := strings.TrimSpace(subject)
 	colon := strings.IndexByte(s, ':')
-	if colon <= 0 || colon > 32 || colon+1 >= len(s) || s[colon+1] != ' ' {
+	if colon <= 0 || colon > 96 || colon+1 >= len(s) || s[colon+1] != ' ' {
 		return "", "", false
 	}
 	head := s[:colon]
@@ -1151,7 +1150,7 @@ func splitConventionalSubject(subject string) (prefix, rest string, ok bool) {
 		}
 		typ := bodyHead[:lp]
 		scope := bodyHead[lp+1 : len(bodyHead)-1]
-		if !isConvType(typ) || scope == "" {
+		if !isConvType(typ) || !isConvScope(scope) {
 			return "", "", false
 		}
 	} else if !isConvType(bodyHead) {
@@ -1174,6 +1173,26 @@ func isConvType(s string) bool {
 		isUpper := b >= 'A' && b <= 'Z'
 		isDigit := b >= '0' && b <= '9'
 		if !isLower && !isUpper && !isDigit && b != '-' && b != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func isConvScope(s string) bool {
+	if s == "" || len(s) > 80 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		isLower := b >= 'a' && b <= 'z'
+		isUpper := b >= 'A' && b <= 'Z'
+		isDigit := b >= '0' && b <= '9'
+		switch {
+		case isLower || isUpper || isDigit:
+		case b == '-' || b == '_' || b == '/' || b == '.' || b == ',' || b == '+' || b == '*' || b == '@':
+		case b == ' ' && i > 0 && s[i-1] == ',':
+		default:
 			return false
 		}
 	}
@@ -2798,9 +2817,15 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 			if li < len(wrapped) {
 				line := wrapped[li]
 				if li == 0 && !isSelFocused {
-					if pfx, _, ok := splitConventionalSubject(c.Subject); ok && strings.HasPrefix(line, pfx) {
-						px := drawText(a.screen, leftPad, ry, rightX, pfx, st.Foreground(a.theme.Accent).Bold(true))
-						drawText(a.screen, px, ry, rightX, line[len(pfx):], st.Foreground(subjFG).Bold(true))
+					if pfx, _, ok := splitConventionalSubject(c.Subject); ok {
+						if strings.HasPrefix(line, pfx) {
+							px := drawText(a.screen, leftPad, ry, rightX, pfx, st.Foreground(a.theme.Accent).Bold(true))
+							drawText(a.screen, px, ry, rightX, line[len(pfx):], st.Foreground(subjFG).Bold(true))
+						} else if trimmed := strings.TrimSuffix(line, "…"); trimmed != line && strings.HasPrefix(pfx, trimmed) {
+							drawText(a.screen, leftPad, ry, rightX, line, st.Foreground(a.theme.Accent).Bold(true))
+						} else {
+							drawText(a.screen, leftPad, ry, rightX, line, st.Foreground(subjFG).Bold(true))
+						}
 					} else {
 						drawText(a.screen, leftPad, ry, rightX, line, st.Foreground(subjFG).Bold(true))
 					}

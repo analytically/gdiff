@@ -101,7 +101,7 @@ jobs:
           set -euo pipefail
           mkdir -p "${RUNNER_TEMP}/macos-sdk"
           sdk_tar="MacOSX${MACOS_SDK_VERSION}.sdk.tar.xz"
-          curl -fsSL "https://github.com/joseluisq/macosx-sdks/releases/download/${MACOS_SDK_VERSION}/${sdk_tar}" -o "${RUNNER_TEMP}/${sdk_tar}"
+          curl --retry 3 --retry-all-errors -fsSL "https://github.com/joseluisq/macosx-sdks/releases/download/${MACOS_SDK_VERSION}/${sdk_tar}" -o "${RUNNER_TEMP}/${sdk_tar}"
           tar -xJf "${RUNNER_TEMP}/${sdk_tar}" -C "${RUNNER_TEMP}/macos-sdk"
           rm -f "${RUNNER_TEMP}/${sdk_tar}"
 
@@ -130,10 +130,10 @@ jobs:
               '  -iframeworkwithsysroot /System/Library/Frameworks \' \
               '  -iframeworkwithsysroot /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks \' \
               '  -iframeworkwithsysroot /System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks \' \
-              '  -L"${MACOS_SDK}/usr/lib" \' \
-              '  -F"${MACOS_SDK}/System/Library/Frameworks" \' \
-              '  -F"${MACOS_SDK}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks" \' \
-              '  -F"${MACOS_SDK}/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks" \' \
+              '  -L/usr/lib \' \
+              '  -F/System/Library/Frameworks \' \
+              '  -F/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks \' \
+              '  -F/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks \' \
               '  -Wno-nullability-completeness \' \
               '  -Wno-availability \' \
               '  -Wno-elaborated-enum-base \' \
@@ -162,7 +162,7 @@ jobs:
 
             # Bundle difftastic as a private helper (gdiff-difft) so it never shadows system difft.
             local difft_url="https://github.com/Wilfred/difftastic/releases/download/${DIFFT_VERSION}/${asset}"
-            curl -fsSL "${difft_url}" -o "dist/${asset}"
+            curl --retry 3 --retry-all-errors -fsSL "${difft_url}" -o "dist/${asset}"
             if [ "${ARCHIVE_FMT}" = "zip" ]; then
               unzip -q "dist/${asset}" -d dist/difft
             else
@@ -172,7 +172,7 @@ jobs:
             mv "dist/difft/difft${BIN_EXT}" "dist/pkg/${difft_bin}"
             chmod 0755 "dist/pkg/${difft_bin}"
             rm -rf dist/difft
-            curl -fsSL "${license_url}" -o dist/pkg/LICENSE.difftastic
+            curl --retry 3 --retry-all-errors -fsSL "${license_url}" -o dist/pkg/LICENSE.difftastic
 
             cp LICENSE README.md dist/pkg/
             local name="gdiff_${TAG}_${GOOS}_${arch}"

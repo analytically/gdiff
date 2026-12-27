@@ -28,47 +28,33 @@ Review massive diffs instantaneously with zero-lag lazy loading, IntelliJ-grade 
 
 ## Features
 
-### 1. Instant Large-Changeset Engine & Scroll Precision
-- **Visible-first lazy diffing:** Parallel `git diff --raw --numstat -z` indexing, a 4-worker patch pool prioritized to the active viewport, `O(log N)` prefix-sum stream layout, and automatic scroll-anchor preservation as upstream files finish loading.
-- **Fast-first Git object pipeline:** Persistent `git cat-file --batch` / `--batch-check` pools, `git diff-tree -m` with oversized-blob deferral, `git diff-pairs -z` on Git 2.50+ (with automatic fallback), `GIT_NO_LAZY_FETCH=1`, memoized commit stats, and zero-alloc hunk parsing.
-- **Desktop-grade scrolling & selection:** Direct 1:1 macOS precise trackpad scrolling paired with Monotone Cubic Hermite Spline mouse-wheel coasting, dominant-axis trackpad gesture locking, an 8× sub-cell vertical scrollbar, a top scroll-progress indicator on large commits, automatic horizontal scroll disabling when all visible code fits the pane, and word-drag / line-drag / triple-click text selection.
+### 1. Instant Large-Changeset Engine & Smooth Scrolling
+- **Viewport-first lazy diffing:** Streams visible files first over persistent `git cat-file` pools and `git diff-pairs`, keeping thousand-file changesets instant while preserving your scroll anchor.
+- **Desktop-grade scrolling & selection:** 1:1 macOS trackpad scrolling, smooth wheel coasting, dominant-axis gesture lock, top scroll-progress bar, and word/line/triple-click selection.
 
-### 2. Full-Commit Search & Native macOS `Cmd+F` Integration
-- **3-scope interactive Search modal (`/`, `Ctrl+F`):**
-  - **`modified`:** Searches 100% of the active changeset or commit—commit message subject/body/author/SHA, file paths, all loaded hunks, **unloaded files** beyond the initial preload batch, and **auto-collapsed** generated/vendored files.
-  - **`repo`:** Searches the full repository via `ripgrep` (working tree) or **`git grep <commit>`** (exact historical tree when viewing a past commit or range), with live syntax-highlighted code previews read straight from `git cat-file` and an inline file-peek overlay for matches outside the diff.
-  - **`commits`:** Searches repository commit history by SHA prefix, `--grep` message, `--author`, and `-S` code pickaxe, jumping directly to the selected commit on `Enter`.
-- **Zero-config macOS `Cmd+F` Find Pasteboard bridge:** Integrates directly with macOS's system Find Pasteboard (`NSPasteboardNameFind` / `kPasteboardFind`) used by **Ghostty 1.3+**, **iTerm2**, and **Apple Terminal.app**. Pressing **`Cmd+F`** (or **`Cmd+E`** "Use Selection for Find") live-scrolls `gdiff` across the entire commit—auto-loading unloaded files, auto-expanding collapsed files, and horizontally panning long unwrapped lines so matches appear on screen for both `gdiff` and the terminal's native Find overlay—with strict frontmost-terminal focus isolation and bidirectional `/` sync.
-- **Interactive footer `find:` pill:** Displays `find: <query> (1/N) ▲ ▼ ×` in the status bar so you can click `▲`/`▼` (even while the terminal's `Cmd+F` bar holds keyboard focus), press `n`/`N` to walk matches in top-to-bottom commit order, or click the pill label to open the full 3-tab Search modal.
+### 2. Full-Commit Search & Native macOS `Cmd+F`
+- **3-scope Search modal (`/`, `Ctrl+F`):** Search **`modified`** (commit message, paths, loaded & unloaded files, and collapsed files), **`repo`** (`ripgrep` or historical `git grep <commit>` with inline peek), and **`commits`** (SHA, message, author, `-S` pickaxe).
+- **Native macOS `Cmd+F` bridge:** Syncs with the system Find Pasteboard (Ghostty 1.3+, iTerm2, Terminal.app) to auto-load, auto-expand, and pan to matches across the entire commit, paired with a clickable footer `find:` pill.
 
-### 3. GitHub Linguist Classification & Diff Noise Control
-- **Auto-collapse generated & vendored files (`V`):** Automatically detects and collapses lockfiles (`go.sum`, `package-lock.json`, `pnpm-lock.yaml`, `Cargo.lock`, `uv.lock`, `poetry.lock`, `flake.lock`, etc.), codegen outputs (`*.pb.go`, `*_string.go`, `*.gen.go`, `zz_generated.*.go`, `*.g.dart`, `*.min.js`, source maps, `__snapshots__/*.snap`), machine-generated file headers (`// Code generated ... DO NOT EDIT.`, `@generated`), and vendored trees (`vendor/`, `third_party/`, `node_modules/`, Gradle/Maven wrappers) with `gen` and `vendor` badges—while auto-expanding whenever jumped to from search or the sidebar.
-- **`.gitattributes` & content heuristics:** Honors root `.gitattributes` and `.git/info/attributes` (including linked worktrees and `**` globs) for `linguist-generated`, `linguist-vendored`, and `linguist-language=...`, plus Vim/Emacs modelines, polyglot shebangs (`#!/usr/bin/env -S uv run`, `go run`, `cargo -Zscript`, `npx tsx`, `#!nix-shell -i`), and content disambiguation for ambiguous extensions (`.m` Obj-C vs. MATLAB, `.v` SystemVerilog vs. Coq, `.sass` CSS vs. NVIDIA GPU SASS, `.pl` Perl vs. Prolog, `.mod` Go module vs. AMPL/Modula).
-- **One-key noise filters:** Hide Go `import (...)` churn (**`I`**), collapse Mermaid diagram diffs (**`M`**), fuse single-line context gaps automatically, expand full file context (**`z`**), and cycle whitespace/formatting ignore modes (**`W`**).
+### 3. GitHub Linguist Noise Control
+- **Auto-collapse generated & vendored diffs (`V`):** Collapses lockfiles, codegen outputs, and vendored directories with `gen`/`vendor` badges, honoring `.gitattributes` overrides, shebangs, and modelines.
+- **One-key filters:** Hide Go `import` blocks (`I`), collapse Mermaid diagrams (`M`), expand full file context (`z`), and cycle whitespace/formatting ignore modes (`W`).
 
-### 4. 27 Zero-Regex SOTA Highlighters, Rendered Markdown & Word Diffs
-- **27 native hand-tuned lexers + Chroma v3 fallback:** Zero-backtracking scanners (no `regexp2` runtime overhead) for **Go** (semantic declaration, type, struct-field, and selector coloring across every theme), **`go.mod`/`go.sum`**, **C/C++/CUDA/OpenCL/Metal/GLSL**, **Rust**, **Python**, **JS/TS/JSX/TSX**, **Java**, **Kotlin**, **Swift**, **Zig**, **Ruby**, **SQL**, **Shell** (with embedded-language heredoc highlighting), **Nix**, **HTML/Vue/Svelte**, **CSS/SCSS/Indented `.sass`**, **HCL/Terraform**, **Protobuf**, **Dockerfile**, **YAML**, **TOML**, **JSON/JSONC**, **Assembly**, **NVIDIA PTX/SASS**, **`.gitignore`**, **`.gitattributes`**, and **Markdown**, backed by **Chroma v3** for 250+ additional languages.
-- **Rich Markdown & inline word diffs (`P`):** Renders Markdown headings, aligned tables (including deleted rows and context gaps), alerts, links, `<details>` blocks, inline code, and mid-fence code blocks, paired with token-aware inline word-diff emphasis (atomic multi-char operators and `gofmt` alignment spaces) and optional visible whitespace markers (`→` tabs, `·` spaces).
+### 4. 27 Native Highlighters, Rendered Markdown & Word Diffs
+- **Zero-regex syntax highlighting:** 27 hand-tuned lexers (including semantic Go highlighting, C/C++/CUDA/OpenCL/Metal, Rust, Python, JS/TS, Java/Kotlin, Swift, Zig, SQL, Shell heredocs, Nix, HCL, Protobuf, PTX/SASS) plus Chroma v3 for 250+ languages.
+- **Markdown & inline word diffs (`P`):** Styled Markdown headings, alerts, code fences, and aligned tables (including deleted rows), with token-aware word-diff emphasis and optional visible whitespace.
 
-### 5. Structural AST Diffs (`a`) & Moved-Block Detection (`S`)
-- **Zero-dependency Go & JSON AST engine:** Built-in declaration-level diffing (`added`, `removed`, `modified`, `signature`, `renamed` via canonical AST body hashing) for `.go` and path-level structural diffing for `.json`.
-- **17+ languages via `difft` (difftastic):** Bundled in release archives for C, C++, OpenCL, CUDA, Metal, Rust, Python, JS/TS, Nix, Shell, TOML, and YAML—rendering enclosing function/kernel names, aligned ±2 context lines, OpenCL qualifier masking, and exact AST token change spans as word-diff pills.
-- **Optional comment filtering (`--ignore-comments`):** Suppresses comment-only edits across both the built-in Go AST engine (doc, inline, trailing, and multiline `/* … */` comments while preserving string/raw literals) and `difft --ignore-comments`, toggled live via **View → Ignore AST comments** or `ignore_comments = true` in `config.toml`.
-- **Moved-block detection (`S`):** Highlights relocated code blocks with `↪` origin/destination cross-references.
+### 5. Structural AST Diffs (`a`) & Moved Blocks (`S`)
+- **Built-in Go/JSON AST + 17+ languages via `difft`:** Zero-dependency declaration diffing (`added`, `removed`, `modified`, `signature`, `renamed`) for Go and JSON, plus bundled `difftastic` support for C/C++/OpenCL/CUDA, Rust, Python, JS/TS, Nix, Shell, TOML, and YAML.
+- **Comment filtering & moved blocks:** `--ignore-comments` (**View → Ignore AST comments**) hides comment-only edits across Go AST and `difft`; **`S`** flags relocated code blocks (`↪`).
 
 ### 6. Commits Timeline & Rebase-Safe Review Rounds (`Shift+Tab`)
-- **Split commit browser:** Uniform 5-line commit cards grouped by day (`○─ Commits (N) today`) with conventional-commit prefix coloring, `merge` badges and clickable parent links (`--first-parent` diffs), unread commit tracking, local-only `↑` markers above a `Remote` divider, adaptive author names/initials, compact diffstats, LRU commit diff caching, and drag-resizable / double-click-collapsible dividers for both the sidebar (`↔`) and pinned commit message card (`↕`).
-- **Rebase-safe review tracking:** Stores review rounds and approvals (`A`) in `<git-common-dir>/gdiff/reviews.json` keyed by `Change-Id` or normalized subject so round counts survive `git rebase` and `git commit --amend`.
+- **Split commit browser:** Day-grouped commit cards with conventional-commit coloring, merge/parent links, unread and unpushed (`↑`) markers, compact diffstats, and drag-resizable sidebar/header panes.
+- **Rebase-safe review tracking:** Persists review rounds and approvals (`A`) by `Change-Id` or subject across `git rebase` and `git commit --amend`.
 
-### 7. Live Coding-Agent Streaming Drawer (AGY / ACP)
-- **Built-in ACP client (`agy acp --stdio`):** Persistent warm agent sessions (commit-scoped in Commits mode, shared in Diff mode) rendered in a resizable docked drawer with a live braille spinner, elapsed timer, collapsible `▸ Thought` reasoning preview, deduplicated `✓`/`✗` tool-call timeline (`×N`), streaming Markdown cards, and inline permission prompts.
-- **Slash commands & agent handoff:** Full autocomplete popup (`/effort`, `/model`, `/mode`, `/agent`, `/sandbox`, `/new`, `/resume`, `/usage`, `/clear`), `@file:line` and `@<short-sha>` context chips, `gdiff review-pack`, and **`Send to agent`** (`o` commit / `p` code pointer) supporting AGY, Claude, Codex, Omarchy, and Pi sessions.
-
-### 8. Test Coverage (`C`), Git Blame (`B`) & Diagnostics
-- **Diff coverage overlay (`C`, `U`):** Auto-discovers Go `coverprofile` (`cover.out`, `coverage.out`) and LCOV (`lcov.info`, `coverage/lcov.info`), paints green/red gutter markers on added lines, reports diff coverage percentage in the footer, and jumps straight to the next uncovered added line with **`U`**.
-- **Per-file git blame (`B`):** Lazy-loads old/new blame annotations per visible file with click-to-highlight author runs.
-- **Flicker-free native file watching & hot reload:** Native macOS FSEvents and Linux `inotify` watchers distinguish `.git/index` touches from `HEAD`/`refs` updates (including linked-worktree common git dirs), ignore transient editor swap/probe files (`.swp`, `.swpx`, `___jb_tmp___`, `.#`), coalesce refreshes without footer progress blips, and hot-reload the running TUI in place via `syscall.Exec` when the `gdiff` binary is updated on disk.
-- **66 themes, live Omarchy sync & modern terminal protocols:** 65 WCAG AA contrast-calibrated dark/light themes + `mono` + live **`omarchy`** desktop theme tracking, live hover/arrow theme preview, btop-style `CPU`/`GPU`/`MEM`/`NET`/`DSK` footer telemetry, DEC-2026 synchronized frames, OSC 8 hyperlinks, OSC 9;4 window progress bars, OSC 22 pointer cursors, undercurls, and Kitty inline PNG graphics.
+### 7. Live Coding-Agent Drawer, Coverage (`C`) & Blame (`B`)
+- **Docked ACP agent drawer:** Streams `agy acp --stdio` reasoning, tool timelines, and Markdown responses with slash-command autocomplete, `@file:line` chips, `review-pack`, and session handoff (`o`/`p` to AGY, Claude, Codex, Omarchy, Pi).
+- **Overlays, watching & 66 themes:** Go/LCOV diff coverage (`C`, `U` next uncovered), lazy git blame (`B`), flicker-free FSEvents/`inotify` watching with binary hot-reload, and 66 WCAG-calibrated themes with live Omarchy sync.
 
 ---
 

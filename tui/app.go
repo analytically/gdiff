@@ -424,6 +424,7 @@ type App struct {
 	marqueeGap               [2]int
 	marqueeActive            bool
 	marqueeStop              bool
+	menuBarConvTagShown      bool
 	activeMDLinks            []lineLink
 	activeBlameSlot          *fileSlot
 	activeTabW               int

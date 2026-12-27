@@ -564,7 +564,7 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 
 			// Left-aligned commit subject (+ refs) integrated right onto the top row.
 			// Keep the conventional prefix (e.g. "feat(x): ") when the full title fits;
-			// only strip it when tight since the menu bar already shows it.
+			// only strip it when tight AND the top menu bar already shows the tag.
 			refsSuffix := ""
 			if m.Refs != "" {
 				refsSuffix = " (" + m.Refs + ")"
@@ -573,41 +573,30 @@ func (a *App) drawCommitHeaderCardSlice(x, y, w, maxH, scrollOffset int, m git.C
 			if metaW > 0 {
 				subjEnd = metaX - 1
 			}
-			head := m.Subject + refsSuffix
 			availSubj := subjEnd - contentL
 			if !flush {
 				availSubj = subjEnd - (x + 4)
 			}
+			subjText := m.Subject
 			prefixBlue := ""
-			if a.showCommitsSidebar {
-				if pfx, rest, ok := splitConventionalSubject(m.Subject); ok {
-					if textDisplayWidth(head) <= availSubj {
-						prefixBlue = pfx
-					} else {
-						head = rest + refsSuffix
-					}
+			if pfx, rest, ok := splitConventionalSubject(m.Subject); ok {
+				if !a.showCommitsSidebar || textDisplayWidth(m.Subject+refsSuffix) <= availSubj || !a.menuBarConvTagShown {
+					prefixBlue = pfx
+				} else {
+					subjText = rest
 				}
 			}
+			head := subjText + refsSuffix
 			if flush {
 				if subjEnd > contentL+4 {
-					if prefixBlue != "" && strings.HasPrefix(head, prefixBlue) {
-						px := drawText(a.screen, contentL, ry, subjEnd, prefixBlue, st.Foreground(a.theme.Accent).Bold(true))
-						drawTextEllipRight(a.screen, px, ry, subjEnd, head[len(prefixBlue):], st.Foreground(a.theme.HeaderFG).Bold(true))
-					} else {
-						drawTextEllipRight(a.screen, contentL, ry, subjEnd, head, st.Foreground(a.theme.HeaderFG).Bold(true))
-					}
+					drawCommitHeaderTitle(a.screen, contentL, ry, subjEnd, subjText, prefixBlue, refsSuffix, st, a.theme)
 					a.recordCodeRow(ry, contentL, subjEnd-contentL, selSideUnified, head, 0)
 					a.registerIssueLinks(contentL, ry, subjEnd, head)
 					a.highlightPlainRowSearch(contentL, ry, subjEnd, head)
 				}
 			} else if subjEnd > x+6 {
 				sx := drawText(a.screen, x+2, ry, subjEnd, " ", st)
-				if prefixBlue != "" && strings.HasPrefix(head, prefixBlue) {
-					sx = drawText(a.screen, sx, ry, subjEnd-1, prefixBlue, st.Foreground(a.theme.Accent).Bold(true))
-					sx = drawTextEllipRight(a.screen, sx, ry, subjEnd-1, head[len(prefixBlue):], st.Foreground(a.theme.HeaderFG).Bold(true))
-				} else {
-					sx = drawTextEllipRight(a.screen, sx, ry, subjEnd-1, head, st.Foreground(a.theme.HeaderFG).Bold(true))
-				}
+				sx = drawCommitHeaderTitle(a.screen, sx, ry, subjEnd-1, subjText, prefixBlue, refsSuffix, st, a.theme)
 				drawText(a.screen, sx, ry, subjEnd, " ", st)
 				a.recordCodeRow(ry, x+3, subjEnd-(x+4), selSideUnified, head, 0)
 				a.highlightPlainRowSearch(x+3, ry, subjEnd-1, head)
@@ -733,4 +722,23 @@ func (a *App) highlightPlainRowSearch(xStart, y, xEnd int, text string) {
 		}
 		col += rw
 	}
+}
+
+func drawCommitHeaderTitle(screen tcell.Screen, x, y, maxX int, subjText, prefixBlue, refsSuffix string, st tcell.Style, th Theme) int {
+	if x >= maxX {
+		return x
+	}
+	remSubj := subjText
+	if prefixBlue != "" && strings.HasPrefix(subjText, prefixBlue) {
+		if textDisplayWidth(prefixBlue) >= maxX-x {
+			return drawTextEllipRight(screen, x, y, maxX, subjText+refsSuffix, st.Foreground(th.Accent).Bold(true))
+		}
+		x = drawText(screen, x, y, maxX, prefixBlue, st.Foreground(th.Accent).Bold(true))
+		remSubj = subjText[len(prefixBlue):]
+	}
+	if refsSuffix == "" || textDisplayWidth(remSubj) >= maxX-x {
+		return drawTextEllipRight(screen, x, y, maxX, remSubj+refsSuffix, st.Foreground(th.HeaderFG).Bold(true))
+	}
+	x = drawText(screen, x, y, maxX, remSubj, st.Foreground(th.HeaderFG).Bold(true))
+	return drawTextEllipRight(screen, x, y, maxX, refsSuffix, st.Foreground(th.RenFG).Bold(true))
 }

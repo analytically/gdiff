@@ -2150,10 +2150,13 @@ func TestSplitConventionalSubjectAndCardWrap(t *testing.T) {
 		wantOK  bool
 	}{
 		{"feat(qwen/cuda): reclaim interior FP16 pages", "feat(qwen/cuda):", "reclaim interior FP16 pages", true},
+		{"refactor(decoder,engine,server,bosun-inference): unify loader/arch naming and structured trace logging", "refactor(decoder,engine,server,bosun-inference):", "unify loader/arch naming and structured trace logging", true},
+		{"feat(linguist, search, tui): add full-commit search", "feat(linguist, search, tui):", "add full-commit search", true},
 		{"fix!: handle empty input", "fix!:", "handle empty input", true},
 		{"refactor: simplify parser", "refactor:", "simplify parser", true},
 		{"Plain subject without prefix", "", "", false},
 		{"Sentence with colon: mid sentence here", "", "", false},
+		{"Note (see docs for details): not conventional", "", "", false},
 		{"feat(empty):", "", "", false},
 	}
 	for _, tc := range cases {
@@ -2198,6 +2201,82 @@ func TestSplitConventionalSubjectAndCardWrap(t *testing.T) {
 	narrowHdr := readSimRow(sim, topBodyY, 130)
 	if strings.Contains(narrowHdr, "feat(qwen/cuda):") {
 		t.Fatalf("expected commit header to strip prefix when full title overflows, got %q", narrowHdr)
+	}
+
+	// Long multi-component scope ("refactor(decoder,engine,server,bosun-inference): ...") + Refs ("HEAD → main"):
+	// must highlight prefix in Accent, summary in HeaderFG, and (HEAD → main) in RenFG in both Commits mode and gdiff show mode.
+	longSubj := "refactor(decoder,engine,server,bosun-inference): unify loader/arch naming and structured trace logging"
+	meta = git.CommitMeta{
+		Hash:    "abc123",
+		Short:   "abc123",
+		Subject: longSubj,
+		Refs:    "HEAD → main",
+		Day:     "Jan 1, 2026",
+	}
+	app.commitMeta = &meta
+	app.commits = []git.CommitMeta{meta}
+	sim.SetSize(160, 28)
+	app.width, app.height = 160, 28
+	for _, commitsMode := range []bool{true, false} {
+		app.showCommitsSidebar = commitsMode
+		app.render()
+		rowTxt := readSimRow(sim, topBodyY, 160)
+		pfxIdx := strings.Index(rowTxt, "refactor(")
+		sumIdx := strings.Index(rowTxt, "unify")
+		refIdx := strings.Index(rowTxt, "(HEAD")
+		if pfxIdx < 0 || sumIdx < 0 || refIdx < 0 {
+			t.Fatalf("commitsMode=%v missing expected segments in header row %q", commitsMode, rowTxt)
+		}
+		_, _, pfxStyle, _ := sim.GetContent(pfxIdx, topBodyY)
+		pfxFG, _, _ := pfxStyle.Decompose()
+		if pfxFG != app.theme.Accent {
+			t.Fatalf("commitsMode=%v expected prefix FG=%v (Accent), got %v in row %q", commitsMode, app.theme.Accent, pfxFG, rowTxt)
+		}
+		_, _, sumStyle, _ := sim.GetContent(sumIdx, topBodyY)
+		sumFG, _, _ := sumStyle.Decompose()
+		if sumFG != app.theme.HeaderFG {
+			t.Fatalf("commitsMode=%v expected summary FG=%v (HeaderFG), got %v", commitsMode, app.theme.HeaderFG, sumFG)
+		}
+		_, _, refStyle, _ := sim.GetContent(refIdx, topBodyY)
+		refFG, _, _ := refStyle.Decompose()
+		if refFG != app.theme.RenFG {
+			t.Fatalf("commitsMode=%v expected refs FG=%v (RenFG), got %v", commitsMode, app.theme.RenFG, refFG)
+		}
+	}
+
+	// Sidebar card with an inactive commit whose conventional prefix exceeds sidebar innerW (ellipsized on row 0)
+	// must still highlight the ellipsized prefix row in Accent.
+	other := git.CommitMeta{
+		Hash:    "def456",
+		Short:   "def456",
+		Subject: longSubj,
+		Day:     "Jan 1, 2026",
+	}
+	app.showSidebar = true
+	app.showCommitsSidebar = true
+	app.focusSidebar = false
+	app.commits = []git.CommitMeta{meta, other}
+	app.commitFilterDirty = true
+	app.commitCardCache = nil
+	app.commitsCursor = 0
+	app.commitHash = meta.Hash
+	app.render()
+	foundSidebarPfx := false
+	sw := app.sidebarWidth()
+	for ry := topBodyY; ry < 26; ry++ {
+		sRow := readSimRow(sim, ry, sw)
+		if idx := strings.Index(sRow, "refactor(decoder"); idx >= 0 && ry > topBodyY+4 {
+			_, _, cSt, _ := sim.GetContent(idx, ry)
+			fg, _, _ := cSt.Decompose()
+			if fg != app.theme.Accent {
+				t.Fatalf("expected inactive sidebar card ellipsized prefix FG=%v (Accent), got %v on row %q", app.theme.Accent, fg, sRow)
+			}
+			foundSidebarPfx = true
+			break
+		}
+	}
+	if !foundSidebarPfx {
+		t.Fatalf("did not find second commit card prefix row in sidebar")
 	}
 }
 
