@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
@@ -27,6 +28,10 @@ func defaultCopyToClipboard(text string) string {
 		{"xclip", "-selection", "clipboard"},
 		{"xsel", "--clipboard", "--input"},
 		{"pbcopy"},
+	}
+	if runtime.GOOS == "darwin" {
+		// X11 tools succeed under XQuartz without touching the macOS clipboard.
+		candidates = [][]string{{"pbcopy"}}
 	}
 	for _, argv := range candidates {
 		path, err := exec.LookPath(argv[0])
