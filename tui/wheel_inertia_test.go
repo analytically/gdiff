@@ -8,6 +8,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 
 	"github.com/analytically/gdiff/core/changeset"
+	"github.com/analytically/gdiff/diff/search"
 	"github.com/analytically/gdiff/vcs/git"
 )
 
@@ -218,5 +219,55 @@ func TestMutedWheelKeepsVerticalAxisLock(t *testing.T) {
 	*now = now.Add(10 * time.Millisecond)
 	if app.allowWheelAxis(wheelAxisHorizontal, true) {
 		t.Fatal("stray horizontal tick took over during a muted vertical gesture")
+	}
+}
+
+func TestClosingOverlayCancelsInertia(t *testing.T) {
+	app, now := newInertiaTestApp(t)
+	app.peekOpen = true
+	app.peekLines = make([]string, 200)
+	wheelAt(app, now, tcell.WheelDown, 10*time.Millisecond)
+	if app.peekScroll == 0 {
+		t.Fatal("setup: peek did not scroll")
+	}
+	pressKey(app, tcell.KeyEscape, 0)
+	if app.peekOpen {
+		t.Fatal("setup: Esc did not close peek")
+	}
+	wheelAt(app, now, tcell.WheelDown, 20*time.Millisecond)
+	if app.scrollY != 0 {
+		t.Fatalf("peek inertia scrolled the diff behind it: scrollY = %d", app.scrollY)
+	}
+}
+
+func TestOpeningOverlayCancelsInertia(t *testing.T) {
+	app, now := newInertiaTestApp(t)
+	wheelAt(app, now, tcell.WheelDown, 10*time.Millisecond)
+	pressKey(app, tcell.KeyCtrlP, 0)
+	if !app.showPalette {
+		t.Fatal("setup: Ctrl-P did not open the palette")
+	}
+	wheelAt(app, now, tcell.WheelDown, 20*time.Millisecond)
+	if app.paletteIdx != 0 {
+		t.Fatalf("inertia moved the palette selection to %d", app.paletteIdx)
+	}
+	wheelAt(app, now, tcell.WheelDown, 300*time.Millisecond)
+	if app.paletteIdx != 1 {
+		t.Fatalf("new gesture in palette: selection = %d, want 1", app.paletteIdx)
+	}
+}
+
+func TestArrowKeyInOverlayCancelsInertia(t *testing.T) {
+	app, now := newInertiaTestApp(t)
+	app.showSearchModal = true
+	app.searchMatches = make([]search.Match, 50)
+	for range 10 {
+		wheelAt(app, now, tcell.WheelDown, 10*time.Millisecond)
+	}
+	pressKey(app, tcell.KeyUp, 0)
+	want := app.searchCursor
+	wheelAt(app, now, tcell.WheelDown, 20*time.Millisecond)
+	if app.searchCursor != want {
+		t.Fatalf("inertia undid Up in search: cursor = %d, want %d", app.searchCursor, want)
 	}
 }

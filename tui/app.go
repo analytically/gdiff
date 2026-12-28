@@ -3074,6 +3074,14 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 	sbX := diffX + diffW - 1
 	wheel := a.wheelStepLines()
 
+	// Runs before the overlay handlers so one gesture is tracked across them.
+	if btns&(tcell.WheelUp|tcell.WheelDown) != 0 && a.swallowWheelInertia(ev) {
+		if !inSidebar || a.peekOpen {
+			// Keep holding the vertical lock so stray horizontal ticks stay rejected.
+			a.allowWheelAxis(wheelAxisVertical, true)
+		}
+		return
+	}
 	if a.showHelp {
 		if btns&tcell.Button1 != 0 {
 			a.showHelp = false
@@ -3207,13 +3215,6 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		items := a.menuItems(a.activeMenu)
 		if a.scrollDropdownByWheel(a.menuBox, items, mx, my, delta, &a.menuCursor, &a.menuScroll, &a.menuFollowCursor) && a.activeMenu == menuTheme && len(items) <= dropdownMaxVisible(a.menuBox[1], a.height) {
 			a.syncMenuThemePreview()
-		}
-		return
-	}
-	if btns&(tcell.WheelUp|tcell.WheelDown) != 0 && a.swallowWheelInertia(ev) {
-		if !inSidebar {
-			// Keep holding the vertical lock so stray horizontal ticks stay rejected.
-			a.allowWheelAxis(wheelAxisVertical, true)
 		}
 		return
 	}
@@ -4106,13 +4107,20 @@ func isSmoothJumpKey(ev *tcell.EventKey) bool {
 func (a *App) handleKeyEvent(ctx context.Context, ev *tcell.EventKey) bool {
 	captured := a.inputMode != inputNone || a.showAgentPicker || a.commitPromptFocused ||
 		a.showHelp || a.showSearchModal || a.showPalette || a.activeMenu != menuNone
-	if !captured && isVerticalNavKey(ev) {
+	typing := a.inputMode != inputNone || a.commitPromptFocused
+	if (!captured && isVerticalNavKey(ev)) || (!typing && isListNavKey(ev)) {
 		a.cancelWheelInertia(a.eventTime(ev))
 	}
 	if captured || a.focusSidebar || !isSmoothJumpKey(ev) {
 		a.stopMomentum()
 	}
-	return a.handleKey(ctx, ev)
+	before := a.openOverlays()
+	quit := a.handleKey(ctx, ev)
+	if a.openOverlays() != before {
+		// The gesture was aimed at whatever was on top before this key.
+		a.cancelWheelInertia(a.eventTime(ev))
+	}
+	return quit
 }
 
 func (a *App) syncSidebarToFile(fileIdx int) {

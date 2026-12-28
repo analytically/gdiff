@@ -37,6 +37,35 @@ func isVerticalNavKey(ev *tcell.EventKey) bool {
 	return isSmoothJumpKey(ev)
 }
 
+// isListNavKey reports whether ev moves the selection in overlays, where plain
+// runes may be text input.
+func isListNavKey(ev *tcell.EventKey) bool {
+	switch ev.Key() {
+	case tcell.KeyUp, tcell.KeyDown, tcell.KeyPgUp, tcell.KeyPgDn:
+		return true
+	}
+	return false
+}
+
+// overlaySet identifies which overlays are open and would receive wheel ticks.
+type overlaySet struct {
+	help, agentPicker, contextMenu, peek, search, palette, agentResp bool
+	menu                                                             menuID
+}
+
+func (a *App) openOverlays() overlaySet {
+	return overlaySet{
+		help:        a.showHelp,
+		agentPicker: a.showAgentPicker,
+		contextMenu: a.ctxMenuOpen,
+		peek:        a.peekOpen,
+		search:      a.showSearchModal,
+		palette:     a.showPalette,
+		agentResp:   a.agentRespOpen,
+		menu:        a.activeMenu,
+	}
+}
+
 // cancelWheelInertia mutes the rest of an in-progress wheel gesture. macOS
 // terminals forward trackpad inertia as ordinary wheel ticks after the fingers
 // lift, which would otherwise undo keyboard navigation. A mute that is already
