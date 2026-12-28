@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -91,6 +92,38 @@ func (a *App) handleCommitStatsLoaded(e *commitStatsLoadedEvent) {
 	}
 }
 
+const (
+	commitStatsFirstChunk = 30
+	commitStatsMinShard   = 25
+	commitStatsMaxWorkers = 4
+)
+
+func splitCommitStatsShards(hashes []string, maxWorkers int) [][]string {
+	if len(hashes) == 0 {
+		return nil
+	}
+	if maxWorkers <= 1 || len(hashes) < commitStatsMinShard*2 {
+		return [][]string{hashes}
+	}
+	workers := min(maxWorkers, len(hashes)/commitStatsMinShard)
+	if workers <= 1 {
+		return [][]string{hashes}
+	}
+	out := make([][]string, 0, workers)
+	base := len(hashes) / workers
+	rem := len(hashes) % workers
+	off := 0
+	for i := 0; i < workers; i++ {
+		sz := base
+		if i < rem {
+			sz++
+		}
+		out = append(out, hashes[off:off+sz])
+		off += sz
+	}
+	return out
+}
+
 func (a *App) streamMissingCommitStats(ctx context.Context, screen tcell.Screen, repo string, seq uint64, missing []string) {
 	if len(missing) == 0 || ctx.Err() != nil {
 		return
@@ -100,32 +133,47 @@ func (a *App) streamMissingCommitStats(ctx context.Context, screen tcell.Screen,
 		cache = make(map[string][2]int, len(missing))
 	}
 	dirtyCache := false
-	for start := 0; start < len(missing); {
-		if ctx.Err() != nil {
-			break
+	var mu sync.Mutex
+	loadChunk := func(hashes []string) {
+		if len(hashes) == 0 || ctx.Err() != nil {
+			return
 		}
-		chunkSize := 100
-		if start == 0 {
-			chunkSize = 30 // Populate visible screen's +/- bars almost immediately.
-		}
-		end := start + chunkSize
-		if end > len(missing) {
-			end = len(missing)
-		}
-		batch, err := git.LoadCommitStatsBatch(ctx, repo, missing[start:end])
-		start = end
+		batch, err := git.LoadCommitStatsBatch(ctx, repo, hashes)
 		if ctx.Err() != nil || err != nil || len(batch) == 0 {
-			continue
+			return
 		}
+		mu.Lock()
 		for h, st := range batch {
 			cache[h] = st
 			dirtyCache = true
 		}
+		mu.Unlock()
 		_ = screen.PostEvent(&commitStatsLoadedEvent{
 			when:  time.Now(),
 			seq:   seq,
 			stats: batch,
 		})
+	}
+
+	// Populate the visible screen's +/- bars immediately before sharding the rest.
+	firstEnd := min(commitStatsFirstChunk, len(missing))
+	loadChunk(missing[:firstEnd])
+
+	if rest := missing[firstEnd:]; len(rest) > 0 && ctx.Err() == nil {
+		shards := splitCommitStatsShards(rest, min(commitStatsMaxWorkers, max(1, runtime.GOMAXPROCS(0))))
+		if len(shards) == 1 {
+			loadChunk(shards[0])
+		} else {
+			var wg sync.WaitGroup
+			for _, shard := range shards {
+				wg.Add(1)
+				go func(s []string) {
+					defer wg.Done()
+					loadChunk(s)
+				}(shard)
+			}
+			wg.Wait()
+		}
 	}
 	if dirtyCache {
 		_ = git.SaveCommitStatsCache(repo, cache)
@@ -335,12 +383,12 @@ func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 		if a.commitsCursor < 0 || a.commitsCursor >= len(a.commits) {
 			a.commitsCursor = 0
 		}
-		if a.commitsCursor == 0 {
+		if a.commitsCursor == 0 && !a.commitsManualScroll {
 			a.commitsScroll = 0
 			a.commitsManualScroll = false
 		}
 	}
-	if newUnread > 0 && a.showCommitsSidebar {
+	if newUnread > 0 && a.showCommitsSidebar && a.commitsScroll == 0 {
 		shouldScroll := true
 		if strings.TrimSpace(a.sidebarFilter) != "" {
 			shouldScroll = false
@@ -371,7 +419,11 @@ func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 					return
 				}
 				a.commitForceReload = false
+				preserveManual := a.commitsManualScroll && a.commitsScroll > 0
 				a.selectCommit(a.commitsCursor)
+				if preserveManual {
+					a.commitsManualScroll = true
+				}
 				return
 			}
 			if isHexCommitQuery(q) && len(q) >= 7 {
@@ -393,7 +445,11 @@ func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 			// HEAD diff prefetch started in parallel with LoadRecentCommitsFast is already in flight.
 			return
 		}
+		preserveManual := a.commitsManualScroll && a.commitsScroll > 0
 		a.selectCommit(a.commitsCursor)
+		if preserveManual {
+			a.commitsManualScroll = true
+		}
 	}
 }
 

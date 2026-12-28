@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // Provider identifies a VCS backend.
@@ -94,24 +95,39 @@ func CollectStatus(ctx context.Context, dir, providerOverride string) (StatusSna
 		return StatusSnapshot{}, fmt.Errorf("provider %q does not support workspace status", p)
 	}
 
-	// Detect bare repo explicitly before asking for status.
-	if out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--is-bare-repository").Output(); err == nil {
-		if strings.TrimSpace(string(out)) == "true" {
-			return StatusSnapshot{}, errors.New("cannot inspect status in a bare git repository")
-		}
+	// Resolve bare-repo check and top-level root in a single rev-parse invocation.
+	// On a bare repo, --is-bare-repository prints "true" before --show-toplevel exits non-zero.
+	rpRaw, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--is-bare-repository", "--show-toplevel").Output()
+	rpLines := strings.Split(strings.TrimSpace(string(rpRaw)), "\n")
+	if len(rpLines) > 0 && strings.TrimSpace(rpLines[0]) == "true" {
+		return StatusSnapshot{}, errors.New("cannot inspect status in a bare git repository")
 	}
-
-	rootRaw, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel").Output()
-	if err != nil {
+	if err != nil || len(rpLines) < 2 || strings.TrimSpace(rpLines[1]) == "" {
 		return StatusSnapshot{}, errors.New("not a git repository")
 	}
-	root := strings.TrimSpace(string(rootRaw))
+	root := strings.TrimSpace(rpLines[1])
 
-	// Run --no-optional-locks so .git/index mtime is never touched.
-	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", root, "status", "--porcelain=v2", "--branch", "-z")
-	out, err := cmd.Output()
-	if err != nil {
-		return StatusSnapshot{}, fmt.Errorf("git status failed: %w", err)
+	// Run status and sibling worktree enumeration concurrently (--no-optional-locks keeps .git/index mtime untouched).
+	var (
+		wg    sync.WaitGroup
+		out   []byte
+		stErr error
+		wtOut []byte
+		wtErr error
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", root, "status", "--porcelain=v2", "--branch", "-z")
+		out, stErr = cmd.Output()
+	}()
+	go func() {
+		defer wg.Done()
+		wtOut, wtErr = exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", root, "worktree", "list", "--porcelain").Output()
+	}()
+	wg.Wait()
+	if stErr != nil {
+		return StatusSnapshot{}, fmt.Errorf("git status failed: %w", stErr)
 	}
 
 	snap := StatusSnapshot{
@@ -198,7 +214,7 @@ func CollectStatus(ctx context.Context, dir, providerOverride string) (StatusSna
 	snap.ChangedPathCount = len(snap.Paths)
 
 	// Sibling worktrees (best-effort, local only).
-	if wtOut, err := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", root, "worktree", "list", "--porcelain").Output(); err == nil {
+	if wtErr == nil {
 		snap.Siblings.Worktrees = parseWorktrees(string(wtOut), root)
 	}
 	return snap, nil

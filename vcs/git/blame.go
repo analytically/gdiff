@@ -13,13 +13,13 @@ import (
 	"github.com/analytically/gdiff/core/changeset"
 )
 
-// LoadFileBlame runs `git blame --line-porcelain` on relPath in repoDir (against working tree)
+// LoadFileBlame runs `git blame --porcelain` on relPath in repoDir (against working tree)
 // and returns a 1-indexed line-number map of commit short hash, compact author, and age.
 func LoadFileBlame(ctx context.Context, repoDir, relPath string) (map[int]changeset.BlameLine, error) {
 	return LoadFileBlameAt(ctx, repoDir, "", relPath)
 }
 
-// LoadFileBlameAt runs `git blame --line-porcelain` on relPath at optional revision rev
+// LoadFileBlameAt runs `git blame --porcelain` on relPath at optional revision rev
 // (empty rev blames the working tree). Uses --literal-pathspecs so bracket/glob paths work.
 func LoadFileBlameAt(ctx context.Context, repoDir, rev, relPath string) (map[int]changeset.BlameLine, error) {
 	if repoDir == "" || relPath == "" {
@@ -34,7 +34,7 @@ func LoadFileBlameAt(ctx context.Context, repoDir, rev, relPath string) (map[int
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || filepath.IsAbs(clean) {
 		return nil, fmt.Errorf("unsafe path %q", relPath)
 	}
-	args := []string{"blame", "--line-porcelain"}
+	args := []string{"blame", "--porcelain"}
 	if rev != "" {
 		args = append(args, rev)
 	}

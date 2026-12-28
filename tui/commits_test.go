@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1264,8 +1266,8 @@ func TestCommitsModeReloadRefreshesAllCommitsAgesCachesAndSelection(t *testing.T
 		t.Fatalf("expected reload to preserve active commit %s at shifted cursor 4, got cursor=%d hash=%s",
 			c3Hash, app.commitsCursor, app.commits[app.commitsCursor].Hash)
 	}
-	if app.commitsScroll != 0 || !app.commitsManualScroll {
-		t.Fatalf("expected reload with new commits to scroll top into view (0,true), got (%d,%v)",
+	if app.commitsScroll != 3 || !app.commitsManualScroll {
+		t.Fatalf("expected reload with new commits to shift commitsScroll 1->3 (3,true), got (%d,%v)",
 			app.commitsScroll, app.commitsManualScroll)
 	}
 	if !app.unreadCommits[app.commits[0].Hash] || !app.unreadCommits[app.commits[1].Hash] {
@@ -1280,11 +1282,18 @@ func TestCommitsModeReloadRefreshesAllCommitsAgesCachesAndSelection(t *testing.T
 	if _, poisoned := app.commitCache[c3Hash]; poisoned {
 		t.Fatalf("expected selectCommit after reload NOT to re-cache stale pre-reload commit %s", c3Hash)
 	}
-	// New commits are already scrolled into view at the top of the sidebar.
+	// Header shows "2 new" while scroll remains anchored; scrolling to top reveals the new commits.
 	app.render()
 	screenText := readSimScreen(sim, 130, 28)
+	if !strings.Contains(screenText, "2 new") || !strings.Contains(screenText, "commit_3_subject") {
+		t.Fatalf("expected unread badge and anchored commit visible while scrolled down, got:\n%s", screenText)
+	}
+	app.commitsScroll = 0
+	app.commitsManualScroll = true
+	app.render()
+	screenText = readSimScreen(sim, 130, 28)
 	if !strings.Contains(screenText, "commit_7_fresh") || !strings.Contains(screenText, "commit_6_fresh") {
-		t.Fatalf("expected new commits rendered at top of sidebar, got:\n%s", screenText)
+		t.Fatalf("expected new commits rendered at top of sidebar after scrolling up, got:\n%s", screenText)
 	}
 
 	// Also verify exiting commits mode ('L'), landing commit_8_reenter, and re-entering ('L') refreshes the commit list.
@@ -1440,8 +1449,8 @@ func TestCommitsModeReloadPathspecsWatchSessionAndShortcuts(t *testing.T) {
 		if app.commits[0].Subject != "c7_session_reload" {
 			t.Fatalf("session reload did not refresh top commit: got %q", app.commits[0].Subject)
 		}
-		if app.commits[app.commitsCursor].Hash != viewedHash || app.commitsScroll != 0 || !app.commitsManualScroll || app.scrollY != 4 || app.scrollX != 5 {
-			t.Fatalf("session reload changed browsing state: cursor=%d (hash=%s want=%s) listScroll=%d manual=%v scrollY=%d scrollX=%d",
+		if app.commits[app.commitsCursor].Hash != viewedHash || app.commitsScroll != 2 || !app.commitsManualScroll || app.scrollY != 4 || app.scrollX != 5 {
+			t.Fatalf("session reload changed browsing state: cursor=%d (hash=%s want=%s) listScroll=%d (want 2) manual=%v scrollY=%d scrollX=%d",
 				app.commitsCursor, app.commits[app.commitsCursor].Hash, viewedHash, app.commitsScroll, app.commitsManualScroll, app.scrollY, app.scrollX)
 		}
 
@@ -1991,8 +2000,9 @@ func TestNewCommitsMarkedUnreadAndScrollIntoView(t *testing.T) {
 	app.scrollCommitsBy(2)
 	app.scrollY = 3
 	app.render()
-	if app.commitsScroll == 0 {
-		t.Fatalf("expected precondition commitsScroll > 0, got %d", app.commitsScroll)
+	prevListScroll := app.commitsScroll
+	if prevListScroll == 0 {
+		t.Fatalf("expected precondition commitsScroll > 0, got %d", prevListScroll)
 	}
 
 	// Land two new commits and trigger a watcher full refresh.
@@ -2004,14 +2014,15 @@ func TestNewCommitsMarkedUnreadAndScrollIntoView(t *testing.T) {
 	drain()
 	app.render()
 
-	// Both new commits sit at the top, are marked unread, and scrolled into view.
+	// Both new commits sit at the top and are marked unread WITHOUT resetting sidebar scroll.
 	newTop := app.commits[0].Hash
 	newSecond := app.commits[1].Hash
 	if !app.unreadCommits[newTop] || !app.unreadCommits[newSecond] {
 		t.Fatalf("expected incoming commits marked unread, got %+v", app.unreadCommits)
 	}
-	if app.commitsScroll != 0 || !app.commitsManualScroll {
-		t.Fatalf("expected sidebar scrolled to top (0,true) for new commits, got (%d,%v)", app.commitsScroll, app.commitsManualScroll)
+	wantListScroll := prevListScroll + 2
+	if app.commitsScroll != wantListScroll || !app.commitsManualScroll {
+		t.Fatalf("expected sidebar scroll preserved & shifted to (%d,true) for 2 new commits, got (%d,%v)", wantListScroll, app.commitsScroll, app.commitsManualScroll)
 	}
 	// Viewed commit and diff scroll stay anchored.
 	if app.commits[app.commitsCursor].Hash != viewedHash || app.scrollY != 3 {
@@ -2019,6 +2030,14 @@ func TestNewCommitsMarkedUnreadAndScrollIntoView(t *testing.T) {
 			viewedHash, app.commits[app.commitsCursor].Hash, app.scrollY)
 	}
 	screenText := readSimScreen(sim, 130, 28)
+	if !strings.Contains(screenText, "2 new") {
+		t.Fatalf("expected unread header count rendered while scrolled down, got:\n%s", screenText)
+	}
+	// Scrolling back to the top shows incoming commits with unread dot and new badge.
+	app.commitsScroll = 0
+	app.commitsManualScroll = true
+	app.render()
+	screenText = readSimScreen(sim, 130, 28)
 	if !strings.Contains(screenText, "incoming_commit_8") || !strings.Contains(screenText, "incoming_commit_7") {
 		t.Fatalf("expected incoming commits visible at top of sidebar, got:\n%s", screenText)
 	}
@@ -2056,6 +2075,178 @@ func TestNewCommitsMarkedUnreadAndScrollIntoView(t *testing.T) {
 	drain()
 	if len(app.unreadCommits) != 0 {
 		t.Fatalf("expected re-entering commits mode to clear unread state, got %+v", app.unreadCommits)
+	}
+}
+
+func TestSplitCommitStatsShardsAndParallelStream(t *testing.T) {
+	// Small input stays in a single shard.
+	small := make([]string, 20)
+	for i := range small {
+		small[i] = fmt.Sprintf("%040d", i)
+	}
+	gotSmall := splitCommitStatsShards(small, 4)
+	if len(gotSmall) != 1 || len(gotSmall[0]) != 20 {
+		t.Fatalf("expected small input to remain 1 shard of 20, got %d shards", len(gotSmall))
+	}
+
+	// Larger input splits evenly across workers with no drops or duplicates.
+	many := make([]string, 181)
+	for i := range many {
+		many[i] = fmt.Sprintf("%040x", i)
+	}
+	shards := splitCommitStatsShards(many, 4)
+	if len(shards) != 4 {
+		t.Fatalf("expected 4 even shards for 181 commits, got %d", len(shards))
+	}
+	var flat []string
+	minLen, maxLen := len(shards[0]), len(shards[0])
+	for _, s := range shards {
+		minLen = min(minLen, len(s))
+		maxLen = max(maxLen, len(s))
+		flat = append(flat, s...)
+	}
+	if maxLen-minLen > 1 {
+		t.Fatalf("shards not evenly balanced: min=%d max=%d", minLen, maxLen)
+	}
+	if !slices.Equal(flat, many) {
+		t.Fatal("sharded slices do not match original order/elements")
+	}
+
+	// End-to-end streamMissingCommitStats on a 110-commit repo: first 30 fast, rest sharded, exact cache persisted.
+	cacheHome := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cacheHome)
+	repo := t.TempDir()
+	var fi strings.Builder
+	for i := 1; i <= 110; i++ {
+		body := fmt.Sprintf("package p\nvar V = %d\n", i)
+		fmt.Fprintf(&fi, "blob\nmark :%d\ndata %d\n%s\n", i, len(body), body)
+		msg := fmt.Sprintf("c%d", i)
+		fmt.Fprintf(&fi, "commit refs/heads/main\nmark :%d\ncommitter Alice <a@e.com> %d +0000\ndata %d\n%s\n",
+			1000+i, 1700000000+i*60, len(msg), msg)
+		if i > 1 {
+			fmt.Fprintf(&fi, "from :%d\n", 1000+i-1)
+		}
+		fmt.Fprintf(&fi, "M 100644 :%d f.go\n\n", i)
+	}
+	cmd := exec.Command("git", "init", "-qb", "main")
+	cmd.Dir = repo
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	cmd = exec.Command("git", "fast-import", "--quiet")
+	cmd.Dir = repo
+	cmd.Stdin = strings.NewReader(fi.String())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git fast-import: %v\n%s", err, out)
+	}
+
+	ctx := context.Background()
+	commits, missing, err := git.LoadRecentCommitsFast(ctx, repo, 200)
+	if err != nil || len(commits) != 110 || len(missing) != 110 {
+		t.Fatalf("LoadRecentCommitsFast: len=%d missing=%d err=%v", len(commits), len(missing), err)
+	}
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+
+	app := New(changeset.Options{RepoDir: repo})
+	app.streamMissingCommitStats(ctx, sim, repo, 7, missing)
+
+	var evCounts []int
+	gotStats := make(map[string][2]int, 110)
+	for sim.HasPendingEvent() {
+		if e, ok := sim.PollEvent().(*commitStatsLoadedEvent); ok {
+			if e.seq != 7 {
+				t.Fatalf("unexpected seq %d", e.seq)
+			}
+			evCounts = append(evCounts, len(e.stats))
+			for h, st := range e.stats {
+				gotStats[h] = st
+			}
+		}
+	}
+	if len(evCounts) == 0 || evCounts[0] != 30 {
+		t.Fatalf("expected first streamed event to contain 30 visible commits, got %v", evCounts)
+	}
+	if len(gotStats) != 110 {
+		t.Fatalf("expected all 110 commit stats streamed, got %d", len(gotStats))
+	}
+	cached := git.LoadCommitStatsCache(repo)
+	if len(cached) != 110 {
+		t.Fatalf("expected all 110 commit stats persisted to cache, got %d", len(cached))
+	}
+	// First commit added 1 line, subsequent commits replaced 1 line (+1/-1).
+	if gotStats[commits[0].Hash] != [2]int{1, 1} || cached[commits[0].Hash] != [2]int{1, 1} {
+		t.Fatalf("unexpected HEAD stats: streamed=%v cached=%v", gotStats[commits[0].Hash], cached[commits[0].Hash])
+	}
+}
+
+func TestHandleCommitsLoadedPreservesManualWheelScrollWithoutCommitHash(t *testing.T) {
+	app := New(changeset.Options{})
+	app.showCommitsSidebar = true
+	app.commits = []git.CommitMeta{
+		{Hash: "c2", Short: "c2", Subject: "second"},
+		{Hash: "c1", Short: "c1", Subject: "first"},
+		{Hash: "c0", Short: "c0", Subject: "zero"},
+	}
+	app.commitsCursor = 0
+	app.commitHash = ""
+	app.commitsScroll = 1
+	app.commitsManualScroll = true
+
+	app.handleCommitsLoaded(&commitsLoadedEvent{
+		commits: []git.CommitMeta{
+			{Hash: "c3", Short: "c3", Subject: "incoming"},
+			{Hash: "c2", Short: "c2", Subject: "second"},
+			{Hash: "c1", Short: "c1", Subject: "first"},
+			{Hash: "c0", Short: "c0", Subject: "zero"},
+		},
+	})
+	if app.commitsScroll != 1 || !app.commitsManualScroll {
+		t.Fatalf("expected manual wheel scroll preserved when commitHash is empty, got scroll=%d manual=%v",
+			app.commitsScroll, app.commitsManualScroll)
+	}
+}
+
+func TestSplitCommitStatsShardsBoundariesAndStreamEdgeCases(t *testing.T) {
+	if got := splitCommitStatsShards(nil, 4); got != nil {
+		t.Fatalf("expected nil for empty input, got %v", got)
+	}
+	mk := func(n int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = fmt.Sprintf("%040x", i)
+		}
+		return out
+	}
+	if got := splitCommitStatsShards(mk(100), 1); len(got) != 1 || len(got[0]) != 100 {
+		t.Fatalf("expected maxWorkers=1 to stay unsharded, got %d shards", len(got))
+	}
+	if got := splitCommitStatsShards(mk(49), 4); len(got) != 1 {
+		t.Fatalf("expected 49 commits (<2*minShard) to stay unsharded, got %d shards", len(got))
+	}
+	if got := splitCommitStatsShards(mk(50), 4); len(got) != 2 || len(got[0]) != 25 || len(got[1]) != 25 {
+		t.Fatalf("expected 50 commits to split into 2x25, got %v", got)
+	}
+	if got := splitCommitStatsShards(mk(100), 4); len(got) != 4 || len(got[0]) != 25 || len(got[3]) != 25 {
+		t.Fatalf("expected 100 commits to split into 4x25, got %d shards", len(got))
+	}
+
+	// streamMissingCommitStats early exits on empty input and canceled context.
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	app := New(changeset.Options{})
+	app.streamMissingCommitStats(context.Background(), sim, t.TempDir(), 1, nil)
+	cctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	app.streamMissingCommitStats(cctx, sim, t.TempDir(), 1, mk(40))
+	if sim.HasPendingEvent() {
+		t.Fatal("expected no commitStatsLoadedEvent on empty/canceled input")
 	}
 }
 

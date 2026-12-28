@@ -201,14 +201,7 @@ func ReadOldSideFile(ctx context.Context, opts changeset.Options, relPath string
 	default:
 		spec = "HEAD:" + clean
 	}
-	out, err := runGit(ctx, opts.RepoDir, "show", "--end-of-options", spec)
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(out)) > maxBytes {
-		return nil, fmt.Errorf("blob exceeds %d bytes", maxBytes)
-	}
-	return out, nil
+	return readBlobBounded(ctx, opts.RepoDir, spec, maxBytes)
 }
 
 func analyzeStructuralFromPatch(ctx context.Context, repoDir, ref string, patchOut []byte) diff.StructuralReport {
@@ -220,6 +213,13 @@ func analyzeStructuralFromPatchOpts(ctx context.Context, repoDir, ref string, pa
 	diffs := make([]changeset.FileDiff, 0, len(slices))
 	var rep diff.StructuralReport
 
+	type goFileJob struct {
+		path    string
+		oldSpec string
+		newSpec string
+		newDisk bool
+	}
+	var jobs []goFileJob
 	for _, sl := range slices {
 		fd := diff.ParseSingleFile(patchOut[sl.Offset:sl.Offset+sl.Length], sl.Entry)
 		diffs = append(diffs, fd)
@@ -230,24 +230,52 @@ func analyzeStructuralFromPatchOpts(ctx context.Context, repoDir, ref string, pa
 		if sl.Entry.OldPath != "" {
 			oldPath = sl.Entry.OldPath
 		}
-		var oldSrc, newSrc []byte
+		var job goFileJob
+		job.path = sl.Entry.Path
 		if ref == "" {
 			if sl.Entry.Status != changeset.StatusAdded && sl.Entry.Status != changeset.StatusUntracked {
-				oldSrc, _ = runGit(ctx, repoDir, "show", "--end-of-options", "HEAD:"+oldPath)
+				job.oldSpec = "HEAD:" + oldPath
 			}
 			if sl.Entry.Status != changeset.StatusDeleted {
-				newSrc = readSafeWorkFile(repoDir, sl.Entry.Path, 2<<20)
+				job.newDisk = true
 			}
 		} else {
 			if sl.Entry.Status != changeset.StatusAdded {
-				oldSrc, _ = runGit(ctx, repoDir, "show", "--end-of-options", ref+"^:"+oldPath)
+				job.oldSpec = ref + "^:" + oldPath
 			}
 			if sl.Entry.Status != changeset.StatusDeleted {
-				newSrc, _ = runGit(ctx, repoDir, "show", "--end-of-options", ref+":"+sl.Entry.Path)
+				job.newSpec = ref + ":" + sl.Entry.Path
 			}
 		}
-		if changes := diff.AnalyzeGoFile(sl.Entry.Path, oldSrc, newSrc); len(changes) > 0 {
-			rep.Symbols = append(rep.Symbols, changes...)
+		jobs = append(jobs, job)
+	}
+	const maxStructuralBatchFiles = 32
+	for start := 0; start < len(jobs); start += maxStructuralBatchFiles {
+		end := min(start+maxStructuralBatchFiles, len(jobs))
+		chunkJobs := jobs[start:end]
+		chunkSpecs := make([]string, 0, len(chunkJobs)*2)
+		for _, job := range chunkJobs {
+			if job.oldSpec != "" {
+				chunkSpecs = append(chunkSpecs, job.oldSpec)
+			}
+			if job.newSpec != "" {
+				chunkSpecs = append(chunkSpecs, job.newSpec)
+			}
+		}
+		blobs := readBlobsBounded(ctx, repoDir, chunkSpecs, 2<<20)
+		for _, job := range chunkJobs {
+			var oldSrc, newSrc []byte
+			if job.oldSpec != "" {
+				oldSrc = blobs[job.oldSpec]
+			}
+			if job.newDisk {
+				newSrc = readSafeWorkFile(repoDir, job.path, 2<<20)
+			} else if job.newSpec != "" {
+				newSrc = blobs[job.newSpec]
+			}
+			if changes := diff.AnalyzeGoFile(job.path, oldSrc, newSrc); len(changes) > 0 {
+				rep.Symbols = append(rep.Symbols, changes...)
+			}
 		}
 	}
 	rep.Moved = diff.DetectMovedBlocksOpts(diffs, 3, ignoreComments)
@@ -297,7 +325,8 @@ func LoadFileStructuralDiff(ctx context.Context, opts changeset.Options, entry c
 	cleanOld := filepath.Clean(oldPath)
 	cleanNew := filepath.Clean(entry.Path)
 
-	var oldSrc, newSrc []byte
+	var oldSpec, newSpec string
+	var newFromDisk bool
 	switch opts.Source {
 	case changeset.SourceShow:
 		target := opts.Target
@@ -305,10 +334,10 @@ func LoadFileStructuralDiff(ctx context.Context, opts changeset.Options, entry c
 			target = "HEAD"
 		}
 		if entry.Status != changeset.StatusAdded {
-			oldSrc, _ = runGit(ctx, opts.RepoDir, "show", "--end-of-options", target+"^:"+cleanOld)
+			oldSpec = target + "^:" + cleanOld
 		}
 		if entry.Status != changeset.StatusDeleted {
-			newSrc, _ = runGit(ctx, opts.RepoDir, "show", "--end-of-options", target+":"+cleanNew)
+			newSpec = target + ":" + cleanNew
 		}
 	case changeset.SourceRange:
 		from, to := opts.From, opts.To
@@ -319,10 +348,10 @@ func LoadFileStructuralDiff(ctx context.Context, opts changeset.Options, entry c
 			to = "HEAD"
 		}
 		if entry.Status != changeset.StatusAdded {
-			oldSrc, _ = runGit(ctx, opts.RepoDir, "show", "--end-of-options", from+":"+cleanOld)
+			oldSpec = from + ":" + cleanOld
 		}
 		if entry.Status != changeset.StatusDeleted {
-			newSrc, _ = runGit(ctx, opts.RepoDir, "show", "--end-of-options", to+":"+cleanNew)
+			newSpec = to + ":" + cleanNew
 		}
 	case changeset.SourceRef:
 		target := opts.Target
@@ -330,34 +359,47 @@ func LoadFileStructuralDiff(ctx context.Context, opts changeset.Options, entry c
 			target = "HEAD"
 		}
 		if entry.Status != changeset.StatusAdded {
-			oldSrc, _ = runGit(ctx, opts.RepoDir, "show", "--end-of-options", target+":"+cleanOld)
+			oldSpec = target + ":" + cleanOld
 		}
-		if entry.Status != changeset.StatusDeleted {
-			newSrc = readSafeWorkFile(opts.RepoDir, cleanNew, 2<<20)
-		}
+		newFromDisk = entry.Status != changeset.StatusDeleted
 	case changeset.SourceStaged:
 		if entry.Status != changeset.StatusAdded {
-			oldSrc, _ = runGit(ctx, opts.RepoDir, "show", "--end-of-options", "HEAD:"+cleanOld)
+			oldSpec = "HEAD:" + cleanOld
 		}
 		if entry.Status != changeset.StatusDeleted {
-			newSrc, _ = runGit(ctx, opts.RepoDir, "show", "--end-of-options", ":"+cleanNew)
+			newSpec = ":" + cleanNew
 		}
 	default:
 		if opts.Staged {
 			if entry.Status != changeset.StatusAdded {
-				oldSrc, _ = runGit(ctx, opts.RepoDir, "show", "--end-of-options", "HEAD:"+cleanOld)
+				oldSpec = "HEAD:" + cleanOld
 			}
 			if entry.Status != changeset.StatusDeleted {
-				newSrc, _ = runGit(ctx, opts.RepoDir, "show", "--end-of-options", ":"+cleanNew)
+				newSpec = ":" + cleanNew
 			}
 		} else {
 			if entry.Status != changeset.StatusAdded && entry.Status != changeset.StatusUntracked {
-				oldSrc, _ = runGit(ctx, opts.RepoDir, "show", "--end-of-options", "HEAD:"+cleanOld)
+				oldSpec = "HEAD:" + cleanOld
 			}
-			if entry.Status != changeset.StatusDeleted {
-				newSrc = readSafeWorkFile(opts.RepoDir, cleanNew, 2<<20)
-			}
+			newFromDisk = entry.Status != changeset.StatusDeleted
 		}
+	}
+	var specs []string
+	if oldSpec != "" {
+		specs = append(specs, oldSpec)
+	}
+	if newSpec != "" {
+		specs = append(specs, newSpec)
+	}
+	blobs := readBlobsBounded(ctx, opts.RepoDir, specs, 2<<20)
+	var oldSrc, newSrc []byte
+	if oldSpec != "" {
+		oldSrc = blobs[oldSpec]
+	}
+	if newFromDisk {
+		newSrc = readSafeWorkFile(opts.RepoDir, cleanNew, 2<<20)
+	} else if newSpec != "" {
+		newSrc = blobs[newSpec]
 	}
 	if fd, ok := diff.BuildStructuralFileDiffWithOptions(entry, oldSrc, newSrc, sopts); ok {
 		return fd, true

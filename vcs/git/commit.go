@@ -291,6 +291,17 @@ func runCommitSearchLog(ctx context.Context, repoDir string, extraArgs []string)
 	return out
 }
 
+func splitShowStatAndPatch(raw []byte) (stat, patch []byte) {
+	const marker = "diff --git "
+	if bytes.HasPrefix(raw, []byte(marker)) {
+		return nil, raw
+	}
+	if idx := bytes.Index(raw, []byte("\n"+marker)); idx >= 0 {
+		return bytes.TrimRight(raw[:idx], "\r\n"), raw[idx+1:]
+	}
+	return bytes.TrimRight(raw, "\r\n"), nil
+}
+
 // BuildAgentReviewPack formats a full commit (metadata + patch + inline notes + uncovered lines + rebase recipe)
 // as a ready-to-paste Markdown prompt for a coding agent.
 func BuildAgentReviewPack(ctx context.Context, repoDir, ref string, notes []changeset.Note, pathspecs []string, cov *coverage.Profile) (string, CommitMeta, error) {
@@ -298,17 +309,15 @@ func BuildAgentReviewPack(ctx context.Context, repoDir, ref string, notes []chan
 	if err != nil {
 		return "", CommitMeta{}, err
 	}
-	statArgs := []string{"show", "--first-parent", "--stat", "--format=", "-M", "--no-color", "--no-ext-diff", "--end-of-options", meta.Hash}
-	patchArgs := []string{"show", "--first-parent", "--format=", "--patch", "-M", "--no-color", "--no-ext-diff", "-U3", "--end-of-options", meta.Hash}
+	args := []string{"show", "--first-parent", "--format=", "--stat", "--patch", "-M", "--no-color", "--no-ext-diff", "-U3", "--end-of-options", meta.Hash}
 	if len(pathspecs) > 0 {
-		statArgs = append(append(statArgs, "--"), pathspecs...)
-		patchArgs = append(append(patchArgs, "--"), pathspecs...)
+		args = append(append(args, "--"), pathspecs...)
 	}
-	statOut, _ := runGit(ctx, repoDir, statArgs...)
-	patchOut, err := runGit(ctx, repoDir, patchArgs...)
+	combined, err := runGit(ctx, repoDir, args...)
 	if err != nil {
 		return "", meta, err
 	}
+	statOut, patchOut := splitShowStatAndPatch(combined)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Review commit %s — %s\n\n", meta.Short, meta.Subject)

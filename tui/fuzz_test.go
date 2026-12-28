@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"math"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -432,6 +433,72 @@ func FuzzHeaderCommitIDAndHunkLexState(f *testing.F) {
 			if app.commitIDHit[1] > app.commitCopyHit[0] {
 				t.Fatalf("commitIDHit %v overlaps commitCopyHit %v", app.commitIDHit, app.commitCopyHit)
 			}
+		}
+	})
+}
+
+func FuzzSplitCommitStatsShards(f *testing.F) {
+	f.Add(0, 4)
+	f.Add(1, 4)
+	f.Add(25, 4)
+	f.Add(49, 4)
+	f.Add(50, 4)
+	f.Add(100, 4)
+	f.Add(181, 4)
+	f.Add(200, 0)
+	f.Add(200, -3)
+	f.Add(200, 1)
+	f.Add(500, 16)
+
+	f.Fuzz(func(t *testing.T, n, maxWorkers int) {
+		if n < 0 {
+			n = 0
+		}
+		if n > 2000 {
+			n = 2000
+		}
+		if maxWorkers < -5 {
+			maxWorkers = -5
+		}
+		if maxWorkers > 32 {
+			maxWorkers = 32
+		}
+		hashes := make([]string, n)
+		for i := range hashes {
+			hashes[i] = string(rune('a' + (i % 26)))
+		}
+		shards := splitCommitStatsShards(hashes, maxWorkers)
+		if n == 0 {
+			if len(shards) != 0 {
+				t.Fatalf("expected 0 shards for empty input, got %d", len(shards))
+			}
+			return
+		}
+		if len(shards) == 0 {
+			t.Fatalf("expected >=1 shard for n=%d", n)
+		}
+		capWorkers := maxWorkers
+		if capWorkers < 1 {
+			capWorkers = 1
+		}
+		if len(shards) > capWorkers {
+			t.Fatalf("got %d shards > maxWorkers %d", len(shards), capWorkers)
+		}
+		var flat []string
+		minLen, maxLen := len(shards[0]), len(shards[0])
+		for _, s := range shards {
+			if len(s) == 0 {
+				t.Fatalf("empty shard in %v for n=%d maxWorkers=%d", shards, n, maxWorkers)
+			}
+			minLen = min(minLen, len(s))
+			maxLen = max(maxLen, len(s))
+			flat = append(flat, s...)
+		}
+		if maxLen-minLen > 1 {
+			t.Fatalf("unbalanced shards min=%d max=%d for n=%d maxWorkers=%d", minLen, maxLen, n, maxWorkers)
+		}
+		if !slices.Equal(flat, hashes) {
+			t.Fatalf("sharded output mismatch for n=%d maxWorkers=%d", n, maxWorkers)
 		}
 	})
 }

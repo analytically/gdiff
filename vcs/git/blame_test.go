@@ -1,6 +1,10 @@
 package git
 
 import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -51,4 +55,46 @@ func FuzzParseBlamePorcelain(f *testing.F) {
 	f.Fuzz(func(t *testing.T, raw string) {
 		_ = parseBlamePorcelain([]byte(raw), now)
 	})
+}
+
+func TestLoadFileBlameUsesPorcelain(t *testing.T) {
+	repo := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Alice Smith", "GIT_AUTHOR_EMAIL=alice@example.com",
+			"GIT_COMMITTER_NAME=Alice Smith", "GIT_COMMITTER_EMAIL=alice@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-qb", "main")
+	p := filepath.Join(repo, "f.go")
+	if err := os.WriteFile(p, []byte("package p\nvar A = 1\nvar B = 2\nvar C = 3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "f.go")
+	run("commit", "-qm", "init")
+	if err := os.WriteFile(p, []byte("package p\nvar A = 1\nvar B = 20\nvar C = 3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "f.go")
+	run("commit", "-qm", "mod B")
+
+	bl, err := LoadFileBlame(context.Background(), repo, "f.go")
+	if err != nil {
+		t.Fatalf("LoadFileBlame: %v", err)
+	}
+	if len(bl) != 4 {
+		t.Fatalf("expected 4 blamed lines, got %d: %+v", len(bl), bl)
+	}
+	if bl[1].Author != "Alice" || bl[4].Author != "Alice" || bl[1].Hash != bl[4].Hash {
+		t.Fatalf("expected lines 1 and 4 to share cached commit metadata, got line1=%+v line4=%+v", bl[1], bl[4])
+	}
+	if bl[3].Hash == bl[1].Hash {
+		t.Fatalf("expected line 3 to blame newer commit, got same hash %s", bl[3].Hash)
+	}
 }

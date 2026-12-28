@@ -33,6 +33,18 @@ func TestStatusAndLogFormat(t *testing.T) {
 	if !strings.Contains(FormatStatusText(snap), "1 changed path") {
 		t.Fatal("FormatStatusText missing count")
 	}
+	// Bare repository and non-repository paths.
+	bare := t.TempDir()
+	bcmd := exec.Command("git", "init", "--bare", "-q", bare)
+	if out, err := bcmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init --bare: %v\n%s", err, out)
+	}
+	if _, err := CollectStatus(context.Background(), bare, "git"); err == nil || !strings.Contains(err.Error(), "bare") {
+		t.Fatalf("expected bare repo error, got %v", err)
+	}
+	if _, err := CollectStatus(context.Background(), t.TempDir(), "git"); err == nil {
+		t.Fatal("expected error for non-git directory")
+	}
 	commits, err := LoadLog(context.Background(), LogOptions{Dir: repo, MaxCount: 1, HasMaxCount: true})
 	if err != nil || len(commits) != 1 || commits[0].Subject != "first" {
 		t.Fatalf("LoadLog: %+v err=%v", commits, err)
