@@ -118,6 +118,9 @@ type App struct {
 	wheelAxis           uint8
 	wheelAxisLastAt     time.Time
 	wheelCrossStreak    int
+	wheelTailDir        int
+	wheelTailAt         time.Time
+	wheelMutedUntil     time.Time
 	showSidebar         bool
 	focusSidebar        bool
 	sidebarCursor       int
@@ -3206,6 +3209,9 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		}
 		return
 	}
+	if btns&(tcell.WheelUp|tcell.WheelDown) != 0 && a.swallowWheelInertia(btns) {
+		return
+	}
 	if btns&tcell.WheelUp != 0 {
 		if a.commitPromptFocused && a.handlePromptSlashMouse(a.runCtx, mx, my, btns) {
 			return
@@ -4093,6 +4099,7 @@ func isSmoothJumpKey(ev *tcell.EventKey) bool {
 // handleKeyEvent mirrors the main event loop's key dispatch, preserving pending
 // smooth-scroll targets across repeated navigation keys ([ / ] / , / . / d / u / PgUp / PgDn).
 func (a *App) handleKeyEvent(ctx context.Context, ev *tcell.EventKey) bool {
+	a.cancelWheelInertia()
 	if a.focusSidebar || a.inputMode != inputNone || a.showAgentPicker || a.commitPromptFocused ||
 		a.showHelp || a.showSearchModal || a.showPalette || a.activeMenu != menuNone || !isSmoothJumpKey(ev) {
 		a.stopMomentum()
