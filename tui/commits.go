@@ -1160,7 +1160,7 @@ func (a *App) handleMouseWheelCommitsOnly(ev *tcell.EventMouse) bool {
 	if mx < sidebarX || mx >= sidebarX+sw {
 		return false
 	}
-	if a.swallowWheelInertia(btns) {
+	if a.swallowWheelInertia(ev) {
 		return true
 	}
 	if btns&tcell.WheelUp != 0 {

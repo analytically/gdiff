@@ -26,6 +26,7 @@ func newInertiaTestApp(t *testing.T) (*App, *time.Time) {
 	app.runCtx = ctx
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	app.nowFn = func() time.Time { return now }
+	app.eventTimeFn = func(tcell.Event) time.Time { return now }
 
 	lines := make([]changeset.DiffLine, 200)
 	for i := range lines {
@@ -95,15 +96,6 @@ func TestKeyPressCancelsTrackpadInertia(t *testing.T) {
 	if app.scrollY != 14 {
 		t.Fatalf("wheel after idle key: scrollY = %d, want 14", app.scrollY)
 	}
-
-	// Continuous scrolling is never muted for longer than the cap.
-	up()
-	for range 30 {
-		wheel(tcell.WheelDown, 100*time.Millisecond)
-	}
-	if app.scrollY <= 14 {
-		t.Fatalf("continuous scrolling stayed muted: scrollY = %d", app.scrollY)
-	}
 }
 
 func TestKeyPressCancelsCommitsSidebarInertia(t *testing.T) {
@@ -123,9 +115,108 @@ func TestKeyPressCancelsCommitsSidebarInertia(t *testing.T) {
 	if before == 0 {
 		t.Fatal("setup: commits sidebar did not scroll")
 	}
-	app.cancelWheelInertia()
+	app.focusSidebar = true
+	app.handleKeyEvent(app.runCtx, tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
+	before = app.commitsScroll
 	wheel()
 	if app.commitsScroll != before {
 		t.Fatalf("inertia moved commits sidebar: %d, want %d", app.commitsScroll, before)
+	}
+}
+
+func wheelAt(app *App, now *time.Time, btn tcell.ButtonMask, after time.Duration) {
+	*now = now.Add(after)
+	app.handleMouse(tcell.NewEventMouse(40, 8, btn, tcell.ModNone))
+}
+
+func pressKey(app *App, key tcell.Key, r rune) {
+	app.handleKeyEvent(app.runCtx, tcell.NewEventKey(key, r, tcell.ModNone))
+}
+
+// A new swipe right after a key press is indistinguishable from inertia at
+// first, so the mute must be short and repeated keys must not extend it.
+func TestWheelInertiaMuteIsShortAndNotExtended(t *testing.T) {
+	app, now := newInertiaTestApp(t)
+	wheelAt(app, now, tcell.WheelDown, 10*time.Millisecond)
+	start := *now
+	for app.scrollY <= 1 {
+		if now.Sub(start) > time.Second {
+			t.Fatal("wheel still muted 1s after the first key press")
+		}
+		if now.Sub(start) < 600*time.Millisecond {
+			pressKey(app, tcell.KeyUp, 0)
+			app.scrollY = 1
+		}
+		wheelAt(app, now, tcell.WheelDown, 20*time.Millisecond)
+	}
+	if got := now.Sub(start); got < 500*time.Millisecond {
+		t.Fatalf("mute ended after %v, too short to cover inertia", got)
+	}
+}
+
+func TestNonNavigationKeysDoNotMuteWheel(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(*App)
+		r     rune
+	}{
+		{"non-navigation key", func(*App) {}, 'V'},
+		{"typing in commit prompt", func(a *App) { a.commitPromptFocused = true }, 'j'},
+		{"typing in note input", func(a *App) { a.inputMode = inputNote }, 'j'},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, now := newInertiaTestApp(t)
+			wheelAt(app, now, tcell.WheelDown, 10*time.Millisecond)
+			tc.setup(app)
+			pressKey(app, tcell.KeyRune, tc.r)
+			before := app.scrollY
+			wheelAt(app, now, tcell.WheelDown, 20*time.Millisecond)
+			if app.scrollY != before+1 {
+				t.Fatalf("scrollY = %d, want %d", app.scrollY, before+1)
+			}
+		})
+	}
+}
+
+func TestWheelInertiaMuteOnlyOnDarwin(t *testing.T) {
+	app, now := newInertiaTestApp(t)
+	isDarwin := false
+	app.darwinWheelOverride = &isDarwin
+	app.runCtx = nil // apply wheel steps immediately instead of gliding
+	wheelAt(app, now, tcell.WheelDown, 10*time.Millisecond)
+	pressKey(app, tcell.KeyDown, 0)
+	before := app.scrollY
+	wheelAt(app, now, tcell.WheelDown, 20*time.Millisecond)
+	if app.scrollY <= before {
+		t.Fatalf("wheel muted off macOS: scrollY = %d, want > %d", app.scrollY, before)
+	}
+}
+
+// Ticks queued behind a slow render arrive together; the stall is not a pause.
+func TestWheelInertiaUsesEventArrivalTime(t *testing.T) {
+	app, now := newInertiaTestApp(t)
+	app.eventTimeFn = nil
+	for range 5 {
+		wheelAt(app, now, tcell.WheelDown, 0)
+	}
+	tail := tcell.NewEventMouse(40, 8, tcell.WheelDown, tcell.ModNone)
+	pressKey(app, tcell.KeyUp, 0)
+	*now = now.Add(300 * time.Millisecond) // slow render
+	app.handleMouse(tail)
+	if app.scrollY != 4 {
+		t.Fatalf("queued inertia applied after a stall: scrollY = %d, want 4", app.scrollY)
+	}
+}
+
+func TestMutedWheelKeepsVerticalAxisLock(t *testing.T) {
+	app, now := newInertiaTestApp(t)
+	wheelAt(app, now, tcell.WheelDown, 10*time.Millisecond)
+	pressKey(app, tcell.KeyUp, 0)
+	for range 4 {
+		wheelAt(app, now, tcell.WheelDown, 50*time.Millisecond)
+	}
+	*now = now.Add(10 * time.Millisecond)
+	if app.allowWheelAxis(wheelAxisHorizontal, true) {
+		t.Fatal("stray horizontal tick took over during a muted vertical gesture")
 	}
 }

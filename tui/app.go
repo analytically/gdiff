@@ -444,6 +444,7 @@ type App struct {
 	pngCache                 map[string][]byte
 	openViewerFn             func(string) error
 	nowFn                    func() time.Time
+	eventTimeFn              func(tcell.Event) time.Time
 	lastAgesSig              string
 	sessionID                string
 	liveSession              *session.LiveClient
@@ -3209,7 +3210,11 @@ func (a *App) handleMouse(ev *tcell.EventMouse) {
 		}
 		return
 	}
-	if btns&(tcell.WheelUp|tcell.WheelDown) != 0 && a.swallowWheelInertia(btns) {
+	if btns&(tcell.WheelUp|tcell.WheelDown) != 0 && a.swallowWheelInertia(ev) {
+		if !inSidebar {
+			// Keep holding the vertical lock so stray horizontal ticks stay rejected.
+			a.allowWheelAxis(wheelAxisVertical, true)
+		}
 		return
 	}
 	if btns&tcell.WheelUp != 0 {
@@ -4099,9 +4104,12 @@ func isSmoothJumpKey(ev *tcell.EventKey) bool {
 // handleKeyEvent mirrors the main event loop's key dispatch, preserving pending
 // smooth-scroll targets across repeated navigation keys ([ / ] / , / . / d / u / PgUp / PgDn).
 func (a *App) handleKeyEvent(ctx context.Context, ev *tcell.EventKey) bool {
-	a.cancelWheelInertia()
-	if a.focusSidebar || a.inputMode != inputNone || a.showAgentPicker || a.commitPromptFocused ||
-		a.showHelp || a.showSearchModal || a.showPalette || a.activeMenu != menuNone || !isSmoothJumpKey(ev) {
+	captured := a.inputMode != inputNone || a.showAgentPicker || a.commitPromptFocused ||
+		a.showHelp || a.showSearchModal || a.showPalette || a.activeMenu != menuNone
+	if !captured && isVerticalNavKey(ev) {
+		a.cancelWheelInertia(a.eventTime(ev))
+	}
+	if captured || a.focusSidebar || !isSmoothJumpKey(ev) {
 		a.stopMomentum()
 	}
 	return a.handleKey(ctx, ev)
