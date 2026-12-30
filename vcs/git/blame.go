@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -19,13 +20,16 @@ func LoadFileBlame(ctx context.Context, repoDir, relPath string) (map[int]change
 	return LoadFileBlameAt(ctx, repoDir, "", relPath)
 }
 
+// BlameIndex selects the staged blob as the file contents for git blame.
+const BlameIndex = ":"
+
 // LoadFileBlameAt runs `git blame --porcelain` on relPath at optional revision rev
 // (empty rev blames the working tree). Uses --literal-pathspecs so bracket/glob paths work.
 func LoadFileBlameAt(ctx context.Context, repoDir, rev, relPath string) (map[int]changeset.BlameLine, error) {
 	if repoDir == "" || relPath == "" {
 		return nil, fmt.Errorf("missing repo or path")
 	}
-	if rev != "" {
+	if rev != "" && rev != BlameIndex {
 		if err := validateGitRef(rev); err != nil {
 			return nil, err
 		}
@@ -35,11 +39,19 @@ func LoadFileBlameAt(ctx context.Context, repoDir, rev, relPath string) (map[int
 		return nil, fmt.Errorf("unsafe path %q", relPath)
 	}
 	args := []string{"blame", "--porcelain"}
-	if rev != "" {
+	var input io.Reader
+	if rev == BlameIndex {
+		blob, err := readBlobBounded(ctx, repoDir, ":"+filepath.ToSlash(clean), 16<<20)
+		if err != nil {
+			return nil, err
+		}
+		input = bytes.NewReader(blob)
+		args = append(args, "--contents", "-")
+	} else if rev != "" {
 		args = append(args, rev)
 	}
 	args = append(args, "--", clean)
-	out, err := runGitLiteral(ctx, repoDir, args...)
+	out, err := runGitWithPrefix(ctx, repoDir, true, input, args...)
 	if err != nil {
 		return nil, err
 	}

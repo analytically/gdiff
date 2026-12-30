@@ -3022,7 +3022,7 @@ func (a *App) drawCommitsSidebar(x, y, w, h int) {
 }
 
 func (a *App) commitPromptBarHeight() int {
-	if a.height < 12 {
+	if a.height < 12 || (a.opts.Pager && !a.commitPromptFocused) {
 		return 0
 	}
 	return 3

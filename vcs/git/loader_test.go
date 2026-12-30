@@ -48,6 +48,10 @@ func TestLoadIndexAndLazyFileDiff(t *testing.T) {
 		t.Fatalf("unexpected untracked diff: %+v", untracked)
 	}
 
+	partial, err := RefreshEntriesStats(ctx, changeset.Options{RepoDir: root, Source: changeset.SourceWorkingTree}, []string{"a.go"})
+	if err != nil || partial["a.go"].RawIdentity != entries[0].RawIdentity {
+		t.Errorf("full vs partial index identity: %q vs %q: %v", entries[0].RawIdentity, partial["a.go"].RawIdentity, err)
+	}
 	// Exclude untracked returns only tracked modification.
 	tracked, err := LoadIndex(ctx, changeset.Options{RepoDir: root, Source: changeset.SourceWorkingTree, ExcludeUntracked: true})
 	if err != nil || len(tracked) != 1 {
@@ -175,6 +179,28 @@ func TestUntrackedSymlinkConfinementBracketPathsStashAndRenameCollision(t *testi
 					}
 				}
 			}
+		}
+	}
+}
+
+func TestFilesRelativeToReviewDirectory(t *testing.T) {
+	dir := t.TempDir()
+	for _, file := range []string{"before.go", "after.go"} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte("package x\nvar V = \""+file+"\"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	opts := changeset.Options{RepoDir: dir, Source: changeset.SourceFiles, From: "before.go", To: "after.go"}
+	entries, err := LoadIndex(t.Context(), opts)
+	if err != nil || len(entries) != 1 {
+		t.Fatal(err, entries)
+	}
+	if fd, ok := LoadFileStructuralDiff(t.Context(), opts, entries[0]); !ok || len(fd.Hunks) == 0 {
+		t.Fatal("missing structural file comparison")
+	}
+	for _, read := range []func(context.Context, changeset.Options, string, int64) ([]byte, error){ReadOldSideFile, ReadNewSideFile} {
+		if b, err := read(t.Context(), opts, entries[0].Path, 1024); err != nil || len(b) == 0 {
+			t.Fatal(err)
 		}
 	}
 }

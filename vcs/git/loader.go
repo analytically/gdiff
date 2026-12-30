@@ -125,7 +125,7 @@ func LoadIndex(ctx context.Context, opts changeset.Options) ([]changeset.FileEnt
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		args := buildGitDiffCommand(opts, "--raw", "--numstat", "-z")
+		args := buildGitDiffCommand(opts, "--raw", "--no-abbrev", "--numstat", "-z")
 		args = appendPathspecs(args, opts.Pathspecs)
 		rawOut, rawErr = runGit(ctx, opts.RepoDir, args...)
 	}()
@@ -846,7 +846,7 @@ func LoadCommitFastFirst(ctx context.Context, opts changeset.Options, preloadMax
 	if target == "" {
 		target = "HEAD"
 	}
-	rawTree, treeErr := runGit(ctx, opts.RepoDir, "diff-tree", "--root", "-m", "--no-commit-id", "--first-parent", "-r", "--raw", "-M", "-z", "--end-of-options", target)
+	rawTree, treeErr := runGit(ctx, opts.RepoDir, "diff-tree", "--root", "--diff-merges=first-parent", "--no-commit-id", "-r", "--raw", "-M", "-z", "--end-of-options", target, "--")
 	if treeErr != nil {
 		if ctx.Err() != nil {
 			return nil, nil, nil, ctx.Err()
@@ -1061,20 +1061,9 @@ func populateBinarySizes(ctx context.Context, opts changeset.Options, fd *change
 			oldRef = "HEAD"
 		}
 		newFromDisk = true
-	case changeset.SourceStaged:
-		oldRef = opts.Target
-		if oldRef == "" {
-			oldRef = "HEAD"
-		}
-		newRef = "" // index entry via ":<path>"
-	case changeset.SourceWorkingTree:
-		if opts.Staged {
-			oldRef = "HEAD"
-			newRef = ""
-		} else {
-			oldRef = "HEAD"
-			newFromDisk = true
-		}
+	case changeset.SourceStaged, changeset.SourceWorkingTree:
+		oldRef = indexBase(opts)
+		newFromDisk = opts.Source == changeset.SourceWorkingTree && !opts.Staged
 	default:
 		return
 	}
@@ -1133,7 +1122,7 @@ func RefreshEntriesStats(ctx context.Context, opts changeset.Options, paths []st
 	if err := validateRefOpts(opts); err != nil {
 		return nil, err
 	}
-	args := buildGitDiffCommand(opts, "--raw", "--numstat", "-z")
+	args := buildGitDiffCommand(opts, "--raw", "--no-abbrev", "--numstat", "-z")
 	args = append(args, "--")
 	args = append(args, paths...)
 
@@ -1172,7 +1161,24 @@ func HasUntrackedPaths(ctx context.Context, opts changeset.Options, paths []stri
 	return len(bytes.TrimRight(raw, "\x00")) > 0
 }
 
+// Match the working directory passed to git diff --no-index.
+func comparisonPath(opts changeset.Options, path string) string {
+	if path == "" || filepath.IsAbs(path) || opts.RepoDir == "" {
+		return path
+	}
+	return filepath.Join(opts.RepoDir, path)
+}
+
 func loadFilesIndex(ctx context.Context, opts changeset.Options) ([]changeset.FileEntry, error) {
+	for _, path := range []string{opts.From, opts.To} {
+		info, err := os.Stat(comparisonPath(opts, path))
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() && path != os.DevNull {
+			return nil, fmt.Errorf("--files requires regular files: %s", path)
+		}
+	}
 	args := []string{"diff", "--no-index", "--no-color", "--no-ext-diff", "--numstat", "-z"}
 	args = appendIgnoreFlags(args, opts)
 	args = append(args, "--", opts.From, opts.To)
@@ -1339,22 +1345,19 @@ func appendIgnoreFlags(args []string, opts changeset.Options) []string {
 }
 
 func appendPathspecs(args []string, pathspecs []string) []string {
-	if len(pathspecs) == 0 {
-		return args
-	}
 	args = append(args, "--")
 	return append(args, pathspecs...)
 }
 
 func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	return runGitWithPrefix(ctx, dir, false, args...)
+	return runGitWithPrefix(ctx, dir, false, nil, args...)
 }
 
 func runGitLiteral(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	return runGitWithPrefix(ctx, dir, true, args...)
+	return runGitWithPrefix(ctx, dir, true, nil, args...)
 }
 
-func runGitWithPrefix(ctx context.Context, dir string, literalPathspecs bool, args ...string) ([]byte, error) {
+func runGitWithPrefix(ctx context.Context, dir string, literalPathspecs bool, input io.Reader, args ...string) ([]byte, error) {
 	// Force canonical a/ and b/ diff prefixes regardless of user diff.mnemonicPrefix / diff.noprefix config,
 	// and disable optional index locks so read-only queries never contend or trigger .git/index watch churn.
 	fullArgs := make([]string, 0, len(args)+6)
@@ -1367,6 +1370,7 @@ func runGitWithPrefix(ctx context.Context, dir string, literalPathspecs bool, ar
 	if dir != "" {
 		cmd.Dir = dir
 	}
+	cmd.Stdin = input
 	cmd.Env = gitEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -1468,9 +1472,10 @@ func parseRawAndNumstatZ(raw []byte) ([]changeset.FileEntry, map[string]numStat)
 					break
 				}
 				upsertEntry(changeset.FileEntry{
-					OldPath: string(tokens[i+1]),
-					Path:    string(tokens[i+2]),
-					Status:  statusFromLetter(ch),
+					RawIdentity: string(tok[:sp]),
+					OldPath:     string(tokens[i+1]),
+					Path:        string(tokens[i+2]),
+					Status:      statusFromLetter(ch),
 				})
 				i += 2
 			} else {
@@ -1478,8 +1483,9 @@ func parseRawAndNumstatZ(raw []byte) ([]changeset.FileEntry, map[string]numStat)
 					break
 				}
 				upsertEntry(changeset.FileEntry{
-					Path:   string(tokens[i+1]),
-					Status: statusFromLetter(ch),
+					RawIdentity: string(tok[:sp]),
+					Path:        string(tokens[i+1]),
+					Status:      statusFromLetter(ch),
 				})
 				i++
 			}

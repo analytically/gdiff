@@ -25,13 +25,15 @@ func gitEnv() []string {
 }
 
 type catFileWorker struct {
-	mu      sync.Mutex
-	repoDir string
-	mode    string // "--batch-check" or "--batch"
-	closed  bool
-	cmd     *exec.Cmd
-	stdin   io.WriteCloser
-	stdout  *bufio.Reader
+	mu        sync.Mutex
+	repoDir   string
+	mode      string // "--batch-check" or "--batch"
+	indexPath string
+	indexInfo os.FileInfo
+	closed    bool
+	cmd       *exec.Cmd
+	stdin     io.WriteCloser
+	stdout    *bufio.Reader
 }
 
 func (w *catFileWorker) shutdownLocked() {
@@ -52,9 +54,34 @@ func (w *catFileWorker) closeLocked() {
 	w.stdout = nil
 }
 
-func (w *catFileWorker) ensureLocked() error {
+// A long-lived cat-file caches the index on its first :path lookup. Git
+// atomically replaces the index, so restart only workers that read an older
+// index. Resolve its path through Git for linked worktrees and alternate indexes.
+func (w *catFileWorker) refreshIndexLocked() {
+	if w.indexPath == "" {
+		cmd := exec.Command("git", "rev-parse", "--path-format=absolute", "--git-path", "index")
+		cmd.Dir, cmd.Env = w.repoDir, gitEnv()
+		if out, err := cmd.Output(); err == nil {
+			w.indexPath = strings.TrimSuffix(string(out), "\n")
+		}
+	}
+	info, err := os.Stat(w.indexPath)
+	prev := w.indexInfo
+	if err != nil || (prev != nil && (!os.SameFile(prev, info) || prev.Size() != info.Size() || !prev.ModTime().Equal(info.ModTime()))) {
+		w.closeLocked()
+	}
+	w.indexInfo = info
+}
+
+func (w *catFileWorker) ensureLocked(specs ...string) error {
 	if w.closed {
 		return fmt.Errorf("cat-file worker closed")
+	}
+	for _, spec := range specs {
+		if strings.HasPrefix(spec, ":") {
+			w.refreshIndexLocked()
+			break
+		}
 	}
 	if w.cmd != nil && w.stdin != nil && w.stdout != nil {
 		return nil
@@ -89,7 +116,7 @@ func (w *catFileWorker) ensureLocked() error {
 func (w *catFileWorker) checkBatch(specs []string) (map[string]int64, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if err := w.ensureLocked(); err != nil {
+	if err := w.ensureLocked(specs...); err != nil {
 		return nil, err
 	}
 	var req strings.Builder
@@ -137,7 +164,7 @@ func (w *catFileWorker) readBlob(spec string, maxBytes int64) ([]byte, error) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if err := w.ensureLocked(); err != nil {
+	if err := w.ensureLocked(spec); err != nil {
 		return nil, err
 	}
 	if _, err := io.WriteString(w.stdin, spec+"\n"); err != nil {
@@ -224,7 +251,7 @@ func (w *catFileWorker) readBlobsBatch(ctx context.Context, specs []string, maxB
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := w.ensureLocked(); err != nil {
+	if err := w.ensureLocked(specs...); err != nil {
 		return nil, err
 	}
 	out := make(map[string][]byte, len(specs))

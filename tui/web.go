@@ -32,6 +32,7 @@ func RunWeb(ctx context.Context, opts changeset.Options) error {
 		return err
 	}
 
+	remaining := 32 << 20
 	files := make([]session.FileSummary, len(entries))
 	for i, e := range entries {
 		files[i] = session.FileSummary{
@@ -42,9 +43,14 @@ func RunWeb(ctx context.Context, opts changeset.Options) error {
 			Deleted: e.Deleted,
 			Binary:  e.Binary,
 		}
-		if i < 64 && !e.Binary {
-			if raw := loadRawPatchText(ctx, opts, e); raw != "" {
+		if !e.Binary && remaining > 0 {
+			fd := git.LoadFileDiff(ctx, opts, e)
+			if e.Untracked {
+				files[i].Added = fd.Entry.Added
+			}
+			if raw := patchText(&fd, remaining); raw != "" {
 				files[i].Patch = raw
+				remaining -= len(raw)
 			}
 		}
 	}
@@ -119,26 +125,37 @@ func RunWeb(ctx context.Context, opts changeset.Options) error {
 	return d.Serve(ctx)
 }
 
-func loadRawPatchText(ctx context.Context, opts changeset.Options, e changeset.FileEntry) string {
-	fd := git.LoadFileDiff(ctx, opts, e)
-	if !fd.Loaded || fd.Binary || fd.Skipped || len(fd.Hunks) == 0 {
+func patchText(fd *changeset.FileDiff, budget int) string {
+	if budget <= 0 || !fd.Loaded || fd.Binary || fd.Skipped {
 		return ""
 	}
-	var out string
+	var b strings.Builder
 	for _, h := range fd.Hunks {
-		out += h.Header + "\n"
+		b.WriteString(h.Header)
+		b.WriteByte('\n')
 		for _, ln := range h.Lines {
+			if b.Len()+len(ln.Text)+2 > budget {
+				return ""
+			}
 			switch ln.Kind {
 			case changeset.LineAdd:
-				out += "+" + ln.Text + "\n"
+				b.WriteByte('+')
 			case changeset.LineDelete:
-				out += "-" + ln.Text + "\n"
+				b.WriteByte('-')
 			default:
-				out += " " + ln.Text + "\n"
+				b.WriteByte(' ')
+			}
+			b.WriteString(ln.Text)
+			b.WriteByte('\n')
+			if ln.NoNewline {
+				b.WriteString("\\ No newline at end of file\n")
 			}
 		}
 	}
-	return out
+	if b.Len() > budget {
+		return ""
+	}
+	return b.String()
 }
 
 func loadAgentContextNotes(path string) []changeset.Note {
@@ -176,6 +193,8 @@ func (a *App) buildSessionSnapshot(sessionID string) session.SessionInfo {
 	repo, _ = filepath.Abs(repo)
 	cwd, _ = filepath.Abs(cwd)
 
+	// Leave space for metadata and JSON escaping within the 8 MiB WebSocket limit.
+	remaining := 3 << 20
 	files := make([]session.FileSummary, len(a.slots))
 	for i := range a.slots {
 		e := a.slots[i].entry
@@ -215,28 +234,8 @@ func (a *App) buildSessionSnapshot(sessionID string) session.SessionInfo {
 					FirstChangedLine: firstLine,
 				})
 			}
-			// Populate Patch for loaded text files (up to 64 files) so `session review --include-patch`
-			// and `/review/<id>` render actual diff hunks for live TUI sessions.
-			if i < 64 && !e.Binary && a.slots[i].diff.Loaded && len(a.slots[i].diff.Hunks) > 0 {
-				var pb strings.Builder
-				for _, h := range a.slots[i].diff.Hunks {
-					pb.WriteString(h.Header)
-					pb.WriteByte('\n')
-					for _, ln := range h.Lines {
-						switch ln.Kind {
-						case changeset.LineAdd:
-							pb.WriteByte('+')
-						case changeset.LineDelete:
-							pb.WriteByte('-')
-						default:
-							pb.WriteByte(' ')
-						}
-						pb.WriteString(ln.Text)
-						pb.WriteByte('\n')
-					}
-				}
-				fs.Patch = pb.String()
-			}
+			fs.Patch = patchText(a.slots[i].diff, remaining)
+			remaining -= len(fs.Patch)
 		}
 		files[i] = fs
 	}

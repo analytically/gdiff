@@ -435,26 +435,10 @@ func (d *Daemon) dispatch(req Request) Response {
 			resp = Response{OK: false, Error: err.Error(), Code: "invalid-reload"}
 			break
 		}
-		selFile := ""
-		if len(ls.info.Files) > 0 {
-			selFile = ls.info.Files[0].Path
-		}
-		for i, a := range req.ReloadArgs {
-			if a == "--files" && i+2 < len(req.ReloadArgs) {
-				selFile = filepath.Base(req.ReloadArgs[i+2])
-				break
-			}
-		}
 		forward = true
-		resp = Response{OK: true, Data: map[string]any{
-			"result": map[string]any{
-				"sessionId":         ls.info.SessionID,
-				"inputKind":         inputKind,
-				"fileCount":         maxVal(len(ls.info.Files), 1),
-				"selectedFilePath":  selFile,
-				"selectedHunkIndex": 0,
-			},
-		}}
+		resp = Response{OK: true, Data: map[string]any{"result": map[string]any{
+			"sessionId": ls.info.SessionID, "inputKind": inputKind, "pending": true,
+		}}}
 
 	case "comment-add":
 		if req.Summary == "" {
@@ -907,20 +891,7 @@ func (d *Daemon) applyIncomingSessionState(cp SessionInfo, conn *websocket.Conn)
 		if cp.CurrentLine == 0 && cp.CurrentFile != "" && cp.CurrentFile == existing.info.CurrentFile {
 			cp.CurrentLine = existing.info.CurrentLine
 		}
-		// Preserve preloaded patches for files not re-transmitted in lightweight state updates.
-		if len(existing.info.Files) > 0 && len(cp.Files) > 0 {
-			patchByPath := make(map[string]string, len(existing.info.Files))
-			for _, ef := range existing.info.Files {
-				if ef.Patch != "" {
-					patchByPath[ef.Path] = ef.Patch
-				}
-			}
-			for i := range cp.Files {
-				if cp.Files[i].Patch == "" {
-					cp.Files[i].Patch = patchByPath[cp.Files[i].Path]
-				}
-			}
-		}
+		// State messages are complete snapshots. A missing patch is no longer available.
 		cp.ConnectedAt = existing.info.ConnectedAt
 		cp.LastSeenAt = now
 		existing.info = &cp

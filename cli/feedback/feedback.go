@@ -172,7 +172,7 @@ func Run(opts Options, cfg config.Config, stdin io.Reader, stdout, stderr io.Wri
 			promptOut = stderr
 		}
 		printDisclosure(promptOut, payload)
-		_, _ = fmt.Fprint(promptOut, "Send this feedback? [y/N]: ")
+		_, _ = fmt.Fprint(promptOut, "Continue without sending? [y/N]: ")
 		line, _ := bufio.NewReader(confirmReader).ReadString('\n')
 		ans := strings.ToLower(strings.TrimSpace(line))
 		if ans != "y" && ans != "yes" {
@@ -199,11 +199,11 @@ func Run(opts Options, cfg config.Config, stdin io.Reader, stdout, stderr io.Wri
 }
 
 func printDisclosure(w io.Writer, p Payload) {
-	fmt.Fprintln(w, "Destination: https://github.com/analytically/gdiff/issues (gdiff feedback)")
+	fmt.Fprintln(w, "Feedback preview only. This build has no feedback endpoint.\nDestination: https://github.com/analytically/gdiff/issues (manual submission)")
 	_, _ = fmt.Fprintf(w, "Message:     %s\n", p.Message)
 	if p.Email != "" {
 		_, _ = fmt.Fprintf(w, "Reply email: %s\n", p.Email)
 	}
-	_, _ = fmt.Fprintf(w, "Also sent:   gdiff version (%s), OS (%s), surface (%s), and a random ID to avoid duplicate retries.\n",
+	_, _ = fmt.Fprintf(w, "Included:    gdiff version (%s), OS (%s), surface (%s), and a random ID to avoid duplicate retries.\n",
 		p.Version, p.Tags["os"], p.Tags["surface"])
 }

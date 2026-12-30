@@ -50,6 +50,7 @@ type FileEntry struct {
 	Vendored               bool   // Linguist vendored / third-party path
 	GeneratedExplicitFalse bool   // .gitattributes explicitly set linguist-generated=false
 	LanguageOverride       string // optional .gitattributes linguist-language=<Name>
+	RawIdentity            string // raw Git modes and object IDs, used to invalidate changed slots
 	PatchOffset            int
 	PatchLength            int
 }
@@ -75,6 +76,7 @@ type DiffLine struct {
 	OldNum        int
 	NewNum        int
 	Text          string
+	NoNewline     bool   // no line terminator on this side of the hunk
 	ASTSpans      []Span // optional AST token change spans from structural diff backends (e.g. difft)
 	ASTSuppressed bool   // true when an AST backend intentionally suppressed noisy full-line spans
 }
@@ -82,6 +84,7 @@ type DiffLine struct {
 // SplitRow pairs old and new lines for side-by-side rendering.
 type SplitRow struct {
 	HasOld           bool
+	OldNoNewline     bool
 	OldKind          LineKind
 	OldNum           int
 	OldText          string
@@ -89,6 +92,7 @@ type SplitRow struct {
 	OldASTSuppressed bool
 
 	HasNew           bool
+	NewNoNewline     bool
 	NewKind          LineKind
 	NewNum           int
 	NewText          string

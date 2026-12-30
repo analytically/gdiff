@@ -91,8 +91,8 @@ func BuildGoStructuralDiffWithOptions(entry changeset.FileEntry, oldSrc, newSrc 
 	if len(bytes.TrimSpace(oldSrc)) == 0 || len(bytes.TrimSpace(newSrc)) == 0 {
 		return changeset.FileDiff{}, false
 	}
-	oldDecls, oldImports, oldImpLines, oldFree, okOld := parseRichGoDecls(entry.Path, oldSrc)
-	newDecls, newImports, newImpLines, newFree, okNew := parseRichGoDecls(entry.Path, newSrc)
+	oldDecls, oldImports, oldImpLines, oldFree, okOld := parseRichGoDecls(entry.Path, oldSrc, opts.IgnoreComments)
+	newDecls, newImports, newImpLines, newFree, okNew := parseRichGoDecls(entry.Path, newSrc, opts.IgnoreComments)
 	if !okOld || !okNew {
 		return changeset.FileDiff{}, false
 	}
@@ -100,19 +100,16 @@ func BuildGoStructuralDiffWithOptions(entry changeset.FileEntry, oldSrc, newSrc 
 	var hunks []changeset.Hunk
 	var addedCnt, deletedCnt int
 
-	// Compare unclaimed file-level / section / build-tag comments unless comments are ignored.
-	if !opts.IgnoreComments {
-		for _, chk := range diffFreeGoComments(oldFree, newFree) {
-			for _, ln := range chk.Lines {
-				switch ln.Kind {
-				case changeset.LineAdd:
-					addedCnt++
-				case changeset.LineDelete:
-					deletedCnt++
-				}
+	for _, chk := range diffFreeGoComments(oldFree, newFree) {
+		for _, ln := range chk.Lines {
+			switch ln.Kind {
+			case changeset.LineAdd:
+				addedCnt++
+			case changeset.LineDelete:
+				deletedCnt++
 			}
-			hunks = append(hunks, chk)
 		}
+		hunks = append(hunks, chk)
 	}
 
 	// Compare imports as a canonical sorted set (reordering/regrouping produces zero noise),
@@ -141,7 +138,7 @@ func BuildGoStructuralDiffWithOptions(entry changeset.FileEntry, oldSrc, newSrc 
 		if od.sigHash != nd.sigHash {
 			odCopy, ndCopy := od, nd
 			items = append(items, pairKind{kind: SymbolSignature, oldD: &odCopy, newD: &ndCopy, order: nd.startLine})
-		} else if od.bodyHash != nd.bodyHash || (!opts.IgnoreComments && od.commentHash != nd.commentHash) {
+		} else if od.bodyHash != nd.bodyHash || od.commentHash != nd.commentHash {
 			odCopy, ndCopy := od, nd
 			items = append(items, pairKind{kind: SymbolModified, oldD: &odCopy, newD: &ndCopy, order: nd.startLine})
 		}
@@ -254,7 +251,13 @@ func itemLabel(oldD, newD *richGoDecl) string {
 	return ""
 }
 
-func parseRichGoDecls(path string, src []byte) (map[string]richGoDecl, []string, map[string]int, []numberedGoLine, bool) {
+// Keep build constraints and compiler directives in the source comparison.
+func isGoDirective(text string) bool {
+	text = strings.TrimSpace(text)
+	return strings.HasPrefix(text, "//go:") || strings.HasPrefix(text, "// +build ")
+}
+
+func parseRichGoDecls(path string, src []byte, ignoreComments bool) (map[string]richGoDecl, []string, map[string]int, []numberedGoLine, bool) {
 	if len(bytes.TrimSpace(src)) == 0 {
 		return map[string]richGoDecl{}, nil, nil, nil, true
 	}
@@ -307,7 +310,9 @@ func parseRichGoDecls(path string, src []byte) (map[string]richGoDecl, []string,
 					spanEnd = cge
 				}
 				for _, c := range cg.List {
-					commentParts = append(commentParts, strings.TrimSpace(c.Text))
+					if !ignoreComments || isGoDirective(c.Text) {
+						commentParts = append(commentParts, strings.TrimSpace(c.Text))
+					}
 				}
 			}
 		}
@@ -421,6 +426,23 @@ func parseRichGoDecls(path string, src []byte) (map[string]richGoDecl, []string,
 				continue
 			}
 
+			// A grouped const inherits expressions and iota from its ordered block.
+			// Comparing each name independently would hide value-changing moves.
+			if d.Tok == gotoken.CONST && len(d.Specs) > 1 {
+				if vs, ok := cd.Specs[0].(*ast.ValueSpec); ok && len(vs.Names) > 0 {
+					var sb bytes.Buffer
+					_ = printCfg.Fprint(&sb, fsetCode, cd)
+					name := vs.Names[0].Name
+					key := "const-group:" + name
+					if name == "_" {
+						blankOrd++
+						key += strconv.Itoa(blankOrd)
+					}
+					start, end, hash, raw := claimSpan(d.Doc, nil, fset.Position(d.Pos()).Line, fset.Position(d.End()).Line)
+					decls[key] = richGoDecl{key: key, decl: "const", name: name, bodyHash: hashString(sb.String()), commentHash: hash, startLine: start, endLine: end, rawLines: raw}
+					continue
+				}
+			}
 			singleDecl := !d.Lparen.IsValid() || len(d.Specs) == 1
 			for si, spec := range d.Specs {
 				switch s := spec.(type) {
@@ -523,6 +545,9 @@ func parseRichGoDecls(path string, src []byte) (map[string]richGoDecl, []string,
 			}
 			seenFreeLine[ln] = true
 			txt := srcLines[ln-1]
+			if ignoreComments && !isGoDirective(txt) {
+				continue
+			}
 			freeComments = append(freeComments, numberedGoLine{
 				num:  ln,
 				text: txt,
@@ -718,6 +743,11 @@ func extractNumberedGoLines(rawLines []string, startLine int, ignoreComments boo
 			}
 			if ch == '/' && i+1 < len(s) {
 				if s[i+1] == '/' {
+					if !hasCode && isGoDirective(s[i:]) {
+						hasCode = true
+						b.WriteString(s[i:])
+						break
+					}
 					hasComment = true
 					break
 				}

@@ -543,3 +543,14 @@ func TestDetectMovedBlocksIgnoreComments(t *testing.T) {
 		t.Fatalf("expected only real code moved block when ignoreComments=true, got %+v", codeOnlyMoved)
 	}
 }
+
+func TestGoDirectivesSurviveCommentFilter(t *testing.T) {
+	entry := changeset.FileEntry{Path: "f.go", Status: changeset.StatusModified}
+	source := func(v string) []byte {
+		return []byte("//go:build " + v + "\n\n// Package p " + v + " doc.\npackage p\nimport _ \"embed\"\n// Docs " + v + "\n//go:embed " + v + ".txt\nvar x string\n// More " + v + "\nfunc F(){}\n")
+	}
+	fd, ok := BuildGoStructuralDiffWithOptions(entry, source("one"), source("two"), StructuralOptions{IgnoreComments: true})
+	if !ok || fd.Entry.Added != 2 || fd.Entry.Deleted != 2 {
+		t.Fatalf("expected just the two directive edits, got +%d -%d", fd.Entry.Added, fd.Entry.Deleted)
+	}
+}

@@ -98,13 +98,11 @@ func DiscoverWithConfig(ctx context.Context, repoDir string, cfg Config) []Sessi
 	discovered = append(discovered, discoverPi(cfg.HomeDir, cfg.MaxPerSource)...)
 	discovered = append(discovered, discoverAGY(ctx, cfg.HomeDir, cfg.MaxPerSource)...)
 
+	repoRoot := sessionRepoRoot(cleanRepo)
 	for i := range discovered {
 		if cleanRepo != "" && discovered[i].CWD != "" {
 			d := filepath.Clean(discovered[i].CWD)
-			if d == cleanRepo || strings.HasPrefix(d, cleanRepo+string(filepath.Separator)) ||
-				(strings.HasPrefix(cleanRepo, d+string(filepath.Separator)) && hasVCSMarkerDir(d)) {
-				discovered[i].SameRepo = true
-			}
+			discovered[i].SameRepo = d == cleanRepo || (repoRoot != "" && sessionRepoRoot(d) == repoRoot)
 		}
 	}
 
@@ -579,13 +577,20 @@ func SendCapturing(ctx context.Context, target Session, payload string, opts Sen
 
 // Send dispatches payload to target via its documented CLI command.
 func Send(ctx context.Context, target Session, payload string) (string, error) {
+	msg, _, err := StartSend(ctx, target, payload)
+	return msg, err
+}
+
+// StartSend returns a completion channel for background launchers. A nil
+// channel means that the provider already acknowledged the queue request.
+func StartSend(ctx context.Context, target Session, payload string) (string, <-chan error, error) {
 	argv, wait, err := BuildSendCommand(target, payload)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	bin, err := exec.LookPath(argv[0])
 	if err != nil {
-		return "", fmt.Errorf("%s not found on PATH", argv[0])
+		return "", nil, fmt.Errorf("%s not found on PATH", argv[0])
 	}
 	if wait {
 		cCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -600,11 +605,11 @@ func Send(ctx context.Context, target Session, payload string) (string, error) {
 		if err := cmd.Run(); err != nil {
 			msg := strings.TrimSpace(out.String())
 			if msg != "" {
-				return "", fmt.Errorf("%s: %s", argv[0], msg)
+				return "", nil, fmt.Errorf("%s: %s", argv[0], msg)
 			}
-			return "", fmt.Errorf("%s: %w", argv[0], err)
+			return "", nil, fmt.Errorf("%s: %w", argv[0], err)
 		}
-		return fmt.Sprintf("queued to %s (%s)", target.Provider, shortID(target.ID)), nil
+		return fmt.Sprintf("queued to %s (%s)", target.Provider, shortID(target.ID)), nil, nil
 	}
 	cmd := exec.Command(bin, argv[1:]...)
 	if isExistingDir(target.CWD) {
@@ -614,10 +619,11 @@ func Send(ctx context.Context, target Session, payload string) (string, error) {
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	if err := cmd.Start(); err != nil {
-		return "", fmt.Errorf("%s: %w", argv[0], err)
+		return "", nil, fmt.Errorf("%s: %w", argv[0], err)
 	}
-	go func() { _ = cmd.Wait() }()
-	return fmt.Sprintf("sent to %s (%s)", target.Provider, shortID(target.ID)), nil
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	return fmt.Sprintf("started %s (%s)", target.Provider, shortID(target.ID)), done, nil
 }
 
 func isExistingDir(p string) bool {
@@ -626,6 +632,27 @@ func isExistingDir(p string) bool {
 	}
 	info, err := os.Stat(p)
 	return err == nil && info.IsDir()
+}
+
+// A parent and its submodule can share a path prefix but have separate sessions.
+func sessionRepoRoot(dir string) string {
+	if !filepath.IsAbs(dir) {
+		return ""
+	}
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return ""
+	}
+	for {
+		if hasVCSMarkerDir(dir) {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
 }
 
 func hasVCSMarkerDir(dir string) bool {

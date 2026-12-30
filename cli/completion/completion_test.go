@@ -14,6 +14,9 @@ func TestRenderCompletions(t *testing.T) {
 	if err != nil || !strings.Contains(zsh, "#compdef gdiff") {
 		t.Fatalf("zsh failed: %v", err)
 	}
+	if strings.Contains(bash, "--extension ") || !strings.Contains(bash, "--commits") || !strings.Contains(zsh, "--commits") || !strings.Contains(zsh, "smart") {
+		t.Error("wrong runtime options in completion")
+	}
 	if _, err := Render("fish"); err == nil {
 		t.Fatal("expected unsupported shell error")
 	}

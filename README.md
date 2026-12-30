@@ -92,7 +92,7 @@ Note on `difftastic`: release archives and Linux packages already bundle [diffta
 ## Quick Start
 
 ```bash
-# Review working-tree changes (or browse recent commits when the tree is clean)
+# Review working-tree changes, or use --commits to browse history
 gdiff diff
 gdiff --commits
 
@@ -117,7 +117,7 @@ gdiff structural HEAD --json
 # Build an agent review pack or hand off directly to an active agent session
 gdiff review-pack HEAD --record
 gdiff send --list
-gdiff send --to agy --commit HEAD "Check failover timeout edge cases"
+gdiff send --to agy --session "$SESSION_ID" --commit HEAD "Check failover timeout edge cases"
 
 # Track rebase-safe review rounds across branches and mark a commit approved
 gdiff reviews
@@ -139,7 +139,7 @@ git -c core.pager="gdiff pager" log -p -n 3
 | Split / Unified / Smart layout | ✓ | ✓ | Side-by-side / Unified | Side-by-side / Inline | Unified | Unified | Split / Unified |
 | Full-commit, historical tree & history search | ✓ (`/` + macOS `Cmd+F`) | Basic | Pager `less` | — | Basic | Basic | ✓ |
 | Generated / vendored auto-collapse | ✓ (`.gitattributes` + `V`) | — | — | — | — | — | ✓ |
-| Native highlighters | 27 zero-regex + Chroma v3 | Shiki | syntect (bat) | tree-sitter | Chroma | Basic | Linguist / tree-sitter |
+| Native highlighters | 28 zero-regex + Chroma v3 | Shiki | syntect (bat) | tree-sitter | Chroma | Basic | Linguist / tree-sitter |
 | Inline word-diff emphasis | ✓ (+ AST spans) | ✓ | ✓ | ✓ (AST) | Basic | — | ✓ |
 | Built-in AST diff (zero external tools) | Go + JSON | — | — | ✓ (30+ langs) | — | — | — |
 | C/C++/OpenCL/CUDA/Rust/Py/JS AST | ✓ (bundled `difft`, `--ignore-comments`) | — | — | ✓ | — | — | — |
@@ -157,7 +157,7 @@ git -c core.pager="gdiff pager" log -p -n 3
 - Use **`delta`** or **`difft`** when you want a fast stateless pager for `git log -p`.
 - Use **`lazygit`** for full interactive staging, rebasing, and branch management.
 - Use **`Hunk`** when you want its Shiki/React web UI and JS/TS extension runtime.
-- Use **`gdiff`** when you want a fast single binary with instant lazy diffing, full-commit `/` and macOS `Cmd+F` search, generated/vendored noise collapsing, 27 zero-regex SOTA syntax highlighters, AST-aware review, coverage + blame overlays, 66 themes with live Omarchy sync, a commits timeline, and live agent review workflows.
+- Use **`gdiff`** when you want a fast single binary with instant lazy diffing, full-commit `/` and macOS `Cmd+F` search, generated/vendored noise collapsing, 28 zero-regex SOTA syntax highlighters, AST-aware review, coverage + blame overlays, 66 themes with live Omarchy sync, a commits timeline, and live agent review workflows.
 
 ## Keybindings
 
@@ -215,7 +215,7 @@ git -c core.pager="gdiff pager" log -p -n 3
 | `gdiff extension <install\|list\|update\|remove>` | Manage extension packages |
 | `gdiff completion <bash\|zsh>` | Generate shell completion scripts |
 | `gdiff resume <session-id>` | Reopen a saved review session |
-| `gdiff update [version]` / `gdiff feedback` | Update or send feedback |
+| `gdiff update [version]` / `gdiff feedback` | Check releases, upgrade with Homebrew, or preview feedback with `--dry-run` |
 
 Run `gdiff --help` or `gdiff <command> --help` for full flags.
 
@@ -248,7 +248,7 @@ Seven top-level packages grouped by domain:
 
 - `cmd/gdiff/` — CLI entrypoint, help, and subprocess contract tests (`cli_test.go`)
 - `core/` — `changeset`, `config`, `diag`, `linguist`, `theme`, `version`
-- `diff/` — unified parser, word diff, AST/difft backend, plus `coverage`, `highlight` (27 zero-regex lexers + Chroma v3), `proofs`, `search`
+- `diff/` — unified parser, word diff, AST/difft backend, plus `coverage`, `highlight` (28 zero-regex lexers + Chroma v3), `proofs`, `search`
 - `vcs/` — status/log across Git/JJ/Sapling, plus `git` (incl. `cat-file --batch` & `diff-pairs`), `gh`, `watch`, `reviewlog`
 - `agent/` — `acp`, `agents`, `session`, `skills`, `stml`
 - `tui/` — interactive terminal UI, macOS Find Pasteboard bridge, plus `pager`
@@ -263,7 +263,7 @@ go test -race -count=1 ./...
 
 ## Known Limitations
 
-- **No JS/TS extension runtime:** extension CLI flags and `gdiff extension install|list|update|remove` work, but Go does not execute dynamic JavaScript/TypeScript plugins.
+- **No JS/TS extension runtime:** `gdiff extension install|list|update|remove` work, but Go does not execute dynamic JavaScript/TypeScript plugins.
 - **Optional external tools:** prebuilt releases bundle `gdiff-difft`; source builds look up `difft` on `PATH` for non-Go/JSON AST diffs, and `rg`, `jj`, and `sl` are used when installed.
 - **Daemon auth:** uses owner-private `0600` bearer tokens rather than Ed25519 signed grants.
 - **Web view:** `--web` serves a lightweight embedded review page rather than Hunk's React/`@pierre/diffs` web app.

@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -51,7 +52,10 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 	}
 	screen.EnableMouse()
 	defer screen.Fini()
+	return runOpenWithScreen(ctx, rootDir, initialFile, opts, screen)
+}
 
+func runOpenWithScreen(ctx context.Context, rootDir, initialFile string, opts changeset.Options, screen tcell.Screen) error {
 	th := theme.Resolve(opts.Theme)
 	hl := newThemeHighlighter(th, opts)
 
@@ -71,11 +75,27 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 	var curHLPath string
 	var lines []string
 	var loadMsg string
-	loadFile := func(p string) {
+	var visual []openRow
+	var visualWidth int
+	loadFile := func(p string, explicit bool) {
+		visual = nil
+		visualWidth = 0
 		curPath = p
 		curHLPath = p
 		loadMsg = ""
-		st, err := os.Stat(p)
+		var root *os.Root
+		var st os.FileInfo
+		var err error
+		name := filepath.Base(p)
+		if explicit {
+			st, err = os.Stat(p)
+		} else {
+			root, err = os.OpenRoot(rootDir)
+			if err == nil {
+				defer func() { _ = root.Close() }()
+				st, err = root.Stat(name)
+			}
+		}
 		if err != nil {
 			lines = nil
 			loadMsg = err.Error()
@@ -84,6 +104,11 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 		if st.IsDir() {
 			lines = nil
 			loadMsg = "(directory — press Enter to open)"
+			return
+		}
+		if !st.Mode().IsRegular() {
+			lines = nil
+			loadMsg = "not a regular file"
 			return
 		}
 		if linguist.IsBinaryPath(p) {
@@ -100,7 +125,24 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 			loadMsg = fmt.Sprintf("skipped: file exceeds 1 MiB (%d KiB)", st.Size()/1024)
 			return
 		}
-		raw, err := os.ReadFile(p)
+		var f *os.File
+		if explicit {
+			f, err = os.Open(p)
+		} else {
+			f, err = root.Open(name)
+		}
+		if err != nil {
+			lines = nil
+			loadMsg = err.Error()
+			return
+		}
+		raw, err := io.ReadAll(io.LimitReader(f, maxOpenFileBytes+1))
+		_ = f.Close()
+		if len(raw) > maxOpenFileBytes {
+			lines = nil
+			loadMsg = "skipped: file exceeds 1 MiB"
+			return
+		}
 		if err != nil {
 			lines = nil
 			loadMsg = err.Error()
@@ -116,9 +158,9 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 	}
 
 	if initialFile != "" {
-		loadFile(initialFile)
+		loadFile(initialFile, true)
 	} else if len(entries) > 0 && !entries[0].isDir {
-		loadFile(entries[0].abs)
+		loadFile(entries[0].abs, false)
 	}
 
 	showSidebar := opts.ShowSidebar
@@ -130,6 +172,7 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 		tabW = 4
 	}
 	scrollY, scrollX, sideScroll := 0, 0, 0
+	rowCount := len(lines)
 	lastMaxScrollX := 0
 	lastSideW := 0
 	var openWheelAxis uint8
@@ -244,14 +287,25 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 		if loadMsg != "" {
 			drawText(screen, contentX+2, bodyY+1, w-1, loadMsg, bg.Foreground(th.Muted))
 		} else {
-			if scrollY > len(lines)-1 {
-				scrollY = max(0, len(lines)-1)
-			}
 			gutterW := 0
 			if lineNumbers {
 				gutterW = max(5, uintWidth(len(lines))) + 2
 			}
 			codeW := contentW - gutterW
+			rowCount = len(lines)
+			if wrap {
+				if visualWidth != codeW || visual == nil {
+					visualWidth = codeW
+					visual = visual[:0]
+					for i, line := range lines {
+						for _, part := range wrapLineOffsets(line, codeW, tabW) {
+							visual = append(visual, openRow{i, part})
+						}
+					}
+				}
+				rowCount = len(visual)
+			}
+			scrollY = min(scrollY, max(0, rowCount-1))
 			visMax := 0
 			if !wrap && codeW > 0 {
 				for r := 0; r < bodyH && scrollY+r < len(lines); r++ {
@@ -276,30 +330,37 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 			if hlPath == "" {
 				hlPath = curPath
 			}
+			first := scrollY
+			if wrap && first < len(visual) {
+				first = visual[first].line
+			}
 			lexState := highlight.StateNormal
-			for li := 0; li < scrollY && li < len(lines); li++ {
+			for li := 0; li < first && li < len(lines); li++ {
 				lexState = hl.NextLexState(hlPath, lines[li], lexState)
 			}
-			for r := 0; r < bodyH; r++ {
-				li := scrollY + r
-				if li >= len(lines) {
-					break
-				}
-				ry := bodyY + r
-				cx := contentX
-				if lineNumbers {
-					cx = drawText(screen, cx, ry, w, fmt.Sprintf("%5d  ", li+1), bg.Foreground(th.LineNumFG))
-				}
-				txt := expandTabs(lines[li], tabW)
-				var spans []highlight.Span
-				spans, lexState = hl.LineState(hlPath, lines[li], lexState)
-				if wrap && contentW > 12 {
-					drawText(screen, cx, ry, w, txt, bg)
+			last := -1
+			var spans []highlight.Span
+			for r := 0; r < bodyH && scrollY+r < rowCount; r++ {
+				li, start, end := scrollY+r, 0, 0
+				if wrap {
+					v := visual[li]
+					li, start, end = v.line, v.Start, v.End
 				} else {
-					if scrollX < len(txt) {
-						drawHighlightedPlain(screen, cx, ry, w-cx, lines[li], scrollX, tabW, bg, spans)
-					}
+					end = len(lines[li])
 				}
+				if last != li {
+					spans, lexState = hl.LineState(hlPath, lines[li], lexState)
+					last = li
+				}
+				ry, cx := bodyY+r, contentX
+				if lineNumbers {
+					label := "↳"
+					if start == 0 {
+						label = itoa(li + 1)
+					}
+					cx = drawText(screen, cx, ry, w, fmt.Sprintf("%*s  ", gutterW-2, label), bg.Foreground(th.LineNumFG))
+				}
+				drawHighlightedRange(screen, cx, ry, w-cx, lines[li][start:end], start, scrollX, tabW, bg, spans)
 			}
 		}
 
@@ -363,7 +424,7 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 						cursor = min(len(entries)-1, cursor+1)
 					}
 				} else if allowOpenAxis(wheelAxisVertical, true) {
-					scrollY = min(max(0, len(lines)-1), scrollY+vStep)
+					scrollY = min(max(0, rowCount-1), scrollY+vStep)
 				}
 			case btns&tcell.WheelLeft != 0:
 				if !inSide && allowOpenAxis(wheelAxisHorizontal, !wrap && scrollX > 0) {
@@ -432,7 +493,7 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 				if focusSidebar {
 					cursor = max(0, len(entries)-1)
 				} else {
-					scrollY = max(0, len(lines)-1)
+					scrollY = max(0, rowCount-1)
 				}
 			case tcell.KeyEnter:
 				if cursor >= 0 && cursor < len(entries) {
@@ -441,7 +502,7 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 						entries = scanDir(rootDir, 256)
 						cursor, sideScroll = 0, 0
 					} else {
-						loadFile(entries[cursor].abs)
+						loadFile(entries[cursor].abs, false)
 						scrollY, scrollX = 0, 0
 						focusSidebar = false
 					}
@@ -491,7 +552,7 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 					if focusSidebar {
 						cursor = max(0, len(entries)-1)
 					} else {
-						scrollY = max(0, len(lines)-1)
+						scrollY = max(0, rowCount-1)
 					}
 				case 'd':
 					scrollY += 15
@@ -509,6 +570,11 @@ func RunOpen(ctx context.Context, path string, opts changeset.Options) error {
 		}
 		render()
 	}
+}
+
+type openRow struct {
+	line int
+	changeset.Span
 }
 
 type dirEntry struct {
@@ -546,6 +612,9 @@ func scanDir(dir string, limit int) []dirEntry {
 }
 
 func drawHighlightedPlain(screen tcell.Screen, x, y, maxW int, text string, skipCols, tabW int, base tcell.Style, syn []highlight.Span) {
+	drawHighlightedRange(screen, x, y, maxW, text, 0, skipCols, tabW, base, syn)
+}
+func drawHighlightedRange(screen tcell.Screen, x, y, maxW int, text string, start, skipCols, tabW int, base tcell.Style, syn []highlight.Span) {
 	col := 0
 	si := 0
 	for i := 0; i < len(text); {
@@ -553,11 +622,11 @@ func drawHighlightedPlain(screen tcell.Screen, x, y, maxW int, text string, skip
 		if r == utf8.RuneError && size == 1 {
 			r = ' '
 		}
-		for si < len(syn) && syn[si].End <= i {
+		for si < len(syn) && syn[si].End <= start+i {
 			si++
 		}
 		st := base
-		if si < len(syn) && syn[si].Start <= i && i < syn[si].End {
+		if si < len(syn) && syn[si].Start <= start+i && start+i < syn[si].End {
 			st = st.Foreground(syn[si].FG)
 			if syn[si].Bold {
 				st = st.Bold(true)

@@ -3,7 +3,6 @@ package search
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -179,38 +178,7 @@ func runRipgrep(ctx context.Context, repoDir, query string, scope Scope, modifie
 
 	cmd := exec.CommandContext(ctx, "rg", args...)
 	cmd.Dir = repoDir
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
-	err := cmd.Run()
-	// rg exits 1 when there are zero matches (not an error).
-	if err != nil && stdout.Len() == 0 {
-		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 {
-			return nil, nil
-		}
-		return nil, err
-	}
-
-	filterMod := scope == ScopeModified && len(modifiedPaths) > 250
-	var out []Match
-	sc := bufio.NewScanner(&stdout)
-	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for sc.Scan() {
-		line := sc.Text()
-		m, ok := parseRGLine(line)
-		if !ok {
-			continue
-		}
-		m.File = strings.TrimPrefix(filepath.ToSlash(m.File), "./")
-		m.Modified = modSet[m.File]
-		if filterMod && !m.Modified {
-			continue
-		}
-		out = append(out, m)
-		if len(out) >= maxResults {
-			break
-		}
-	}
-	return out, nil
+	return collectMatches(cmd, "", modSet, scope == ScopeModified && len(modifiedPaths) > 250, maxResults)
 }
 
 func runGitGrepRef(ctx context.Context, repoDir, gitRef, query string, modSet map[string]bool, maxResults int) ([]Match, error) {
@@ -227,33 +195,49 @@ func runGitGrepRef(ctx context.Context, repoDir, gitRef, query string, modSet ma
 	if !hasUpperRune(query) {
 		args = append(args, "-i")
 	}
-	args = append(args, "-e", query, gitRef)
+	args = append(args, "-e", query, gitRef, "--")
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = repoDir
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
-	err := cmd.Run()
-	if err != nil && stdout.Len() == 0 {
-		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 {
-			return nil, nil
-		}
+	return collectMatches(cmd, gitRef+":", modSet, false, maxResults)
+}
+
+// Stop the producer as soon as the requested result window is complete.
+func collectMatches(cmd *exec.Cmd, prefix string, modSet map[string]bool, filterMod bool, limit int) ([]Match, error) {
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
 		return nil, err
 	}
-	prefix := gitRef + ":"
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
 	var out []Match
-	sc := bufio.NewScanner(&stdout)
+	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for sc.Scan() {
-		line := strings.TrimPrefix(sc.Text(), prefix)
-		m, ok := parseRGLine(line)
+		m, ok := parseRGLine(strings.TrimPrefix(sc.Text(), prefix))
 		if !ok {
 			continue
 		}
 		m.File = strings.TrimPrefix(filepath.ToSlash(m.File), "./")
 		m.Modified = modSet[m.File]
+		if filterMod && !m.Modified {
+			continue
+		}
 		out = append(out, m)
-		if len(out) >= maxResults {
+		if len(out) >= limit {
 			break
+		}
+	}
+	if sc.Err() != nil || len(out) >= limit {
+		_ = cmd.Process.Kill()
+	}
+	err = cmd.Wait()
+	if sc.Err() != nil {
+		return out, sc.Err()
+	}
+	if err != nil && len(out) == 0 {
+		if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 1 {
+			return nil, err
 		}
 	}
 	return out, nil
@@ -307,34 +291,69 @@ func indexSmartCaseBytes(text, query string, caseSensitive bool) int {
 	if caseSensitive {
 		return strings.Index(text, query)
 	}
-	qRunes := []rune(query)
-	if len(qRunes) == 0 {
-		return 0
-	}
-	for byteIdx := 0; byteIdx < len(text); {
-		r, sz := utf8.DecodeRuneInString(text[byteIdx:])
-		if runesFoldMatchAt(text[byteIdx:], qRunes) {
-			return byteIdx
-		}
-		_ = r
-		byteIdx += sz
-	}
-	return -1
+	return newFoldedPattern(query).index(text)
 }
 
-func runesFoldMatchAt(s string, q []rune) bool {
-	pos := 0
-	for _, qr := range q {
-		if pos >= len(s) {
-			return false
+// Use the smallest rune in the SimpleFold cycle so matching agrees with EqualFold.
+func foldRune(r rune) rune {
+	if r < utf8.RuneSelf {
+		if r >= 'a' && r <= 'z' {
+			return r - ('a' - 'A')
 		}
-		sr, sz := utf8.DecodeRuneInString(s[pos:])
-		if sr != qr && !strings.EqualFold(string(sr), string(qr)) {
-			return false
-		}
-		pos += sz
+		return r
 	}
-	return true
+	best := r
+	for x := unicode.SimpleFold(r); x != r; x = unicode.SimpleFold(x) {
+		best = min(best, x)
+	}
+	return best
+}
+
+type foldedPattern struct {
+	q      []rune
+	prefix []int
+}
+
+func newFoldedPattern(query string) foldedPattern {
+	q := []rune(query)
+	p := foldedPattern{q: q, prefix: make([]int, len(q))}
+	for i, r := range q {
+		q[i] = foldRune(r)
+		if i > 0 {
+			p.prefix[i] = p.advance(p.prefix[i-1], q[i])
+		}
+	}
+	return p
+}
+
+// Knuth-Morris-Pratt avoids rescanning long common prefixes on each mismatch.
+func (p foldedPattern) advance(k int, r rune) int {
+	for k > 0 && p.q[k] != r {
+		k = p.prefix[k-1]
+	}
+	if p.q[k] == r {
+		k++
+	}
+	return k
+}
+
+func (p foldedPattern) index(text string) int {
+	if len(p.q) == 0 {
+		return 0
+	}
+	k := 0
+	for i, r := range text {
+		k = p.advance(k, foldRune(r))
+		if k == len(p.q) {
+			// Recover the original byte offset, including folds that change UTF-8 length.
+			for j := 1; j < k; j++ {
+				_, n := utf8.DecodeLastRuneInString(text[:i])
+				i -= n
+			}
+			return i
+		}
+	}
+	return -1
 }
 
 func searchInMemory(query string, modSet map[string]bool, diffs []changeset.FileDiff, maxResults int) []Match {
@@ -346,6 +365,10 @@ func searchInMemoryFiltered(query string, modSet map[string]bool, diffs []change
 }
 
 func searchInMemoryWithCase(query string, modSet map[string]bool, diffs []changeset.FileDiff, maxResults int, deletedOnly, caseSensitive bool) []Match {
+	var pattern foldedPattern
+	if !caseSensitive {
+		pattern = newFoldedPattern(query)
+	}
 	var out []Match
 	for _, f := range diffs {
 		if f.Binary || f.Skipped {
@@ -357,7 +380,13 @@ func searchInMemoryWithCase(query string, modSet map[string]bool, diffs []change
 				if deletedOnly && !fDeleted && ln.Kind != changeset.LineDelete {
 					continue
 				}
-				if idx := indexSmartCaseBytes(ln.Text, query, caseSensitive); idx >= 0 {
+				var idx int
+				if caseSensitive {
+					idx = strings.Index(ln.Text, query)
+				} else {
+					idx = pattern.index(ln.Text)
+				}
+				if idx >= 0 {
 					oldSide := ln.Kind == changeset.LineDelete
 					lineNum := ln.NewNum
 					if oldSide {

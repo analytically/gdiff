@@ -66,6 +66,10 @@ type indexRefreshedEvent struct {
 	when      time.Time
 	gen       uint64
 	fromWatch bool
+	seq       uint64
+	next      *changeset.Options
+	meta      *git.CommitMeta
+	showRef   string
 	entries   []changeset.FileEntry
 	err       error
 }
@@ -96,6 +100,8 @@ type App struct {
 	totalAdded   int
 	totalDeleted int
 	generation   uint64
+	refreshSeq   uint64
+	showRef      string // symbolic target for manual reloads of an otherwise pinned review
 
 	scrollY             int
 	scrollX             int
@@ -490,7 +496,7 @@ func New(opts changeset.Options) *App {
 		theme:              th,
 		hl:                 hl,
 		termCaps:           detectTermCaps(),
-		showSidebar:        opts.ShowSidebar,
+		showSidebar:        opts.ShowSidebar && !opts.Pager,
 		showMoved:          opts.ShowMoved,
 		commitsRangeAnchor: -1,
 		promptHistIdx:      -1,
@@ -511,6 +517,19 @@ func New(opts changeset.Options) *App {
 
 // Run loads the initial file index, opens the terminal screen, and enters the event loop.
 func (a *App) Run(ctx context.Context) error {
+	if a.opts.Source == changeset.SourceShow {
+		meta, err := git.LoadCommitMeta(ctx, a.opts.RepoDir, a.opts.Target)
+		if err != nil {
+			return err
+		}
+		a.showRef = a.opts.Target
+		if a.showRef == "" {
+			a.showRef = "HEAD"
+		}
+		a.opts.Target = meta.Hash
+		a.commitMeta = &meta
+		a.commitHash, a.commitShort = meta.Hash, meta.Short
+	}
 	entries, err := git.LoadIndex(ctx, a.opts)
 	if err != nil {
 		return err
@@ -624,7 +643,7 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 			a.reviews = st
 		}
 	}
-	if a.opts.Source == changeset.SourceShow {
+	if a.opts.Source == changeset.SourceShow && a.commitMeta == nil {
 		if meta, err := git.LoadCommitMeta(runCtx, a.opts.RepoDir, a.opts.Target); err == nil {
 			a.mu.Lock()
 			a.commitMeta = &meta
@@ -632,7 +651,7 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 			a.commitShort = meta.Short
 			a.mu.Unlock()
 		}
-	} else if a.opts.RepoDir != "" && a.opts.Source != changeset.SourcePatch && a.opts.Source != changeset.SourceFiles {
+	} else if a.opts.Source != changeset.SourceShow && a.opts.RepoDir != "" && a.opts.Source != changeset.SourcePatch && a.opts.Source != changeset.SourceFiles {
 		ref := "HEAD"
 		switch a.opts.Source {
 		case changeset.SourceRef:
@@ -741,7 +760,7 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 				dirty = true
 
 			case *indexRefreshedEvent:
-				if e.gen != a.generation {
+				if e.gen != a.generation || (!e.fromWatch && e.seq != a.refreshSeq) {
 					break
 				}
 				if e.err != nil {
@@ -756,7 +775,7 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 						dirty = true
 					}
 				} else {
-					a.onIndexRefreshed(e.entries)
+					a.applyManualRefresh(e)
 					dirty = true
 				}
 
@@ -798,7 +817,7 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 				dirty = true
 
 			case *structuralLoadedEvent:
-				if e.gen != a.generation {
+				if e.ignoreComments != a.opts.IgnoreComments || e.gen != a.generation {
 					break
 				}
 				a.onStructuralLoaded(e.idx, e.diff, e.ok)
@@ -906,6 +925,10 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 				a.acpPermReq = e
 				dirty = true
 
+			case *agentHandoffEvent:
+				a.finishHandoff(e)
+				dirty = true
+
 			case *agentResponseEvent:
 				if e.gen != a.agentRespGen {
 					break
@@ -952,6 +975,14 @@ func (a *App) RunWithScreen(ctx context.Context, screen tcell.Screen, entries []
 						savedNote = " (saved)"
 					}
 					a.statusMsg = e.title + " replied" + savedNote
+				}
+				if record := a.agentRespCtx.record; record != nil {
+					a.agentRespCtx.record = nil
+					if e.err == nil && strings.TrimSpace(e.body) != "" {
+						if err := record(); err != nil {
+							a.statusMsg += " (review log: " + err.Error() + ")"
+						}
+					}
 				}
 				if a.agentRespAnchored {
 					a.syncInlineAgentLayout(a.diffPaneWidth())
@@ -1392,7 +1423,7 @@ func (a *App) onIndexRefreshed(entries []changeset.FileEntry) {
 }
 
 func entryStatsEqual(a, b changeset.FileEntry) bool {
-	return a.Path == b.Path &&
+	return a.RawIdentity == b.RawIdentity && a.Path == b.Path &&
 		a.OldPath == b.OldPath &&
 		a.Status == b.Status &&
 		a.Added == b.Added &&
@@ -1450,6 +1481,8 @@ func (a *App) onWatchIndexRefreshed(entries []changeset.FileEntry) bool {
 
 		if prev, ok := oldByPath[e.Path]; ok && entryStatsEqual(e, prev.entry) {
 			preserved := *prev
+			preserved.structuralLoading = false
+			preserved.blameLoading = false
 			preserved.entry = e
 			if preserved.diff != nil && preserved.diff.Loaded {
 				loadedCount++
@@ -1473,6 +1506,7 @@ func (a *App) onWatchIndexRefreshed(entries []changeset.FileEntry) bool {
 		}
 	}
 
+	a.pngCache = nil
 	a.slots = newSlots
 	a.pathIndex = newPathIndex
 	a.totalAdded = totalAdded
@@ -1616,27 +1650,65 @@ func (a *App) reloadActiveView(ctx context.Context) {
 }
 
 func (a *App) triggerManualIndexRefresh(ctx context.Context) {
+	opts := a.opts
+	if opts.Source == changeset.SourceShow && a.showRef != "" {
+		opts.Target = a.showRef
+	}
+	a.loadReview(ctx, opts, false)
+}
+
+// Load the entire next view without disturbing the current generation on error.
+func (a *App) loadReview(ctx context.Context, opts changeset.Options, replace bool) {
 	if a.screen == nil {
 		return
 	}
-	a.wg.Add(1)
-	gen := a.generation
-	opts := a.opts
+	a.refreshSeq++
+	e := &indexRefreshedEvent{gen: a.generation, seq: a.refreshSeq}
+	if replace {
+		e.next = &opts
+	}
 	screen := a.screen
+	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
-		entries, err := git.LoadIndex(ctx, opts)
-		if ctx.Err() != nil || screen == nil {
+		if opts.Source == changeset.SourceShow {
+			e.showRef = opts.Target
+			meta, err := git.LoadCommitMeta(ctx, opts.RepoDir, opts.Target)
+			if err != nil {
+				e.err = err
+			} else {
+				e.meta = &meta
+				opts.Target = meta.Hash
+			}
+		}
+		if e.err == nil {
+			e.entries, e.err = git.LoadIndex(ctx, opts)
+		}
+		if ctx.Err() != nil {
 			return
 		}
-		_ = screen.PostEvent(&indexRefreshedEvent{
-			when:      time.Now(),
-			gen:       gen,
-			fromWatch: false,
-			entries:   entries,
-			err:       err,
-		})
+		e.when = time.Now()
+		_ = screen.PostEvent(e)
 	}()
+}
+
+func (a *App) applyManualRefresh(e *indexRefreshedEvent) {
+	if e.next != nil {
+		a.cancelCommitLoad()
+		a.showCommitsSidebar = false
+		a.savedReview = nil
+		a.opts = *e.next
+		a.layout.smart = a.opts.Mode == changeset.ModeSmart
+		a.commitMeta = nil
+		a.commitHash, a.commitShort, a.showRef = "", "", ""
+	}
+	if e.meta != nil {
+		a.showRef = e.showRef
+		a.opts.Target = e.meta.Hash
+		a.commitMeta = e.meta
+		a.commitHash, a.commitShort = e.meta.Hash, e.meta.Short
+	}
+	a.onIndexRefreshed(e.entries)
 }
 
 func (a *App) onWatchEvent(ctx context.Context, ev watch.Event) {
@@ -4306,7 +4378,7 @@ func (a *App) resolveHunkAndOffsetForLine(slot *fileSlot, side string, line int)
 				matchNew := side != "old" && sr.HasNew && sr.NewNum == line
 				matchOld := side != "new" && sr.HasOld && sr.OldNum == line
 				if matchNew || matchOld {
-					base := slot.hunkOffsets[hi] + ri
+					base := slot.hunkOffsets[hi] + slot.visualOffset(hi, ri)
 					if a.opts.HunkHeaders && !hunkHasInlineGap(slot, hi) {
 						base++
 					}
@@ -4318,7 +4390,7 @@ func (a *App) resolveHunkAndOffsetForLine(slot *fileSlot, side string, line int)
 				matchNew := side != "old" && ln.Kind != changeset.LineDelete && ln.NewNum == line
 				matchOld := side != "new" && ln.Kind != changeset.LineAdd && ln.OldNum == line
 				if matchNew || matchOld {
-					base := slot.hunkOffsets[hi] + li
+					base := slot.hunkOffsets[hi] + slot.visualOffset(hi, li)
 					if a.opts.HunkHeaders && !hunkHasInlineGap(slot, hi) {
 						base++
 					}
@@ -5026,7 +5098,7 @@ func (a *App) setIgnoreMode(ctx context.Context, m changeset.IgnoreMode) {
 	}
 	if ctx != nil && ctx.Err() == nil && a.runCtx != nil && a.opts.Source != changeset.SourcePatch {
 		a.statusMsg += " (reloading…)"
-		a.onWatchEvent(ctx, watch.Event{FullRefresh: true})
+		a.triggerManualIndexRefresh(ctx)
 	}
 }
 

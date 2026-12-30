@@ -29,14 +29,14 @@ func FormatStatusSummary(snap *StatusSnapshot) string {
 
 	staged, unstaged, untracked := 0, 0, 0
 	for _, p := range snap.Paths {
-		if p.Index == "?" || p.Worktree == "?" {
+		if p.Index == "?" || p.Worktree == "?" || p.Index == "untracked" || p.Worktree == "untracked" {
 			untracked++
 			continue
 		}
-		if p.Index != "" && p.Index != " " {
+		if p.Index != "" && p.Index != " " && p.Index != "unchanged" {
 			staged++
 		}
-		if p.Worktree != "" && p.Worktree != " " {
+		if p.Worktree != "" && p.Worktree != " " && p.Worktree != "unchanged" {
 			unstaged++
 		}
 	}

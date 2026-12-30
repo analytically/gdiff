@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -51,7 +52,6 @@ func run(args []string) int {
 
 	// Handle leading global flags before checking bare/piped stdin so `git diff | gdiff --experimental` works.
 	experimental := false
-	noExtensions := false
 	diagOpts := diag.OptionsFromEnv()
 	var diagSess *diag.Session
 	startDiag := func() error {
@@ -81,7 +81,7 @@ func run(args []string) int {
 			experimental = true
 			args = args[1:]
 		case "--no-extensions":
-			noExtensions = true
+			disableExts = append(disableExts, "hunk.gh")
 			args = args[1:]
 		case "--pprof":
 			if len(args) < 2 || strings.HasPrefix(args[1], "-") {
@@ -116,20 +116,18 @@ func run(args []string) int {
 				fmt.Fprintln(os.Stderr, "`--extension` requires an extension entry path.")
 				return 1
 			}
-			args = args[2:]
-		case "--disable-extension":
-			if len(args) < 2 || strings.HasPrefix(args[1], "-") {
-				fmt.Fprintln(os.Stderr, "`--disable-extension` requires an extension id.")
-				return 1
+			fmt.Fprintln(os.Stderr, "--extension is unavailable in this build")
+			return 2
+		case "--disable-extension", "--enable-extension":
+			if len(args) < 2 || args[1] != "hunk.gh" {
+				fmt.Fprintf(os.Stderr, "%s requires the bundled extension ID hunk.gh\n", args[0])
+				return 2
 			}
-			disableExts = append(disableExts, args[1])
-			args = args[2:]
-		case "--enable-extension":
-			if len(args) < 2 || strings.HasPrefix(args[1], "-") {
-				fmt.Fprintln(os.Stderr, "`--enable-extension` requires an extension id.")
-				return 1
+			if args[0] == "--enable-extension" {
+				enableExts = append(enableExts, args[1])
+			} else {
+				disableExts = append(disableExts, args[1])
 			}
-			enableExts = append(enableExts, args[1])
 			args = args[2:]
 		default:
 			goto dispatch
@@ -180,9 +178,6 @@ dispatch:
 		fmt.Fprintf(os.Stderr, "gdiff: %v\n", err)
 		return 1
 	}
-	_ = noExtensions
-	_ = disableExts
-	_ = enableExts
 	cmd := args[0]
 	rest := args[1:]
 
@@ -272,11 +267,8 @@ dispatch:
 
 	default:
 		// If it looks like a known review flag, range, commit SHA, or git branch/ref, open directly.
-		if isReviewFlag(cmd) || cmd == "--" {
-			return runReview(ctx, "diff", args, experimental)
-		}
-		if isHexCommitArg(cmd) {
-			return runReview(ctx, "show", args, experimental)
+		if isReviewFlag(cmd) || cmd == "--" || isHexCommitArg(cmd) {
+			return runReview(ctx, "shorthand", args, experimental)
 		}
 		if isGitRefOrRangeArg(ctx, cmd) {
 			return runReview(ctx, "diff", args, experimental)
@@ -552,6 +544,25 @@ func runStatus(ctx context.Context, args []string, experimental bool) int {
 		printStatusHelp(os.Stdout)
 		return 0
 	}
+	for i := 0; i < len(args); i++ {
+		name, _, hasEq := strings.Cut(args[i], "=")
+		switch name {
+		case "--vcs", "--color", "--theme":
+			v, err := optionValue(args, &i)
+			if err != nil || v == "" || (name == "--color" && v != "auto" && v != "always" && v != "never") {
+				fmt.Fprintln(os.Stderr, "invalid value for", name)
+				return 2
+			}
+		case "--static", "--json", "--summary", "--no-extensions":
+			if hasEq {
+				fmt.Fprintln(os.Stderr, "unknown status option", args[i])
+				return 2
+			}
+		default:
+			fmt.Fprintln(os.Stderr, "unknown status option", args[i])
+			return 2
+		}
+	}
 	asJSON := hasFlag(args, "--json")
 	asSummary := hasFlag(args, "--summary")
 	static := hasFlag(args, "--static")
@@ -576,7 +587,15 @@ func runStatus(ctx context.Context, args []string, experimental bool) int {
 	}
 	isTTY := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 	if static || !isTTY {
-		fmt.Fprint(os.Stdout, vcs.FormatStatusText(snap))
+		out := vcs.FormatStatusText(snap)
+		if shouldUseColor(flagVal(args, "--color")) {
+			first, rest, found := strings.Cut(out, "\n")
+			out = theme.TrueColorFG(theme.Resolve(themeID).Accent) + first + "\x1b[0m"
+			if found {
+				out += "\n" + rest
+			}
+		}
+		fmt.Fprint(os.Stdout, out)
 		return 0
 	}
 	opts := defaultOptions(cwd)
@@ -697,7 +716,8 @@ func runLog(ctx context.Context, args []string, experimental bool) int {
 		case strings.HasPrefix(a, "--vcs="):
 			lopts.VCS = strings.TrimPrefix(a, "--vcs=")
 		case a == "--extension" || a == "--disable-extension" || a == "--enable-extension":
-			i++
+			fmt.Fprintf(os.Stderr, "%s is unavailable for review commands\n", a)
+			return 2
 		case a == "--no-extensions":
 		case strings.HasPrefix(a, "-"):
 			fmt.Fprintf(os.Stderr, "error: unknown option '%s'\n", a)
@@ -763,10 +783,10 @@ func runOpen(ctx context.Context, args []string) int {
 		case a == "--theme" && i+1 < len(args):
 			i++
 			opts.Theme = args[i]
-		case (a == "-x" || a == "--tab-width") && i+1 < len(args):
-			i++
-			if n, err := strconv.Atoi(args[i]); err == nil && n >= 1 && n <= 16 {
-				opts.TabWidth = n
+		case strings.HasPrefix(a, "-x") || a == "--tab-width" || strings.HasPrefix(a, "--tab-width="):
+			if err := parseLayoutNumber(&opts, args, &i); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 2
 			}
 		case !strings.HasPrefix(a, "-"):
 			target = a
@@ -809,7 +829,7 @@ func runGH(ctx context.Context, args []string, experimental bool) int {
 		if strings.HasPrefix(a, "-") {
 			reviewFlags = append(reviewFlags, a)
 			switch a {
-			case "--mode", "--theme", "--cursor-line", "-x", "--tab-width", "--scroll-off", "--wheel-scroll-lines":
+			case "--mode", "--theme", "--cursor-line", "-x", "--tab-width", "--scroll-off", "--wheel-scroll-lines", "--file-gap", "--hunk-gap":
 				if i+1 < len(rest) {
 					i++
 					reviewFlags = append(reviewFlags, rest[i])
@@ -939,6 +959,16 @@ func runPager(ctx context.Context, args []string, experimental bool) int {
 		printPagerHelp(os.Stdout)
 		return 0
 	}
+	cwd, _ := os.Getwd()
+	opts := defaultOptions(cwd)
+	opts.Source = changeset.SourcePatch
+	opts.Label = "pager"
+	opts.Pager = true
+	opts.Experimental = experimental
+	if err := applyReviewFlags(&opts, args); err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		return 1
+	}
 	if pager.ShouldPassthrough(os.Stdout) {
 		data, err := io.ReadAll(os.Stdin)
 		if err != nil {
@@ -968,17 +998,7 @@ func runPager(ctx context.Context, args []string, experimental bool) int {
 	if bytes.IndexByte(data, 0x1b) >= 0 {
 		data = pager.StripANSI(data)
 	}
-	cwd, _ := os.Getwd()
-	opts := defaultOptions(cwd)
-	opts.Source = changeset.SourcePatch
 	opts.RawPatch = data
-	opts.Label = "pager"
-	opts.Pager = true
-	opts.Experimental = experimental
-	if err := applyReviewFlags(&opts, args); err != nil {
-		fmt.Fprintf(os.Stderr, "%v\n", err)
-		return 1
-	}
 	if err := tui.New(opts).Run(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -1020,34 +1040,40 @@ func runDifftool(ctx context.Context, args []string, experimental bool) int {
 
 func runReviewPack(ctx context.Context, args []string) int {
 	if hasFlag(args, "-h") || hasFlag(args, "--help") {
-		fmt.Fprintln(os.Stdout, "Usage: gdiff review-pack [ref] [--json] [-- <pathspec...>]\n\nPrint a commit metadata + diff + rebase handoff bundle ready for a coding agent.")
+		fmt.Fprintln(os.Stdout, "Usage: gdiff review-pack [ref] [--json] [--record] [--coverage <path> | --no-coverage] [-- <pathspec...>]\n\nPrint a commit metadata + diff + rebase handoff bundle ready for a coding agent.")
 		return 0
 	}
-	asJSON := hasFlag(args, "--json")
-	record := hasFlag(args, "--record")
-	covPath := flagVal(args, "--coverage")
-	noCov := hasFlag(args, "--no-coverage")
-	ref := "HEAD"
+	var asJSON, record, noCov bool
+	var ref, covPath string
 	var pathspecs []string
-	inPaths := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
-			inPaths = true
-			continue
+			pathspecs = args[i+1:]
+			break
 		}
-		if inPaths {
-			pathspecs = append(pathspecs, a)
-			continue
-		}
-		if a == "--coverage" {
-			i++
-			continue
-		}
-		if !strings.HasPrefix(a, "-") {
+		switch {
+		case a == "--json":
+			asJSON = true
+		case a == "--record":
+			record = true
+		case a == "--no-coverage":
+			noCov = true
+		case a == "--coverage" || strings.HasPrefix(a, "--coverage="):
+			v, err := optionValue(args, &i)
+			if err != nil || v == "" || strings.HasPrefix(v, "--") {
+				fmt.Fprintln(os.Stderr, "--coverage requires a path")
+				return 2
+			}
+			covPath = v
+		case strings.HasPrefix(a, "-") || ref != "":
+			fmt.Fprintf(os.Stderr, "unexpected review-pack argument %q\n", a)
+			return 2
+		default:
 			ref = a
 		}
 	}
+	explicitCoverage := covPath != ""
 	cwd, _ := os.Getwd()
 	root, err := git.FindRepoRoot(ctx, cwd)
 	if err != nil {
@@ -1065,6 +1091,9 @@ func runReviewPack(ctx context.Context, args []string) int {
 		if covPath != "" {
 			if p, err := coverage.LoadFile(covPath, root); err == nil {
 				prof = p
+			} else if explicitCoverage {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
 			}
 		}
 	}
@@ -1110,9 +1139,13 @@ func runReviews(ctx context.Context, args []string) int {
 	if hasFlag(args, "-h") || hasFlag(args, "--help") {
 		fmt.Fprint(os.Stdout, `Usage:
   gdiff reviews [--json]            list commit review rounds and branch totals
-  gdiff reviews approve <commit>    mark a commit approved
+  gdiff reviews approve [commit]    mark a commit approved
 `)
 		return 0
+	}
+	if len(args) > 0 && !(len(args) == 1 && args[0] == "--json") && !(len(args) <= 2 && args[0] == "approve") {
+		fmt.Fprintln(os.Stderr, "expected reviews [--json] or reviews approve [commit]")
+		return 2
 	}
 	cwd, _ := os.Getwd()
 	root, err := git.FindRepoRoot(ctx, cwd)
@@ -1209,6 +1242,15 @@ With --difft, runs difftastic (difft) side-by-side when installed.
 `)
 		return 0
 	}
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if strings.HasPrefix(arg, "-") && arg != "--ignore-comments" && arg != "--json" && arg != "--difft" {
+			fmt.Fprintln(os.Stderr, "unknown structural option", arg)
+			return 2
+		}
+	}
 	ignoreComments := hasFlag(args, "--ignore-comments")
 	if hasFlag(args, "--difft") {
 		var files []string
@@ -1287,6 +1329,7 @@ func runSend(ctx context.Context, args []string) int {
 
 List local Omarchy/Claude/AGY/Codex/Pi sessions or send a commit review pack,
 code pointer, or message to a selected session.
+The full --session ID from --list is required for every provider except Omarchy.
 `)
 		return 0
 	}
@@ -1312,7 +1355,7 @@ code pointer, or message to a selected session.
 			if s.SameRepo && s.Provider != agents.ProviderOmarchy {
 				mark = "*"
 			}
-			fmt.Printf("%s %-8s  %-10s  %s\n", mark, s.Provider, shortID(s.ID), s.Title)
+			fmt.Printf("%s %-8s  %-10s  %s\n", mark, s.Provider, s.ID, s.Title)
 		}
 		return 0
 	}
@@ -1381,13 +1424,6 @@ code pointer, or message to a selected session.
 	}
 	fmt.Println(msg)
 	return 0
-}
-
-func shortID(id string) string {
-	if len(id) > 8 {
-		return id[:8]
-	}
-	return id
 }
 
 func countSent(e *reviewlog.Entry) int {
@@ -1463,10 +1499,6 @@ func runReview(ctx context.Context, cmd string, args []string, experimental bool
 			opts.ShowSidebar = true
 		case a == "--no-sidebar":
 			opts.ShowSidebar = false
-		case a == "--commits":
-			opts.CommitsMode = true
-		case a == "--no-commits":
-			opts.CommitsMode = false
 		case a == "--wrap":
 			opts.Wrap = true
 		case a == "--no-wrap":
@@ -1529,21 +1561,6 @@ func runReview(ctx context.Context, cmd string, args []string, experimental bool
 			opts.Benchmark = true
 		case a == "--files":
 			filesMode = true
-		case a == "--mode" && i+1 < len(flagPart):
-			i++
-			opts.Mode = parseMode(flagPart[i])
-		case strings.HasPrefix(a, "--mode="):
-			opts.Mode = parseMode(strings.TrimPrefix(a, "--mode="))
-		case a == "--theme" && i+1 < len(flagPart):
-			i++
-			opts.Theme = flagPart[i]
-		case strings.HasPrefix(a, "--theme="):
-			opts.Theme = strings.TrimPrefix(a, "--theme=")
-		case a == "--cursor-line" && i+1 < len(flagPart):
-			i++
-			opts.CursorLine = flagPart[i]
-		case strings.HasPrefix(a, "--cursor-line="):
-			opts.CursorLine = strings.TrimPrefix(a, "--cursor-line=")
 		case a == "--agent-context" && i+1 < len(flagPart):
 			i++
 			opts.AgentContextPath = flagPart[i]
@@ -1563,67 +1580,14 @@ func runReview(ctx context.Context, cmd string, args []string, experimental bool
 			opts.VCS = flagPart[i]
 		case strings.HasPrefix(a, "--vcs="):
 			opts.VCS = strings.TrimPrefix(a, "--vcs=")
-		case (a == "-x" || a == "--tab-width") && i+1 < len(flagPart):
-			i++
-			if n, err := strconv.Atoi(flagPart[i]); err == nil && n >= 1 && n <= 16 {
-				opts.TabWidth = n
+		case isLayoutFlag(a):
+			if err := parseLayoutFlag(&opts, flagPart, &i); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 2
 			}
-		case strings.HasPrefix(a, "-x") && len(a) > 2:
-			if n, err := strconv.Atoi(a[2:]); err == nil && n >= 1 && n <= 16 {
-				opts.TabWidth = n
-			} else {
-				fmt.Fprintf(os.Stderr, "error: invalid tab width '%s'\n", a[2:])
-				return 1
-			}
-		case strings.HasPrefix(a, "--tab-width="):
-			if n, err := strconv.Atoi(strings.TrimPrefix(a, "--tab-width=")); err == nil && n >= 1 && n <= 16 {
-				opts.TabWidth = n
-			}
-		case a == "--file-gap" && i+1 < len(flagPart):
-			i++
-			if n, err := strconv.Atoi(flagPart[i]); err == nil && n >= 0 && n <= 8 {
-				opts.FileGap = n
-			}
-		case strings.HasPrefix(a, "--file-gap="):
-			if n, err := strconv.Atoi(strings.TrimPrefix(a, "--file-gap=")); err == nil && n >= 0 && n <= 8 {
-				opts.FileGap = n
-			}
-		case a == "--hunk-gap" && i+1 < len(flagPart):
-			i++
-			if n, err := strconv.Atoi(flagPart[i]); err == nil && n >= 0 && n <= 8 {
-				opts.HunkGap = n
-			}
-		case strings.HasPrefix(a, "--hunk-gap="):
-			if n, err := strconv.Atoi(strings.TrimPrefix(a, "--hunk-gap=")); err == nil && n >= 0 && n <= 8 {
-				opts.HunkGap = n
-			}
-		case a == "--scroll-off" && i+1 < len(flagPart):
-			i++
-			if n, err := strconv.Atoi(flagPart[i]); err == nil && n >= 0 && n <= 40 {
-				opts.ScrollOff = n
-			}
-		case strings.HasPrefix(a, "--scroll-off="):
-			if n, err := strconv.Atoi(strings.TrimPrefix(a, "--scroll-off=")); err == nil && n >= 0 && n <= 40 {
-				opts.ScrollOff = n
-			}
-		case a == "--wheel-scroll-lines" && i+1 < len(flagPart):
-			i++
-			w, ok := parseWheelLinesArg(flagPart[i])
-			if !ok {
-				fmt.Fprintf(os.Stderr, "error: invalid wheel-scroll-lines '%s'\n", flagPart[i])
-				return 1
-			}
-			opts.WheelScrollLines = w
-		case strings.HasPrefix(a, "--wheel-scroll-lines="):
-			val := strings.TrimPrefix(a, "--wheel-scroll-lines=")
-			w, ok := parseWheelLinesArg(val)
-			if !ok {
-				fmt.Fprintf(os.Stderr, "error: invalid wheel-scroll-lines '%s'\n", val)
-				return 1
-			}
-			opts.WheelScrollLines = w
 		case a == "--extension" || a == "--disable-extension" || a == "--enable-extension":
-			i++
+			fmt.Fprintf(os.Stderr, "%s is unavailable for review commands\n", a)
+			return 2
 		case a == "--no-extensions":
 		case strings.HasPrefix(a, "-") && a != "-":
 			fmt.Fprintf(os.Stderr, "error: unknown option '%s'\n", a)
@@ -1631,6 +1595,28 @@ func runReview(ctx context.Context, cmd string, args []string, experimental bool
 		default:
 			pos = append(pos, a)
 		}
+	}
+	if cmd == "shorthand" {
+		cmd = "diff"
+		if len(pos) == 1 && isHexCommitArg(pos[0]) && !filesMode && !opts.Staged {
+			cmd = "show"
+		}
+	}
+	if filesMode && cmd != "diff" {
+		fmt.Fprintln(os.Stderr, "--files requires diff")
+		return 2
+	}
+	if cmd == "patch" && len(pos) > 1 {
+		fmt.Fprintln(os.Stderr, "patch takes at most one file")
+		return 2
+	}
+	if opts.Staged && (cmd == "show" || cmd == "patch" || filesMode) {
+		fmt.Fprintln(os.Stderr, "--staged requires a repository diff")
+		return 2
+	}
+	if opts.VCS != "" && opts.VCS != "git" && opts.VCS != "auto" && !filesMode && cmd != "patch" {
+		fmt.Fprintln(os.Stderr, "diff and show require the Git provider")
+		return 2
 	}
 	opts.Pathspecs = pathspecs
 	if !explicitCommitsFlag && (filesMode || cmd == "patch" || opts.Staged || len(pos) > 0) {
@@ -2033,6 +2019,99 @@ func defaultOptions(repoDir string) changeset.Options {
 	return opts
 }
 
+func validMode(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "auto", "split", "smart", "unified", "stack":
+		return true
+	}
+	return false
+}
+
+func optionValue(args []string, i *int) (string, error) {
+	name, v, ok := strings.Cut(args[*i], "=")
+	if ok {
+		return v, nil
+	}
+	if *i+1 >= len(args) {
+		return "", fmt.Errorf("%s requires a value", name)
+	}
+	(*i)++
+	return args[*i], nil
+}
+
+func isLayoutFlag(a string) bool {
+	name, _, _ := strings.Cut(a, "=")
+	switch name {
+	case "--mode", "--cursor-line", "--theme", "--wheel-scroll-lines", "--tab-width", "--scroll-off", "--file-gap", "--hunk-gap":
+		return true
+	}
+	return strings.HasPrefix(a, "-x")
+}
+
+func parseLayoutFlag(opts *changeset.Options, args []string, i *int) error {
+	name, _, _ := strings.Cut(args[*i], "=")
+	switch name {
+	case "--mode", "--theme", "--cursor-line", "--wheel-scroll-lines":
+		v, err := optionValue(args, i)
+		if err != nil {
+			return err
+		}
+		switch name {
+		case "--mode":
+			if !validMode(v) {
+				return fmt.Errorf("invalid layout mode %q", v)
+			}
+			opts.Mode = parseMode(v)
+		case "--theme":
+			opts.Theme = v
+		case "--cursor-line":
+			if v != "row" && v != "number" && v != "off" {
+				return fmt.Errorf("invalid cursor-line %q (expected row, number or off)", v)
+			}
+			opts.CursorLine = v
+		case "--wheel-scroll-lines":
+			n, ok := parseWheelLinesArg(v)
+			if !ok {
+				return fmt.Errorf("invalid wheel-scroll-lines '%s'", v)
+			}
+			opts.WheelScrollLines = n
+		}
+		return nil
+	default:
+		return parseLayoutNumber(opts, args, i)
+	}
+}
+
+func parseLayoutNumber(opts *changeset.Options, args []string, i *int) error {
+	a := args[*i]
+	name, _, _ := strings.Cut(a, "=")
+	var v string
+	if strings.HasPrefix(a, "-x") && len(a) > 2 {
+		name, v = "-x", a[2:]
+	} else {
+		var err error
+		v, err = optionValue(args, i)
+		if err != nil {
+			return err
+		}
+	}
+	ptr, lo, hi := &opts.TabWidth, 1, 16
+	switch name {
+	case "--file-gap":
+		ptr, lo, hi = &opts.FileGap, 0, 8
+	case "--hunk-gap":
+		ptr, lo, hi = &opts.HunkGap, 0, 8
+	case "--scroll-off":
+		ptr, lo, hi = &opts.ScrollOff, 0, 40
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < lo || n > hi {
+		return fmt.Errorf("invalid %s %q (expected %d-%d)", name, v, lo, hi)
+	}
+	*ptr = n
+	return nil
+}
+
 func parseMode(s string) changeset.DiffMode {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "split":
@@ -2110,53 +2189,9 @@ func applyReviewFlags(opts *changeset.Options, args []string) error {
 		case a == "--no-ignore-whitespace":
 			opts.IgnoreWhitespace = false
 			opts.IgnoreMode = changeset.IgnoreNone
-		case a == "--mode" && i+1 < len(args):
-			i++
-			opts.Mode = parseMode(args[i])
-		case strings.HasPrefix(a, "--mode="):
-			opts.Mode = parseMode(strings.TrimPrefix(a, "--mode="))
-		case a == "--theme" && i+1 < len(args):
-			i++
-			opts.Theme = args[i]
-		case strings.HasPrefix(a, "--theme="):
-			opts.Theme = strings.TrimPrefix(a, "--theme=")
-		case a == "--cursor-line" && i+1 < len(args):
-			i++
-			opts.CursorLine = args[i]
-		case strings.HasPrefix(a, "--cursor-line="):
-			opts.CursorLine = strings.TrimPrefix(a, "--cursor-line=")
-		case (a == "-x" || a == "--tab-width") && i+1 < len(args):
-			i++
-			if n, err := strconv.Atoi(args[i]); err == nil && n >= 1 && n <= 16 {
-				opts.TabWidth = n
-			}
-		case strings.HasPrefix(a, "-x") && len(a) > 2:
-			if n, err := strconv.Atoi(a[2:]); err == nil && n >= 1 && n <= 16 {
-				opts.TabWidth = n
-			} else {
-				return fmt.Errorf("error: invalid tab width '%s'", a[2:])
-			}
-		case strings.HasPrefix(a, "--tab-width="):
-			if n, err := strconv.Atoi(strings.TrimPrefix(a, "--tab-width=")); err == nil && n >= 1 && n <= 16 {
-				opts.TabWidth = n
-			}
-		case a == "--scroll-off" && i+1 < len(args):
-			i++
-			if n, err := strconv.Atoi(args[i]); err == nil && n >= 0 && n <= 40 {
-				opts.ScrollOff = n
-			}
-		case strings.HasPrefix(a, "--scroll-off="):
-			if n, err := strconv.Atoi(strings.TrimPrefix(a, "--scroll-off=")); err == nil && n >= 0 && n <= 40 {
-				opts.ScrollOff = n
-			}
-		case a == "--wheel-scroll-lines" && i+1 < len(args):
-			i++
-			if n, err := strconv.Atoi(args[i]); err == nil && n >= 1 && n <= 10 {
-				opts.WheelScrollLines = n
-			}
-		case strings.HasPrefix(a, "--wheel-scroll-lines="):
-			if n, err := strconv.Atoi(strings.TrimPrefix(a, "--wheel-scroll-lines=")); err == nil && n >= 1 && n <= 10 {
-				opts.WheelScrollLines = n
+		case isLayoutFlag(a):
+			if err := parseLayoutFlag(opts, args, &i); err != nil {
+				return err
 			}
 		case strings.HasPrefix(a, "-") && a != "-":
 			return fmt.Errorf("error: unknown option '%s'", a)
@@ -2201,10 +2236,13 @@ func printStaticReview(w io.Writer, ctx context.Context, opts changeset.Options,
 				haveStructural = true
 			}
 		}
-		fmt.Fprintf(w, "%s %s +%d -%d\n", displayPath, status, e.Added, e.Deleted)
 		if !haveStructural {
 			fd = git.LoadFileDiff(ctx, opts, e)
+			if e.Untracked {
+				e.Added, e.Deleted = fd.Entry.Added, fd.Entry.Deleted
+			}
 		}
+		fmt.Fprintf(w, "%s %s +%d -%d\n", displayPath, status, e.Added, e.Deleted)
 		if fd.LoadErr != nil {
 			return fd.LoadErr
 		}
@@ -2227,6 +2265,9 @@ func printStaticReview(w io.Writer, ctx context.Context, opts changeset.Options,
 				default:
 					fmt.Fprintf(w, " %s\n", ln.Text)
 				}
+				if ln.NoNewline {
+					fmt.Fprintln(w, "\\ No newline at end of file")
+				}
 			}
 		}
 	}
@@ -2247,7 +2288,7 @@ func splitDifftoolArgs(args []string) (flags []string, pos []string) {
 		}
 		flags = append(flags, a)
 		switch a {
-		case "--mode", "--theme", "--cursor-line", "-x", "--tab-width", "--scroll-off", "--wheel-scroll-lines":
+		case "--mode", "--theme", "--cursor-line", "-x", "--tab-width", "--scroll-off", "--wheel-scroll-lines", "--file-gap", "--hunk-gap":
 			if i+1 < len(args) {
 				i++
 				flags = append(flags, args[i])
@@ -2365,7 +2406,8 @@ func rebasePathspecsToRoot(cwd, root string, specs []string) []string {
 				prefix = sp[:2]
 				pat = sp[2:]
 			}
-			if prefix != "" && pat != "" && !strings.HasPrefix(pat, "*") {
+			magic := strings.TrimSuffix(strings.TrimPrefix(prefix, ":("), ")")
+			if prefix != "" && pat != "" && !slices.Contains(strings.Split(magic, ","), "top") {
 				joined := filepath.Clean(filepath.Join(rel, pat))
 				if !isParentRelPath(joined) {
 					out = append(out, prefix+filepath.ToSlash(joined))

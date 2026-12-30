@@ -34,7 +34,7 @@ _gdiff_complete() {
   fi
 
   local top_cmds="open diff show status log gh stash patch resume pager difftool review-pack reviews structural send session markup skill extension ext update feedback completion daemon"
-  local common_flags="--mode --cursor-line --theme --agent-context --coverage --no-coverage --hide-mermaid --no-hide-mermaid --hide-go-imports --no-hide-go-imports --collapse-generated --no-collapse-generated --structural --no-structural --ignore-comments --no-ignore-comments --render-markdown --no-render-markdown --ignore-whitespace --no-ignore-whitespace --ignore-all-space --pager --experimental --line-numbers --no-line-numbers -x --tab-width --file-gap --hunk-gap --wheel-scroll-lines --scroll-off --wrap --no-wrap --hunk-headers --no-hunk-headers --sidebar --no-sidebar --agent-notes --no-agent-notes --transparent-bg --no-transparent-bg --vcs --extension --no-extensions --disable-extension --enable-extension -h --help"
+  local common_flags="--mode --cursor-line --theme --agent-context --coverage --no-coverage --hide-mermaid --no-hide-mermaid --hide-go-imports --no-hide-go-imports --collapse-generated --no-collapse-generated --structural --no-structural --ignore-comments --no-ignore-comments --render-markdown --no-render-markdown --ignore-whitespace --no-ignore-whitespace --ignore-all-space --pager --experimental --line-numbers --no-line-numbers -x --tab-width --file-gap --hunk-gap --wheel-scroll-lines --scroll-off --wrap --no-wrap --hunk-headers --no-hunk-headers --sidebar --no-sidebar --agent-notes --no-agent-notes --transparent-bg --no-transparent-bg --vcs --no-extensions -h --help"
 
   case "$prev" in
     --mode) COMPREPLY=( $(compgen -W "auto split unified smart" -- "$cur") ); return 0 ;;
@@ -55,7 +55,7 @@ _gdiff_complete() {
   local cmd="${words[1]}"
   case "$cmd" in
     diff)
-      COMPREPLY=( $(compgen -W "$common_flags --web --no-open --files --staged --cached --exclude-untracked --no-exclude-untracked --benchmark" -- "$cur") ) ;;
+      COMPREPLY=( $(compgen -W "$common_flags --web --no-open --files --commits --no-commits --staged --cached --exclude-untracked --no-exclude-untracked --benchmark" -- "$cur") ) ;;
     show|patch)
       COMPREPLY=( $(compgen -W "$common_flags --web --no-open --benchmark" -- "$cur") ) ;;
     difftool|pager)
@@ -65,7 +65,7 @@ _gdiff_complete() {
     open)
       COMPREPLY=( $(compgen -W "--theme --line-numbers --no-line-numbers --sidebar --no-sidebar --wrap --no-wrap -x --tab-width -h --help" -- "$cur") ) ;;
     status)
-      COMPREPLY=( $(compgen -W "$common_flags --vcs --static --json --color" -- "$cur") ) ;;
+      COMPREPLY=( $(compgen -W "--vcs --static --json --color --theme --summary -h --help" -- "$cur") ) ;;
     log)
       COMPREPLY=( $(compgen -W "--all --first-parent -n --max-count --author --grep --since --until --color --format --oneline --theme --ascii --static --vcs -h --help" -- "$cur") ) ;;
     gh)
@@ -104,8 +104,6 @@ _gdiff_complete() {
       COMPREPLY=( $(compgen -W "bash zsh -h --help" -- "$cur") ) ;;
     daemon)
       COMPREPLY=( $(compgen -W "serve status restart --yes --json -h --help" -- "$cur") ) ;;
-    pager)
-      COMPREPLY=( $(compgen -W "$common_flags" -- "$cur") ) ;;
     review-pack)
       COMPREPLY=( $(compgen -W "--record --coverage --no-coverage --json -h --help" -- "$cur") ) ;;
     reviews)
@@ -146,7 +144,7 @@ _gdiff() {
     'extension:install and manage shared extensions'
     'ext:alias for extension'
     'update:update gdiff with its package manager'
-    'feedback:send feedback for gdiff'
+    'feedback:preview feedback for gdiff'
     'completion:print a shell completion script'
     'daemon:manage the local gdiff session daemon'
   )
@@ -156,6 +154,10 @@ _gdiff() {
     return 0
   fi
 
+  if [[ "$words[CURRENT-1]" == --mode ]]; then
+    _values 'mode' auto split unified smart
+    return 0
+  fi
   case "$words[2]" in
     completion)
       _values 'shell' bash zsh ;;
@@ -187,7 +189,7 @@ _gdiff() {
       fi ;;
     diff)
       if [[ "$PREFIX" == -* ]]; then
-        _values 'diff option' --mode --cursor-line --theme --agent-context --coverage --no-coverage --hide-mermaid --no-hide-mermaid --hide-go-imports --no-hide-go-imports --collapse-generated --no-collapse-generated --structural --no-structural --ignore-comments --no-ignore-comments --render-markdown --no-render-markdown --ignore-whitespace --no-ignore-whitespace --ignore-all-space --pager --experimental --line-numbers --no-line-numbers --tab-width --file-gap --hunk-gap --wheel-scroll-lines --scroll-off --wrap --no-wrap --hunk-headers --no-hunk-headers --sidebar --no-sidebar --agent-notes --no-agent-notes --transparent-bg --no-transparent-bg --vcs --web --no-open --files --staged --cached --exclude-untracked --no-exclude-untracked --benchmark --help
+        _values 'diff option' --mode --cursor-line --theme --agent-context --coverage --no-coverage --hide-mermaid --no-hide-mermaid --hide-go-imports --no-hide-go-imports --collapse-generated --no-collapse-generated --structural --no-structural --ignore-comments --no-ignore-comments --render-markdown --no-render-markdown --ignore-whitespace --no-ignore-whitespace --ignore-all-space --pager --experimental --line-numbers --no-line-numbers --tab-width --file-gap --hunk-gap --wheel-scroll-lines --scroll-off --wrap --no-wrap --hunk-headers --no-hunk-headers --sidebar --no-sidebar --agent-notes --no-agent-notes --transparent-bg --no-transparent-bg --vcs --web --no-open --files --commits --no-commits --staged --cached --exclude-untracked --no-exclude-untracked --benchmark --help
       else
         _files
       fi ;;

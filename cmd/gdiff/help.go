@@ -16,7 +16,7 @@ Commands:
   gdiff <target|range>                     shorthand for gdiff diff <target|range> (e.g. gdiff origin/main)
   gdiff <commit-sha>                       shorthand for gdiff show <commit-sha>
   gdiff diff <from> <to>                   compare two revisions
-  gdiff diff --staged [-- <pathspec...>]   review staged changes
+  gdiff diff --staged [ref] [-- <pathspec...>]   review staged changes
   gdiff diff --files <left> <right>        compare two concrete files
   gdiff show [target] [-- <pathspec...>]   review the last commit or a given target
   gdiff status [--static | --json]          inspect this workspace and sibling worktrees
@@ -37,8 +37,8 @@ Commands:
   gdiff skill show [name]                  print a bundled skill
   gdiff skill path [name]                  print a bundled skill path
   gdiff extension <subcommand>             install and manage shared extensions
-  gdiff update [version]                   update gdiff with the package manager that installed it
-  gdiff feedback [message...]              send feedback, after confirming it
+  gdiff update [version]                   check releases or upgrade with Homebrew
+  gdiff feedback [message...]              preview a feedback report locally
   gdiff completion <bash|zsh>              print a shell completion script
   gdiff daemon serve                       run the local gdiff session daemon
   gdiff daemon status                      report the daemon's build and attached windows
@@ -50,11 +50,11 @@ Global options:
   --experimental                          enable experimental review features (currently STML)
 
 Common review options:
-  --mode <mode>                           layout mode: auto, split, unified
+  --mode <mode>                           layout mode: auto, smart, split, unified
   --web                                   serve this review in the browser instead of the terminal
   --no-open                               with --web, print the review URL without opening a browser
   --agent-context <path>                  JSON sidecar with agent rationale
-  --pager                                 use pager-style chrome
+  --pager                                 hide the sidebar and unfocused prompt
   --line-numbers / --no-line-numbers      show or hide line numbers
   -x, --tab-width <columns>                tab stop width: 1-16 (default: 4)
   --file-gap <rows>                       file separator rows, including ─: 0-8 (default: 1)
@@ -65,13 +65,13 @@ Common review options:
   --agent-notes / --no-agent-notes        show or hide agent notes by default
   --transparent-bg / --no-transparent-bg  let terminal background show through gdiff surfaces
   --theme <theme>                         named theme override
-  --extension <path>                      load an extension entry file or directory (repeatable)
-  --no-extensions                         disable user extensions for this run
-  --disable-extension <id>                disable one extension for this run (repeatable)
-  --enable-extension <id>                 re-enable one extension for this run (repeatable)
+  --no-extensions                         disable bundled extensions for this run
+  --disable-extension hunk.gh             disable the GitHub command for this run
+  --enable-extension hunk.gh              re-enable the GitHub command for this run
 
 Git diff options:
-  --staged, --cached                      review staged changes
+  --commits / --no-commits                show or hide the commit timeline
+  --staged, --cached [ref]                compare the index against a ref (default HEAD)
   --exclude-untracked                     hide untracked files in working tree reviews
 
 Notes:
@@ -107,11 +107,11 @@ func printDiffHelp(w io.Writer) {
 review diffs or compare two concrete files
 
 Options:
-  --mode <mode>                 layout mode: auto, split, unified
+  --mode <mode>                 layout mode: auto, smart, split, unified
   --cursor-line <style>         current-line marker: row, number, off
   --theme <theme>               named theme override
   --agent-context <path>        JSON sidecar with agent rationale
-  --pager                       use pager-style chrome
+  --pager                       hide the sidebar and unfocused prompt
   --experimental                enable experimental features (currently STML)
   --line-numbers                show line numbers
   --no-line-numbers             hide line numbers
@@ -119,7 +119,7 @@ Options:
   --file-gap <rows>             file separator rows, including the ─ rule: 0-8
   --hunk-gap <rows>             blank rows before each later hunk: 0-8
   --wheel-scroll-lines <lines>  rows per wheel event: auto or 1-10
-  --scroll-off <rows>           rows the current line keeps clear of the viewport edge: 0-40
+  --scroll-off <rows>           context rows around search results (0-40)
   --wrap                        wrap long diff lines
   --no-wrap                     truncate long diff lines to one row
   --hunk-headers                show hunk metadata rows
@@ -147,12 +147,9 @@ Options:
   --no-agent-notes              hide agent notes by default
   --transparent-bg              let terminal background show through gdiff surfaces
   --no-transparent-bg           paint gdiff surfaces with the active theme
-  --extension <path>            load an extension entry file or directory (repeatable)
-  --no-extensions               disable user extensions for this run
-  --disable-extension <id>      disable one bundled or user extension for this run (repeatable)
-  --enable-extension <id>       re-enable one extension for this run (repeatable)
+  --commits / --no-commits      show or hide the commit timeline for a working tree review
   --files <paths...>            compare exactly two concrete files: --files <left> <right>
-  --staged                      show staged changes instead of the working tree
+  --staged [ref]                compare the index against a ref (default HEAD)
   --cached                      alias for --staged
   --exclude-untracked           exclude untracked files from working tree reviews
   --web                         serve this review in the browser instead of the terminal
@@ -167,11 +164,11 @@ func printShowHelp(w io.Writer) {
 review the last commit or a given ref
 
 Options:
-  --mode <mode>                 layout mode: auto, split, unified
+  --mode <mode>                 layout mode: auto, smart, split, unified
   --cursor-line <style>         current-line marker: row, number, off
   --theme <theme>               named theme override
   --agent-context <path>        JSON sidecar with agent rationale
-  --pager                       use pager-style chrome
+  --pager                       hide the sidebar and unfocused prompt
   --experimental                enable experimental features (currently STML)
   --line-numbers                show line numbers
   --no-line-numbers             hide line numbers
@@ -179,7 +176,7 @@ Options:
   --file-gap <rows>             file separator rows, including the ─ rule: 0-8
   --hunk-gap <rows>             blank rows before each later hunk: 0-8
   --wheel-scroll-lines <lines>  rows per wheel event: auto or 1-10
-  --scroll-off <rows>           rows the current line keeps clear of the viewport edge: 0-40
+  --scroll-off <rows>           context rows around search results (0-40)
   --wrap                        wrap long diff lines
   --no-wrap                     truncate long diff lines to one row
   --hunk-headers                show hunk metadata rows
@@ -219,10 +216,10 @@ func printPatchHelp(w io.Writer) {
 review a patch file, or read a patch from stdin
 
 Options:
-  --mode <mode>                 layout mode: auto, split, unified
+  --mode <mode>                 layout mode: auto, smart, split, unified
   --theme <theme>               named theme override
   --agent-context <path>        JSON sidecar with agent rationale
-  --pager                       use pager-style chrome
+  --pager                       hide the sidebar and unfocused prompt
   --experimental                enable experimental features (currently STML)
   --web                         serve this review in the browser instead of the terminal
   --no-open                     with --web, print the review URL without opening a browser
@@ -236,7 +233,7 @@ func printPagerHelp(w io.Writer) {
 general Git pager wrapper with diff detection
 
 Options:
-  --mode <mode>                 layout mode: auto, split, unified
+  --mode <mode>                 layout mode: auto, smart, split, unified
   --theme <theme>               named theme override
   -h, --help                    display help for command
 `)
@@ -334,36 +331,35 @@ func printExtensionHelp(w io.Writer) {
 func printUpdateHelp(w io.Writer) {
 	fmt.Fprint(w, `Usage: update [options] [version]
 
-update gdiff with the package manager that installed it
+check releases or upgrade with Homebrew
 
 Arguments:
-  version            version to install; the newest release when omitted
+  version            target for --check (default latest release)
 
 Options:
-  --method <method>  install method instead of the detected one: npm, brew, curl
+  --method <method>  brew supports upgrades, npm and curl support --check only
   --check            report the installed and available versions without installing
   -h, --help         display help for command
 
 Examples:
   gdiff update
-  gdiff update 1.2.3
+  gdiff update --check 1.2.3
   gdiff update --check
   gdiff update --method brew
-  gdiff update --method curl
 `)
 }
 
 func printFeedbackHelp(w io.Writer) {
 	fmt.Fprint(w, `Usage: feedback [options] [message...]
 
-send feedback for gdiff, after showing exactly what is sent
+preview feedback locally. This build has no feedback endpoint.
 
 Options:
   -m, --message <text>  message text instead of the positional words
   -F, --file <path>     read the message from a file, or stdin with -
-  --email <address>     optional reply address, sent only if given
-  --dry-run             print exactly what would be sent, then exit without sending
-  --skip-confirm        send without the confirmation prompt (required without a terminal)
+  --email <address>     optional reply address for the preview
+  --dry-run             preview the report and exit successfully
+  --skip-confirm        skip confirmation and report the unavailable endpoint
   --json                print the result as JSON
   -h, --help            display help for command
 `)

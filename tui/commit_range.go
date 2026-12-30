@@ -2,7 +2,9 @@ package tui
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -11,13 +13,12 @@ import (
 )
 
 type agentRebaseEvent struct {
-	when     time.Time
-	lo       int
-	hi       int
-	oldest   string
-	prevHead string
-	msg      string
-	err      error
+	when time.Time
+	lo   int
+	hi   int
+	plan rewritePlan
+	msg  string
+	err  error
 }
 
 func (e *agentRebaseEvent) When() time.Time { return e.when }
@@ -35,39 +36,13 @@ func (a *App) rebaseRangeWithAgent(lo, hi int) {
 		a.statusMsg = "cannot run agent rebase"
 		return
 	}
-	stOut, err := exec.Command("git", "-C", a.opts.RepoDir, "status", "--porcelain").Output()
+	plan, err := a.captureRewrite(hi)
 	if err != nil {
-		a.statusMsg = "git status failed: " + err.Error()
+		a.statusMsg = err.Error()
 		return
 	}
-	if strings.TrimSpace(string(stOut)) != "" {
-		a.statusMsg = "working tree not clean — commit or stash first"
-		return
-	}
-	sessions := agents.Discover(a.runCtx, a.opts.RepoDir)
-	var target agents.Session
-	found := false
-	for _, s := range sessions {
-		if s.SameRepo && s.Provider == agents.ProviderAGY {
-			target = s
-			found = true
-			break
-		}
-	}
-	if !found {
-		for _, s := range sessions {
-			if s.Provider == agents.ProviderAGY {
-				target = s
-				found = true
-				break
-			}
-		}
-	}
-	if !found {
-		a.statusMsg = "no agy session found for auto-rebase"
-		return
-	}
-
+	// AGY discovery does not provide repository identity. Use a fresh local conversation.
+	target := agents.Session{Provider: agents.ProviderAGY, CWD: plan.repo, SameRepo: true}
 	oldest := a.commits[hi].Hash
 	prevHead := a.commits[0].Hash
 	var subjects strings.Builder
@@ -84,7 +59,7 @@ func (a *App) rebaseRangeWithAgent(lo, hi int) {
 			subjects.WriteByte('\n')
 		}
 	}
-	statOut, _ := exec.Command("git", "-C", a.opts.RepoDir, "diff", "--stat", oldest+"^.."+prevHead).Output()
+	statOut, _ := exec.Command("git", "-C", a.opts.RepoDir, "diff", "--stat", "--end-of-options", oldest+"^.."+prevHead, "--").Output()
 	prompt := fmt.Sprintf("Draft ONE clean Conventional Commit message (concise imperative subject line, blank line, brief body summarizing what changed and why) that squashes these %d commits. Reply with ONLY the raw commit message — no markdown fences, no commentary.\n\nCommits:\n%s\nDiff stat:\n%s", hi-lo+1, subjects.String(), strings.TrimSpace(string(statOut)))
 	a.statusMsg = fmt.Sprintf("drafting commit message for %d commits via agy…", hi-lo+1)
 	runCtx := a.runCtx
@@ -94,13 +69,12 @@ func (a *App) rebaseRangeWithAgent(lo, hi int) {
 		defer a.wg.Done()
 		out, sendErr := agents.SendCapturing(runCtx, target, prompt, agents.SendOptions{Effort: "medium"})
 		_ = screen.PostEvent(&agentRebaseEvent{
-			when:     time.Now(),
-			lo:       lo,
-			hi:       hi,
-			oldest:   oldest,
-			prevHead: prevHead,
-			msg:      strings.TrimSpace(out),
-			err:      sendErr,
+			when: time.Now(),
+			lo:   lo,
+			hi:   hi,
+			plan: plan,
+			msg:  strings.TrimSpace(out),
+			err:  sendErr,
 		})
 	}()
 }
@@ -115,20 +89,14 @@ func (a *App) applyAgentRebase(e *agentRebaseEvent) {
 		a.statusMsg = "agent returned empty commit message"
 		return
 	}
-	// Perform the deterministic soft-reset + commit with prevHead rollback safety.
-	if out, err := exec.Command("git", "-C", a.opts.RepoDir, "reset", "--soft", e.oldest+"^").CombinedOutput(); err != nil {
-		a.statusMsg = "reset failed: " + strings.TrimSpace(string(out))
+	if err := e.plan.apply(a.opts.RepoDir, msg); err != nil {
+		a.statusMsg = err.Error()
 		return
 	}
-	if out, err := exec.Command("git", "-C", a.opts.RepoDir, "commit", "-m", msg).CombinedOutput(); err != nil {
-		_ = exec.Command("git", "-C", a.opts.RepoDir, "reset", "--soft", e.prevHead).Run()
-		a.statusMsg = "commit failed: " + strings.TrimSpace(string(out))
-		return
-	}
-	a.lastRewriteHead = e.prevHead
+	a.lastRewriteHead = e.plan.head
 	a.clearCommitRange()
 	a.commitsCursor = 0
-	a.statusMsg = fmt.Sprintf("rebased %d commits via agy (prev HEAD %s)", e.hi-e.lo+1, shortIDStr(e.prevHead))
+	a.statusMsg = fmt.Sprintf("rebased %d commits via agy (prev HEAD %s)", e.hi-e.lo+1, shortIDStr(e.plan.head))
 	if a.runCtx != nil {
 		a.onWatchEvent(a.runCtx, watch.Event{FullRefresh: true})
 	}
@@ -199,17 +167,11 @@ func (a *App) squashOrFixupCommitRange(lo, hi int, fixup bool) {
 		a.statusMsg = "no repository directory"
 		return
 	}
-	// Require a clean working tree so uncommitted work is never mixed into the rewrite.
-	stOut, err := exec.Command("git", "-C", a.opts.RepoDir, "status", "--porcelain").Output()
+	plan, err := a.captureRewrite(hi)
 	if err != nil {
-		a.statusMsg = "git status failed: " + err.Error()
+		a.statusMsg = err.Error()
 		return
 	}
-	if strings.TrimSpace(string(stOut)) != "" {
-		a.statusMsg = "working tree not clean — commit or stash first"
-		return
-	}
-
 	oldest := a.commits[hi]
 	prevHead := a.commits[0].Hash
 	var msg string
@@ -234,16 +196,8 @@ func (a *App) squashOrFixupCommitRange(lo, hi int, fixup bool) {
 		msg = strings.Join(parts, "\n\n")
 	}
 
-	resetCmd := exec.Command("git", "-C", a.opts.RepoDir, "reset", "--soft", oldest.Hash+"^")
-	if out, err := resetCmd.CombinedOutput(); err != nil {
-		a.statusMsg = "reset failed: " + strings.TrimSpace(string(out))
-		return
-	}
-	commitCmd := exec.Command("git", "-C", a.opts.RepoDir, "commit", "-m", msg)
-	if out, err := commitCmd.CombinedOutput(); err != nil {
-		// Restore previous HEAD on commit failure so no commits are left detached.
-		_ = exec.Command("git", "-C", a.opts.RepoDir, "reset", "--soft", prevHead).Run()
-		a.statusMsg = "commit failed: " + strings.TrimSpace(string(out))
+	if err := plan.apply(a.opts.RepoDir, msg); err != nil {
+		a.statusMsg = err.Error()
 		return
 	}
 	a.lastRewriteHead = prevHead
@@ -264,4 +218,136 @@ func shortIDStr(h string) string {
 		return h[:7]
 	}
 	return h
+}
+
+// A rewrite is bound to the exact branch and linear history selected in the timeline.
+type rewritePlan struct {
+	repo, branch, head, base, oldest, tree, upstream string
+}
+
+func (p rewritePlan) git(args ...string) (string, error) {
+	return p.runGit("", args...)
+}
+
+func (p rewritePlan) runGit(privateDir string, args ...string) (string, error) {
+	cmd := exec.Command("git", append([]string{"-C", p.repo}, args...)...)
+	if privateDir != "" {
+		cmd.Env = append(os.Environ(), "GIT_DIR="+privateDir, "GIT_WORK_TREE="+p.repo,
+			"GIT_INDEX_FILE="+filepath.Join(privateDir, "index"))
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		if exit, ok := err.(*exec.ExitError); ok && len(exit.Stderr) > 0 {
+			return "", fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(string(exit.Stderr)))
+		}
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func (a *App) captureRewrite(hi int) (rewritePlan, error) {
+	p := rewritePlan{repo: a.opts.RepoDir, head: a.commits[0].Hash, oldest: a.commits[hi].Hash}
+	var err error
+	if p.branch, err = p.git("symbolic-ref", "-q", "HEAD"); err != nil {
+		return p, fmt.Errorf("rewrite requires a checked-out branch")
+	}
+	if p.upstream, err = p.git("rev-parse", "--verify", "@{u}"); err != nil {
+		return p, fmt.Errorf("cannot verify upstream for rewrite")
+	}
+	lines, err := p.git("rev-list", "--parents", fmt.Sprintf("--max-count=%d", hi+1), "HEAD", "--")
+	if err != nil {
+		return p, err
+	}
+	rows := strings.Split(lines, "\n")
+	if len(rows) != hi+1 {
+		return p, fmt.Errorf("commit selection is stale")
+	}
+	for i, row := range rows {
+		fields := strings.Fields(row)
+		if len(fields) != 2 || fields[0] != a.commits[i].Hash || (i < hi && fields[1] != a.commits[i+1].Hash) {
+			return p, fmt.Errorf("select a linear range through HEAD without merges")
+		}
+		p.base = fields[1]
+	}
+	if _, err := p.git("merge-base", "--is-ancestor", p.oldest, p.upstream); err == nil {
+		return p, fmt.Errorf("cannot rewrite pushed commits")
+	} else if e, ok := err.(*exec.ExitError); !ok || e.ExitCode() != 1 {
+		return p, err
+	}
+	p.tree, err = p.git("rev-parse", "--verify", p.head+"^{tree}")
+	if err != nil {
+		return p, err
+	}
+	return p, p.validate(p.repo)
+}
+
+func (p rewritePlan) validate(repo string) error {
+	if repo == "" || repo != p.repo {
+		return fmt.Errorf("repository changed during rewrite")
+	}
+	branch, err := p.git("symbolic-ref", "-q", "HEAD")
+	if err != nil || branch != p.branch {
+		return fmt.Errorf("branch changed during rewrite")
+	}
+	refs, err := p.git("rev-parse", "HEAD", "@{u}")
+	if err != nil || refs != p.head+"\n"+p.upstream {
+		return fmt.Errorf("HEAD or upstream changed during rewrite")
+	}
+	st, err := p.git("status", "--porcelain", "--untracked-files=normal")
+	if err != nil {
+		return err
+	}
+	if st != "" {
+		return fmt.Errorf("working tree not clean — commit or stash first")
+	}
+	return nil
+}
+
+func (p rewritePlan) apply(repo, msg string) error {
+	if err := p.validate(repo); err != nil {
+		return err
+	}
+	id, err := p.createCommit(msg)
+	if err != nil {
+		return err
+	}
+	if err := p.validate(repo); err != nil {
+		return err
+	}
+	_, err = p.git("update-ref", "-m", "gdiff: squash selected commits", p.branch, id, p.head)
+	return err
+}
+
+// Use a detached HEAD and a private index, sharing the repository's objects,
+// configuration and hooks. Only the conditional update-ref touches the branch.
+func (p rewritePlan) createCommit(msg string) (string, error) {
+	common, err := p.git("rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp("", "gdiff-rewrite-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	for name, value := range map[string]string{"commondir": common, "HEAD": p.base} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(value+"\n"), 0600); err != nil {
+			return "", err
+		}
+	}
+	if _, err := p.runGit(dir, "read-tree", p.tree); err != nil {
+		return "", err
+	}
+	if _, err := p.runGit(dir, "commit", "-m", msg); err != nil {
+		return "", fmt.Errorf("commit failed: %w", err)
+	}
+	out, err := p.runGit(dir, "log", "-1", "--format=%H %T %P", "HEAD", "--")
+	if err != nil {
+		return "", err
+	}
+	fields := strings.Fields(out)
+	if len(fields) != 3 || fields[1] != p.tree || fields[2] != p.base {
+		return "", fmt.Errorf("new commit differs from the reviewed tree or parent")
+	}
+	return fields[0], nil
 }

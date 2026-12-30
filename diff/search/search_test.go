@@ -4,7 +4,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/diff"
@@ -85,4 +88,42 @@ func TestRunRipgrepModifiedVsRepoAndFallback(t *testing.T) {
 			t.Fatalf("expected UTF-8 byte Col=8 for 'var İ_foo', got %+v", utfHits)
 		}
 	})
+}
+
+func TestSearchStopsAtResultLimit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell stub")
+	}
+	root := t.TempDir()
+	t.Setenv("PATH", root)
+	for _, bin := range []string{"rg", "git"} {
+		if err := os.WriteFile(filepath.Join(root, bin), []byte("#!/bin/sh\nprintf 'file:1:1:target\\n'\ni=0\nwhile [ $i -lt 10000 ]; do printf 'file:1:1:target\\n' || exit; i=$((i+1)); done\n: > "+bin+".done\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		var hits []Match
+		var err error
+		if bin == "git" {
+			hits, err = runGitGrepRef(t.Context(), root, "HEAD", "target", nil, 1)
+		} else {
+			hits, err = runRipgrep(t.Context(), root, "target", ScopeRepo, nil, nil, 1)
+		}
+		if len(hits) != 1 || err != nil {
+			t.Fatal(hits, err)
+		}
+		if _, err := os.Stat(filepath.Join(root, bin+".done")); err == nil {
+			t.Errorf("%s consumed all results", bin)
+		}
+	}
+}
+
+func TestRepeatedFoldedPrefix(t *testing.T) {
+	text := strings.Repeat("a", 250000) + "B"
+	q := strings.Repeat("a", 4096) + "b"
+	start := time.Now()
+	if got := IndexSmartCase(text, q); got != len(text)-len(q) {
+		t.Fatal(got)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("repeated prefix took %v", elapsed)
+	}
 }

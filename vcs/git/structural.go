@@ -77,14 +77,15 @@ func ReadNewSideFile(ctx context.Context, opts changeset.Options, relPath string
 		if opts.To == "" {
 			return nil, fmt.Errorf("missing target file")
 		}
-		info, err := os.Stat(opts.To)
+		path := comparisonPath(opts, opts.To)
+		info, err := os.Stat(path)
 		if err != nil {
 			return nil, err
 		}
 		if !info.Mode().IsRegular() || info.Size() > maxBytes {
 			return nil, fmt.Errorf("target file unsuitable or exceeds %d bytes", maxBytes)
 		}
-		return os.ReadFile(opts.To)
+		return os.ReadFile(path)
 	}
 	if opts.RepoDir == "" || !isSafeRelPath(relPath) {
 		return nil, fmt.Errorf("invalid repository or path %q", relPath)
@@ -143,6 +144,18 @@ func ReadNewSideFile(ctx context.Context, opts changeset.Options, relPath string
 	return data, nil
 }
 
+// indexBase returns the Git prefix before ":" on the old side of an index-related diff.
+// An empty prefix selects the index itself.
+func indexBase(opts changeset.Options) string {
+	if opts.Source == changeset.SourceStaged || opts.Staged {
+		if opts.Target != "" {
+			return opts.Target
+		}
+		return "HEAD"
+	}
+	return ""
+}
+
 // ReadOldSideFile reads the old-side content of relPath for opts (e.g. for deleted files or
 // pre-change snapshots), bounded to maxBytes and confined against symlinks.
 func ReadOldSideFile(ctx context.Context, opts changeset.Options, relPath string, maxBytes int64) ([]byte, error) {
@@ -156,14 +169,15 @@ func ReadOldSideFile(ctx context.Context, opts changeset.Options, relPath string
 		if opts.From == "" {
 			return nil, fmt.Errorf("missing source file")
 		}
-		info, err := os.Stat(opts.From)
+		path := comparisonPath(opts, opts.From)
+		info, err := os.Stat(path)
 		if err != nil {
 			return nil, err
 		}
 		if !info.Mode().IsRegular() || info.Size() > maxBytes {
 			return nil, fmt.Errorf("source file unsuitable or exceeds %d bytes", maxBytes)
 		}
-		return os.ReadFile(opts.From)
+		return os.ReadFile(path)
 	}
 	if opts.RepoDir == "" || !isSafeRelPath(relPath) {
 		return nil, fmt.Errorf("invalid repository or path %q", relPath)
@@ -199,7 +213,7 @@ func ReadOldSideFile(ctx context.Context, opts changeset.Options, relPath string
 		}
 		spec = target + "^:" + clean
 	default:
-		spec = "HEAD:" + clean
+		spec = indexBase(opts) + ":" + clean
 	}
 	return readBlobBounded(ctx, opts.RepoDir, spec, maxBytes)
 }
@@ -294,13 +308,8 @@ func LoadFileStructuralDiff(ctx context.Context, opts changeset.Options, entry c
 	sopts := diff.StructuralOptions{IgnoreComments: opts.IgnoreComments}
 	dopts := diff.DifftOptions{TabWidth: opts.TabWidth, IgnoreComments: opts.IgnoreComments}
 	if opts.Source == changeset.SourceFiles {
-		oldInfo, err1 := os.Stat(opts.From)
-		newInfo, err2 := os.Stat(opts.To)
-		if err1 != nil || err2 != nil || !oldInfo.Mode().IsRegular() || !newInfo.Mode().IsRegular() || oldInfo.Size() > 2<<20 || newInfo.Size() > 2<<20 {
-			return changeset.FileDiff{}, false
-		}
-		oldSrc, err1 := os.ReadFile(opts.From)
-		newSrc, err2 := os.ReadFile(opts.To)
+		oldSrc, err1 := ReadOldSideFile(ctx, opts, entry.Path, 2<<20)
+		newSrc, err2 := ReadNewSideFile(ctx, opts, entry.Path, 2<<20)
 		if err1 != nil || err2 != nil {
 			return changeset.FileDiff{}, false
 		}
@@ -364,7 +373,7 @@ func LoadFileStructuralDiff(ctx context.Context, opts changeset.Options, entry c
 		newFromDisk = entry.Status != changeset.StatusDeleted
 	case changeset.SourceStaged:
 		if entry.Status != changeset.StatusAdded {
-			oldSpec = "HEAD:" + cleanOld
+			oldSpec = indexBase(opts) + ":" + cleanOld
 		}
 		if entry.Status != changeset.StatusDeleted {
 			newSpec = ":" + cleanNew
@@ -372,14 +381,14 @@ func LoadFileStructuralDiff(ctx context.Context, opts changeset.Options, entry c
 	default:
 		if opts.Staged {
 			if entry.Status != changeset.StatusAdded {
-				oldSpec = "HEAD:" + cleanOld
+				oldSpec = indexBase(opts) + ":" + cleanOld
 			}
 			if entry.Status != changeset.StatusDeleted {
 				newSpec = ":" + cleanNew
 			}
 		} else {
 			if entry.Status != changeset.StatusAdded && entry.Status != changeset.StatusUntracked {
-				oldSpec = "HEAD:" + cleanOld
+				oldSpec = indexBase(opts) + ":" + cleanOld
 			}
 			newFromDisk = entry.Status != changeset.StatusDeleted
 		}

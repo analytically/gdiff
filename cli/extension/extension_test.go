@@ -166,3 +166,25 @@ func TestExtensionInstallSupportsLeadingYesAndTildePath(t *testing.T) {
 		t.Fatalf("install --yes ~/my-tilde-ext failed (%d): %s", code, errBuf.String())
 	}
 }
+
+func TestFailedReplacementPreservesInstallation(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("PATH", t.TempDir())
+	for _, tc := range []struct{ name, src string }{{"npm-demo", "npm:demo"}, {"demo", "https://example.invalid/acme/demo.git"}} {
+		dir := filepath.Join(root, tc.name)
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "original")
+		if err := os.WriteFile(path, []byte("working"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if runInstall(t.Context(), root, tc.src, &out, &out) == 0 {
+			t.Fatal("installer unexpectedly succeeded")
+		}
+		if content, err := os.ReadFile(path); err != nil || string(content) != "working" {
+			t.Errorf("%s lost previous installation: %v", tc.src, err)
+		}
+	}
+}

@@ -34,6 +34,7 @@ type agentRespBtnHit struct {
 }
 
 type agentRespContext struct {
+	record  func() error
 	target  agents.Session
 	payload string
 	opts    agents.SendOptions
@@ -356,6 +357,7 @@ func (a *App) syncInlineAgentLayout(paneW int) {
 }
 
 func (a *App) cancelAgentResponse() {
+	a.agentRespCtx.record = nil
 	wasLoading := a.agentRespLoading
 	if a.agentRespCancel != nil {
 		a.agentRespCancel()

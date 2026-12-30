@@ -166,7 +166,7 @@ func TestUpdateContract(t *testing.T) {
 		{[]string{}, "nix", 1, "Update it through your Nix configuration", ""},
 		{[]string{}, "mise", 1, "Run `mise up gdiff` to update it.", ""},
 		{[]string{}, "dev", 1, "Run `go install github.com/analytically/gdiff/cmd/gdiff@latest` to update it.", ""},
-		{[]string{"--check"}, "dev", 0, "(installed with a local source build)", ""},
+		{[]string{"--check", "99.0.0"}, "dev", 0, "Target:    99.0.0", ""},
 		{[]string{"--method", "apt"}, "dev", 1, "", "Unknown update method: apt"},
 		{[]string{"--method", "curl", "not-a-version"}, "dev", 1, "", "Invalid version: not-a-version"},
 		{[]string{"--not-a-real-flag"}, "dev", 1, "", "--not-a-real-flag"},

@@ -102,6 +102,8 @@ func TestSquashCommitRangeInTempRepo(t *testing.T) {
 		return run("rev-parse", "HEAD")
 	}
 	base := commitFile("a.txt", "base\n", "base")
+	run("branch", "upstream", base)
+	run("branch", "--set-upstream-to=upstream")
 	h1 := commitFile("b.txt", "1\n", "feat: one")
 	h2 := commitFile("c.txt", "2\n", "feat: two")
 	h3 := commitFile("d.txt", "3\n", "feat: three")
@@ -112,6 +114,21 @@ func TestSquashCommitRangeInTempRepo(t *testing.T) {
 		{Hash: h2, Short: h2[:7], Subject: "feat: two", LocalOnly: true},
 		{Hash: h1, Short: h1[:7], Subject: "feat: one", LocalOnly: true},
 		{Hash: base, Short: base[:7], Subject: "base", LocalOnly: false},
+	}
+	hook := filepath.Join(dir, ".git", "hooks", "commit-msg")
+	run("config", "core.hooksPath", filepath.Dir(hook))
+	if err := os.MkdirAll(filepath.Dir(hook), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	app.squashOrFixupCommitRange(0, 2, false)
+	if head := run("rev-parse", "HEAD"); head != h3 || app.lastRewriteHead != "" {
+		t.Fatalf("bypassed commit-msg hook, HEAD=%s", head)
+	}
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
 	}
 	app.squashOrFixupCommitRange(0, 2, false)
 	if app.lastRewriteHead != h3 {

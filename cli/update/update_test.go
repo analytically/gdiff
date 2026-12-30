@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -121,6 +124,12 @@ func TestFetchLatestVersionAndCheckFlow(t *testing.T) {
 		t.Fatalf("newer version check failed: code=%d out=%q err=%q", code, out.String(), errBuf.String())
 	}
 
+	t.Setenv("GDIFF_INSTALL_SOURCE", "dev")
+	out.Reset()
+	if code := Run(t.Context(), Options{Check: true}, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "99.0.0") {
+		t.Errorf("local install skipped release check: %q", out.String())
+	}
+
 	// Non-200 HTTP response errors cleanly.
 	status = http.StatusInternalServerError
 	out.Reset()
@@ -138,5 +147,35 @@ func TestFetchLatestVersionAndCheckFlow(t *testing.T) {
 	code = Run(context.Background(), Options{Method: "brew", Check: true}, &out, &errBuf)
 	if code != 1 || !strings.Contains(errBuf.String(), "unexpected release tag") {
 		t.Fatalf("expected invalid tag error, got code=%d err=%q", code, errBuf.String())
+	}
+}
+
+func TestScriptInstallLocation(t *testing.T) {
+	if os.Getenv("GDIFF_TEST_INSTALL") == "1" {
+		if DetectSource() == SourceDev {
+			t.Fatal("installer path misidentified as development build")
+		}
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	path := filepath.Join(home, ".local", "bin", "gdiff")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(path, "-test.run=^TestScriptInstallLocation$")
+	cmd.Env = append(os.Environ(), "GDIFF_TEST_INSTALL=1", "GDIFF_INSTALL_DIR=", "GDIFF_INSTALL_SOURCE=", "HOME="+home)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
 	}
 }

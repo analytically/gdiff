@@ -227,3 +227,12 @@ func TestIndexAndParseFormatPatchLogPPlainMultiFileAndDirBPath(t *testing.T) {
 		t.Fatalf("parseDiffGitPaths('dir b/icon.png') = (%q, %q), want ('dir b/icon.png', 'dir b/icon.png')", oldP, newP)
 	}
 }
+
+func TestUntrackedNewline(t *testing.T) {
+	for _, s := range []string{"x", "x\n"} {
+		fd := BuildUntrackedDiff(changeset.FileEntry{}, []byte(s))
+		if fd.Hunks[0].Lines[0].NoNewline != (s == "x") {
+			t.Errorf("missing newline flag wrong for %q", s)
+		}
+	}
+}

@@ -358,7 +358,9 @@ func ParseSingleFileOpts(data []byte, entry changeset.FileEntry, buildSplitRows 
 				inHunk = false
 			}
 		case '\\':
-			// "\ No newline at end of file" - ignore silently.
+			if raw == "\\ No newline at end of file" && len(curHunk.Lines) > 0 {
+				curHunk.Lines[len(curHunk.Lines)-1].NoNewline = true
+			}
 		default:
 			inHunk = false
 		}
@@ -410,14 +412,16 @@ func BuildSplitRows(lines []changeset.DiffLine) []changeset.SplitRow {
 		ln := lines[i]
 		if ln.Kind == changeset.LineContext {
 			rows = append(rows, changeset.SplitRow{
-				HasOld:  true,
-				OldKind: changeset.LineContext,
-				OldNum:  ln.OldNum,
-				OldText: ln.Text,
-				HasNew:  true,
-				NewKind: changeset.LineContext,
-				NewNum:  ln.NewNum,
-				NewText: ln.Text,
+				HasOld:       true,
+				OldKind:      changeset.LineContext,
+				OldNum:       ln.OldNum,
+				OldText:      ln.Text,
+				OldNoNewline: ln.NoNewline,
+				HasNew:       true,
+				NewKind:      changeset.LineContext,
+				NewNum:       ln.NewNum,
+				NewText:      ln.Text,
+				NewNoNewline: ln.NoNewline,
 			})
 			i++
 			continue
@@ -449,6 +453,7 @@ func BuildSplitRows(lines []changeset.DiffLine) []changeset.SplitRow {
 				r.OldKind = changeset.LineDelete
 				r.OldNum = dl.OldNum
 				r.OldText = dl.Text
+				r.OldNoNewline = dl.NoNewline
 				r.OldASTSpans = dl.ASTSpans
 				r.OldASTSuppressed = dl.ASTSuppressed
 			}
@@ -458,6 +463,7 @@ func BuildSplitRows(lines []changeset.DiffLine) []changeset.SplitRow {
 				r.NewKind = changeset.LineAdd
 				r.NewNum = al.NewNum
 				r.NewText = al.Text
+				r.NewNoNewline = al.NoNewline
 				r.NewASTSpans = al.ASTSpans
 				r.NewASTSuppressed = al.ASTSuppressed
 			}
@@ -492,9 +498,10 @@ func BuildUntrackedDiff(entry changeset.FileEntry, content []byte) changeset.Fil
 	for i, raw := range lines {
 		raw = bytes.TrimSuffix(raw, []byte{'\r'})
 		hunk.Lines = append(hunk.Lines, changeset.DiffLine{
-			Kind:   changeset.LineAdd,
-			NewNum: i + 1,
-			Text:   string(raw),
+			Kind:      changeset.LineAdd,
+			NewNum:    i + 1,
+			Text:      string(raw),
+			NoNewline: i == len(lines)-1 && content[len(content)-1] != '\n',
 		})
 	}
 	hunk.SplitRows = BuildSplitRows(hunk.Lines)

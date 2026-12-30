@@ -12,8 +12,13 @@ import (
 func TestCommitStatsCacheAndFastLoad(t *testing.T) {
 	cacheHome := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", cacheHome)
+	t.Setenv("HOME", cacheHome)
+	t.Setenv("LocalAppData", cacheHome)
 
 	repo := t.TempDir()
+	if rel, err := filepath.Rel(cacheHome, commitStatsCachePath(repo)); err != nil || !filepath.IsLocal(rel) {
+		t.Fatal("commit stats test must use a private cache")
+	}
 	run := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", args...)

@@ -100,9 +100,14 @@ func LoadCommitMeta(ctx context.Context, repoDir, ref string) (CommitMeta, error
 	if err := validateGitRef(ref); err != nil {
 		return CommitMeta{}, err
 	}
+	oid, err := runGit(ctx, repoDir, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+	if err != nil {
+		return CommitMeta{}, fmt.Errorf("invalid commit %q: %w", ref, err)
+	}
+	ref = strings.TrimSpace(string(oid))
 	const sep = "\x1f"
 	format := "%H" + sep + "%h" + sep + "%P" + sep + "%D" + sep + "%an" + sep + "%ae" + sep + "%ad" + sep + "%ct" + sep + "%s" + sep + "%b"
-	cmd := exec.CommandContext(ctx, "git", "log", "-1", "--date=format-local:%Y-%m-%d %H:%M:%SZ", "--decorate=short", "--format="+format, "--end-of-options", ref)
+	cmd := exec.CommandContext(ctx, "git", "log", "-1", "--date=format-local:%Y-%m-%d %H:%M:%SZ", "--decorate=short", "--format="+format, "--end-of-options", ref, "--")
 	cmd.Dir = repoDir
 	cmd.Env = append(gitEnv(), "TZ=UTC")
 	var stdout, stderr bytes.Buffer

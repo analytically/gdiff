@@ -232,6 +232,17 @@ func TestPopulateBinarySizesUsesPersistentBatchCheck(t *testing.T) {
 			fdStaged.HasSizes, fdStaged.OldSize, len(newBytes), fdStaged.NewSize, len(stagedBytes))
 	}
 
+	checkIndex := func(want []byte) {
+		t.Helper()
+		spec := ":" + fd.Entry.Path
+		if b, err := readBlobBounded(ctx, repo, spec, 1024); err != nil || !bytes.Equal(b, want) {
+			t.Errorf("stale index contents via batch (%d bytes, want %d): %v", len(b), len(want), err)
+		}
+		if b := readBlobsBounded(ctx, repo, []string{spec}, 1024)[spec]; !bytes.Equal(b, want) {
+			t.Errorf("stale index contents via batch-command (%d bytes, want %d)", len(b), len(want))
+		}
+	}
+	checkIndex(stagedBytes)
 	// Verify working-tree, added, deleted, range, ref, missing, and early-return paths.
 	wtBytes := append([]byte{0, 5}, bytes.Repeat([]byte("w"), 400)...)
 	if err := os.WriteFile(filepath.Join(repo, "img with space.bin"), wtBytes, 0o644); err != nil {
@@ -242,7 +253,7 @@ func TestPopulateBinarySizesUsesPersistentBatchCheck(t *testing.T) {
 		Binary: true,
 	}
 	populateBinarySizes(ctx, changeset.Options{RepoDir: repo, Source: changeset.SourceWorkingTree}, &fdWT)
-	if !fdWT.HasSizes || fdWT.OldSize != int64(len(newBytes)) || fdWT.NewSize != int64(len(wtBytes)) {
+	if !fdWT.HasSizes || fdWT.OldSize != int64(len(stagedBytes)) || fdWT.NewSize != int64(len(wtBytes)) {
 		t.Fatalf("unexpected working-tree binary sizes: has=%v old=%d new=%d", fdWT.HasSizes, fdWT.OldSize, fdWT.NewSize)
 	}
 	fdAdded := changeset.FileDiff{
@@ -295,6 +306,20 @@ func TestPopulateBinarySizesUsesPersistentBatchCheck(t *testing.T) {
 	}
 	populateBinarySizes(ctx, changeset.Options{RepoDir: repo}, nil)
 	populateBinarySizes(ctx, changeset.Options{RepoDir: ""}, &fdAdded)
+	// Stage another blob while the persistent batch worker is still running.
+	if err := os.WriteFile(filepath.Join(repo, fd.Entry.Path), oldBytes, 0644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", fd.Entry.Path)
+	checkIndex(oldBytes)
+	if err := os.WriteFile(filepath.Join(repo, fd.Entry.Path), newBytes[:55], 0644); err != nil {
+		t.Fatal(err)
+	}
+	fd.OldSize, fd.NewSize = 0, 0
+	populateBinarySizes(ctx, changeset.Options{RepoDir: repo, Source: changeset.SourceWorkingTree}, &fd)
+	if fd.OldSize != int64(len(oldBytes)) || fd.NewSize != 55 {
+		t.Errorf("expected index vs disk sizes, got %d %d", fd.OldSize, fd.NewSize)
+	}
 }
 
 func TestBoundedBufAndEdgeCases(t *testing.T) {

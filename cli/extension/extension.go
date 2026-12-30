@@ -147,6 +147,18 @@ func runInstall(ctx context.Context, root, source string, stdout, stderr io.Writ
 		return 1
 	}
 
+	stage, err := os.MkdirTemp(root, ".install-*")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.RemoveAll(stage)
+		}
+	}()
+	next := filepath.Join(stage, "next")
 	var rec Record
 	switch {
 	case strings.HasPrefix(source, "npm:"):
@@ -166,19 +178,18 @@ func runInstall(ctx context.Context, root, source string, stdout, stderr io.Writ
 			fmt.Fprintf(stderr, "Invalid npm package name %q\n", name)
 			return 2
 		}
-		_ = os.RemoveAll(dest)
-		if err := os.MkdirAll(dest, 0o755); err != nil {
+		if err := os.MkdirAll(next, 0o755); err != nil {
 			fmt.Fprintf(stderr, "Failed to create dir: %v\n", err)
 			return 1
 		}
-		cmd := exec.CommandContext(ctx, "npm", "install", "--prefix", dest, "--ignore-scripts", "--no-audit", "--no-fund", "--", spec)
+		cmd := exec.CommandContext(ctx, "npm", "install", "--prefix", next, "--ignore-scripts", "--no-audit", "--no-fund", "--", spec)
 		cmd.Stdout = stdout
 		cmd.Stderr = stderr
 		if err := cmd.Run(); err != nil {
 			fmt.Fprintf(stderr, "npm install failed: %v\n", err)
 			return 1
 		}
-		rec = Record{Name: "npm:" + name, Source: source, Kind: "npm", Version: readPkgVersion(filepath.Join(dest, "node_modules", name, "package.json")), Path: dest, InstalledAt: time.Now().UTC()}
+		rec = Record{Name: "npm:" + name, Source: source, Kind: "npm", Version: readPkgVersion(filepath.Join(next, "node_modules", name, "package.json")), Path: dest, InstalledAt: time.Now().UTC()}
 
 	case isLocalPath(source):
 		expanded := expandHomePath(source)
@@ -197,8 +208,7 @@ func runInstall(ctx context.Context, root, source string, stdout, stderr io.Writ
 			fmt.Fprintf(stderr, "Invalid extension directory name %q\n", name)
 			return 2
 		}
-		_ = os.RemoveAll(dest)
-		if err := os.Symlink(abs, dest); err != nil {
+		if err := os.Symlink(abs, next); err != nil {
 			fmt.Fprintf(stderr, "Failed to link extension: %v\n", err)
 			return 1
 		}
@@ -215,12 +225,11 @@ func runInstall(ctx context.Context, root, source string, stdout, stderr io.Writ
 			fmt.Fprintf(stderr, "Invalid extension name %q\n", name)
 			return 2
 		}
-		_ = os.RemoveAll(dest)
 		args := []string{"clone", "--depth", "1"}
 		if ref != "" {
 			args = append(args, "--branch", ref)
 		}
-		args = append(args, "--", gitURL, dest)
+		args = append(args, "--", gitURL, next)
 		cmd := exec.CommandContext(ctx, "git", args...)
 		cmd.Stdout = stdout
 		cmd.Stderr = stderr
@@ -228,12 +237,35 @@ func runInstall(ctx context.Context, root, source string, stdout, stderr io.Writ
 			fmt.Fprintf(stderr, "git clone failed: %v\n", err)
 			return 1
 		}
-		commit := gitHead(ctx, dest)
-		rec = Record{Name: name, Source: source, Kind: "git", Version: readPkgVersion(filepath.Join(dest, "package.json")), Commit: commit, Path: dest, InstalledAt: time.Now().UTC()}
+		commit := gitHead(ctx, next)
+		rec = Record{Name: name, Source: source, Kind: "git", Version: readPkgVersion(filepath.Join(next, "package.json")), Commit: commit, Path: dest, InstalledAt: time.Now().UTC()}
 	}
 
-	if err := saveRecord(root, rec); err != nil {
-		fmt.Fprintf(stderr, "Failed to write install record: %v\n", err)
+	// Keep the previous install recoverable until both replacements succeed.
+	backup := filepath.Join(stage, "previous")
+	hadPrevious := true
+	if err := os.Rename(rec.Path, backup); os.IsNotExist(err) {
+		hadPrevious = false
+	} else if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if err = os.Rename(next, rec.Path); err == nil {
+		if err = saveRecord(root, rec); err != nil {
+			if moveErr := os.Rename(rec.Path, next); moveErr != nil {
+				cleanup = false
+				fmt.Fprintf(stderr, "Failed to move replacement aside: %v (backup %s)\n", moveErr, backup)
+			}
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "Failed to install %s: %v\n", rec.Name, err)
+		if hadPrevious {
+			if restoreErr := os.Rename(backup, rec.Path); restoreErr != nil {
+				cleanup = false
+				fmt.Fprintf(stderr, "Failed to restore installation from %s: %v\n", backup, restoreErr)
+			}
+		}
 		return 1
 	}
 	fmt.Fprintf(stdout, "Installed %s (%s)\n", rec.Name, rec.Source)
@@ -334,7 +366,19 @@ func saveRecord(root string, r Record) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(mf, data, 0o644)
+	tmp, err := os.CreateTemp(root, ".record-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	_, err = tmp.Write(data)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), mf)
 }
 
 func isLocalPath(s string) bool {

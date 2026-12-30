@@ -223,14 +223,6 @@ func (a *App) sendDirectOrPick(ctx context.Context, kind sendPayloadKind, msg st
 				break
 			}
 		}
-		if pick < 0 {
-			for i, s := range sessions {
-				if strings.EqualFold(string(s.Provider), defLow) {
-					pick = i
-					break
-				}
-			}
-		}
 		// Never fall through to `omarchy agent prompt <argv>` when AGY is the default agent;
 		// route straight to a fresh warm `agy acp --stdio` session (no argv size limit).
 		if pick < 0 && defLow == string(agents.ProviderAGY) {
@@ -250,9 +242,6 @@ func (a *App) sendDirectOrPick(ctx context.Context, kind sendPayloadKind, msg st
 				break
 			}
 		}
-	}
-	if pick < 0 && len(sessions) == 1 {
-		pick = 0
 	}
 	if pick < 0 {
 		a.openAgentPickerWithMessage(ctx, kind, msg)
@@ -279,7 +268,7 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 		return
 	}
 	target := sessions[a.agentCursor]
-	payload, err := a.buildAgentPayload(ctx, a.agentKind, a.agentMessage)
+	payload, record, err := a.buildAgentPayload(ctx, a.agentKind, a.agentMessage)
 	if err != nil {
 		a.pendingAgentDocked = false
 		a.statusMsg = "agent payload error: " + err.Error()
@@ -327,6 +316,7 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 				anchored = false
 			}
 		}
+		a.cancelAgentResponse()
 		a.clearInlineAgentBlocks()
 		a.agentRespOpen = true
 		a.agentRespLoading = true
@@ -352,6 +342,7 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 			a.agentRespAnchorY = a.diffTopY() + 1
 		}
 		a.agentRespCtx = agentRespContext{
+			record:  record,
 			target:  target,
 			payload: payload,
 			opts:    sendOpts,
@@ -365,7 +356,6 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 		a.commitPromptFocused = false
 		a.clearSelection()
 		a.statusMsg = "asking " + string(target.Provider) + "…"
-		a.cancelAgentResponse()
 		reqCtx, cancel := context.WithCancel(a.runCtx)
 		a.agentRespCancel = cancel
 		gen := a.agentRespGen
@@ -374,7 +364,7 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 		return
 	}
 	a.pendingAgentDocked = false
-	msg, err := agents.Send(ctx, target, payload)
+	msg, done, err := agents.StartSend(ctx, target, payload)
 	if err != nil {
 		// Copy to clipboard so the user never loses the payload if a CLI isn't ready.
 		_ = copyToClipboard(payload)
@@ -386,18 +376,60 @@ func (a *App) dispatchToSelectedAgent(ctx context.Context) {
 	a.commitPromptFocused = false
 	a.clearSelection()
 	a.statusMsg = formatAgentSendStatus(target, msg)
+	if done == nil {
+		a.finishHandoff(&agentHandoffEvent{record: record})
+		return
+	}
+	screen := a.screen
+	if screen == nil {
+		return
+	}
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		select {
+		case <-ctx.Done():
+		case err := <-done:
+			_ = screen.PostEvent(&agentHandoffEvent{when: time.Now(), provider: target.Provider, record: record, err: err})
+		}
+	}()
+}
+
+type agentHandoffEvent struct {
+	when     time.Time
+	provider agents.Provider
+	record   func() error
+	err      error
+}
+
+func (e *agentHandoffEvent) When() time.Time { return e.when }
+
+func (a *App) finishHandoff(e *agentHandoffEvent) {
+	if e.err != nil {
+		a.statusMsg = fmt.Sprintf("%s handoff failed: %v", e.provider, e.err)
+		return
+	}
+	if e.provider != "" {
+		a.statusMsg = fmt.Sprintf("%s handoff completed", e.provider)
+	}
+	if e.record != nil {
+		if err := e.record(); err != nil {
+			a.statusMsg += " (review log: " + err.Error() + ")"
+		}
+	}
 }
 
 func formatAgentSendStatus(target agents.Session, msg string) string {
 	if target.Provider == agents.ProviderOmarchy {
 		if defName, _ := defaultOmarchyAgentAndModel(); defName != "" {
-			return "sent to " + defName
+			return strings.Replace(msg, "omarchy", defName, 1)
 		}
 	}
 	return msg
 }
 
-func (a *App) buildAgentPayload(ctx context.Context, kind sendPayloadKind, extraMsg string) (string, error) {
+func (a *App) buildAgentPayload(ctx context.Context, kind sendPayloadKind, extraMsg string) (string, func() error, error) {
+	var record func() error
 	extraMsg = strings.TrimSpace(extraMsg)
 	selCtx := a.selectedCodeContext()
 	switch kind {
@@ -412,7 +444,7 @@ func (a *App) buildAgentPayload(ctx context.Context, kind sendPayloadKind, extra
 		}
 		pack, meta, err := git.BuildAgentReviewPack(ctx, a.opts.RepoDir, ref, a.notes, a.opts.Pathspecs, a.cov)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if a.reviews != nil {
 			var noteSummaries []string
@@ -421,10 +453,13 @@ func (a *App) buildAgentPayload(ctx context.Context, kind sendPayloadKind, extra
 			}
 			branch := reviewlog.CurrentBranch(ctx, a.opts.RepoDir)
 			prev := a.reviews.EntryFor(meta.Subject, meta.Body, meta.Hash)
-			a.reviews.RecordSent(meta.Hash, meta.Short, meta.Subject, meta.Body, branch, noteSummaries, a.uncoveredAddedCount())
-			_ = a.reviews.Save()
-			if prev != nil && len(prev.Rounds) > 1 {
-				pack = fmtPreviousRounds(prev.Rounds[:len(prev.Rounds)-1]) + "\n" + pack
+			store, uncovered := a.reviews, a.uncoveredAddedCount()
+			record = func() error {
+				store.RecordSent(meta.Hash, meta.Short, meta.Subject, meta.Body, branch, noteSummaries, uncovered)
+				return store.Save()
+			}
+			if prev != nil && len(prev.Rounds) > 0 {
+				pack = fmtPreviousRounds(prev.Rounds) + "\n" + pack
 			}
 		}
 		var parts []string
@@ -435,41 +470,41 @@ func (a *App) buildAgentPayload(ctx context.Context, kind sendPayloadKind, extra
 			parts = append(parts, selCtx)
 		}
 		parts = append(parts, pack)
-		return strings.Join(parts, "\n\n"), nil
+		return strings.Join(parts, "\n\n"), record, nil
 
 	case sendKindPointer:
 		if strings.Contains(extraMsg, "Selected ") {
-			return extraMsg, nil
+			return extraMsg, nil, nil
 		}
 		if selCtx != "" {
 			if extraMsg != "" {
-				return extraMsg + "\n\n" + selCtx, nil
+				return extraMsg + "\n\n" + selCtx, nil, nil
 			}
-			return selCtx, nil
+			return selCtx, nil, nil
 		}
 		ptr := a.activeCodePointer()
 		if extraMsg != "" {
-			return ptr + "\n" + extraMsg, nil
+			return ptr + "\n" + extraMsg, nil, nil
 		}
-		return ptr, nil
+		return ptr, nil, nil
 
 	case sendKindMessage:
 		if strings.Contains(extraMsg, "Selected ") {
-			return extraMsg, nil
+			return extraMsg, nil, nil
 		}
 		if selCtx != "" {
 			if extraMsg == "" {
-				return selCtx, nil
+				return selCtx, nil, nil
 			}
-			return extraMsg + "\n\n" + selCtx, nil
+			return extraMsg + "\n\n" + selCtx, nil, nil
 		}
 		ptr := a.activeCodePointer()
 		if extraMsg == "" {
-			return ptr, nil
+			return ptr, nil, nil
 		}
-		return extraMsg + "\n\nContext:\n" + ptr, nil
+		return extraMsg + "\n\nContext:\n" + ptr, nil, nil
 	}
-	return "", fmt.Errorf("unknown payload kind")
+	return "", nil, fmt.Errorf("unknown payload kind")
 }
 
 // activeCodePointer returns the selected code range (if active) or a concise `path:line`

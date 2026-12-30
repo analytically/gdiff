@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/diff"
@@ -57,6 +58,7 @@ type fileSlot struct {
 	mdTableDiff         *changeset.FileDiff
 	mdTableGaps         int
 	rowCount            int
+	wrapOffsets         [][]int // cumulative visual row starts per wrapped hunk, including its end
 	// Cached hunk start offsets relative to the file's start row.
 	hunkOffsets []int
 	// Expanded collapsed-context gaps keyed by hunk index:
@@ -328,7 +330,7 @@ func (s *fileSlot) lineWidths(tabW int) (delW, addW, ctxW, maxOldNum, maxNewNum 
 			if ln.NewNum > maxNewNum {
 				maxNewNum = ln.NewNum
 			}
-			lw := codeDisplayWidth(ln.Text, tabW)
+			lw := codeDisplayWidth(lineWithEOF(ln.Text, ln.NoNewline), tabW)
 			switch ln.Kind {
 			case changeset.LineDelete:
 				if lw > delW {
@@ -765,17 +767,19 @@ const (
 )
 
 type streamRow struct {
-	kind        streamRowKind
-	fileIdx     int
-	hunkIdx     int
-	lineIdx     int
-	oldLineIdx  int
-	gap         gapKind
-	gapAct      gapAction
-	gapExpanded bool
-	message     string
-	hunkHeader  string // optional inline @@ header merged into a collapsed gap bar
-	cardID      string // optional persisted inline agent card ID
+	continuation int
+	visualRows   int
+	kind         streamRowKind
+	fileIdx      int
+	hunkIdx      int
+	lineIdx      int
+	oldLineIdx   int
+	gap          gapKind
+	gapAct       gapAction
+	gapExpanded  bool
+	message      string
+	hunkHeader   string // optional inline @@ header merged into a collapsed gap bar
+	cardID       string // optional persisted inline agent card ID
 }
 
 // hunkHasInlineGap reports whether hunk hi is preceded by a positive line gap
@@ -839,8 +843,78 @@ func estimateFileRows(e changeset.FileEntry, hunkHeaders bool) int {
 	return 1 + n + 1
 }
 
+func lineWithEOF(text string, missing bool) string {
+	if missing {
+		return text + "  [No newline at end of file]"
+	}
+	return text
+}
+
+type wrapGeometry struct{ unified, left, right, tab int }
+
+// Store a prefix sum only for hunks with continuation lines. Offset n is the
+// total visual height of the first n logical lines.
+func (s *fileSlot) visualOffset(hi, n int) int {
+	if hi >= 0 && hi < len(s.wrapOffsets) && n >= 0 && n < len(s.wrapOffsets[hi]) {
+		return s.wrapOffsets[hi][n]
+	}
+	return n
+}
+
+func (s *fileSlot) indexWrap(hi int, split bool, w wrapGeometry) int {
+	h := &s.diff.Hunks[hi]
+	n := len(h.Lines)
+	if split {
+		n = len(h.SplitRows)
+	}
+	if w.tab == 0 || (!split && w.unified < 8) || (split && min(w.left, w.right) < 6) {
+		return n
+	}
+	width := w.tab
+	if width == 4 && isAssemblyFile(slotHLPath(s)) {
+		width = 8
+	}
+	height := func(text string, cols int) int {
+		if len(text) <= cols && !strings.Contains(text, "\t") {
+			return 1
+		}
+		return len(wrapLineOffsets(text, cols, width))
+	}
+	var offsets []int
+	sum := 0
+	for i := range n {
+		var rows int
+		if split {
+			r := h.SplitRows[i]
+			rows = max(height(lineWithEOF(r.OldText, r.OldNoNewline), w.left), height(lineWithEOF(r.NewText, r.NewNoNewline), w.right))
+		} else {
+			ln := h.Lines[i]
+			rows = height(lineWithEOF(ln.Text, ln.NoNewline), w.unified)
+		}
+		if rows > 1 && offsets == nil {
+			offsets = make([]int, n+1)
+			for j := 0; j < i; j++ {
+				offsets[j] = j
+			}
+		}
+		if offsets != nil {
+			offsets[i] = sum
+		}
+		sum += rows
+	}
+	if offsets != nil {
+		if s.wrapOffsets == nil {
+			s.wrapOffsets = make([][]int, len(s.diff.Hunks))
+		}
+		offsets[n] = sum
+		s.wrapOffsets[hi] = offsets
+	}
+	return sum
+}
+
 // computeFileRows calculates the exact visual row count for a file slot.
-func computeFileRows(slot *fileSlot, split bool, hunkHeaders bool, fileGap, hunkGap int) int {
+func computeFileRows(slot *fileSlot, split bool, hunkHeaders bool, fileGap, hunkGap int, w wrapGeometry) int {
+	slot.wrapOffsets = nil
 	if fileGap < 0 {
 		fileGap = 1
 	}
@@ -893,11 +967,8 @@ func computeFileRows(slot *fileSlot, split bool, hunkHeaders bool, fileGap, hunk
 			if len(fd.Hunks[hi].SplitRows) == 0 && len(fd.Hunks[hi].Lines) > 0 {
 				fd.Hunks[hi].SplitRows = diff.BuildSplitRows(fd.Hunks[hi].Lines)
 			}
-			rows += len(fd.Hunks[hi].SplitRows)
-		} else {
-			rows += len(fd.Hunks[hi].Lines)
 		}
-		rows += slot.inlineHunkHeight(hi)
+		rows += slot.indexWrap(hi, split, w) + slot.inlineHunkHeight(hi)
 	}
 	slot.hunkOffsets = offsets
 	if len(fd.Hunks) > 0 && slot.totalLines > 0 && !isAST {
@@ -1011,7 +1082,7 @@ func resolveStreamRow(slot *fileSlot, fileIdx, localRow int, split, hunkHeaders 
 		if split {
 			hunkBodyLen = len(prev.SplitRows)
 		}
-		hunkBodyLen += slot.inlineHunkHeight(hi)
+		hunkBodyLen = slot.visualOffset(hi, hunkBodyLen) + slot.inlineHunkHeight(hi)
 		hunkEnd := slot.hunkOffsets[hi] + hunkBodyLen
 		if hunkHeaders && !hunkHasInlineGap(slot, hi) {
 			hunkEnd++
@@ -1084,12 +1155,12 @@ func resolveStreamRow(slot *fileSlot, fileIdx, localRow int, split, hunkHeaders 
 			if !b.active || b.hunkIdx != hi || b.height <= 0 {
 				continue
 			}
-			anchor := b.lineIdx + shift
+			anchor := slot.visualOffset(hi, min(hunkLen, max(1, b.lineIdx+1))) - 1 + shift
 			if anchor < 0 {
 				anchor = 0
 			}
-			if anchor >= hunkLen+shift {
-				anchor = hunkLen + shift - 1
+			if anchor >= slot.visualOffset(hi, hunkLen)+shift {
+				anchor = slot.visualOffset(hi, hunkLen) + shift - 1
 			}
 			if inner > anchor && inner <= anchor+b.height {
 				return streamRow{kind: rowInlineAgent, fileIdx: fileIdx, hunkIdx: hi, lineIdx: inner - (anchor + 1), cardID: b.cardID}
@@ -1100,14 +1171,17 @@ func resolveStreamRow(slot *fileSlot, fileIdx, localRow int, split, hunkHeaders 
 		}
 		inner -= shift
 	}
-	if split {
-		if inner >= 0 && inner < len(fd.Hunks[hi].SplitRows) {
-			return streamRow{kind: rowSplitLine, fileIdx: fileIdx, hunkIdx: hi, lineIdx: inner}
+	if inner >= 0 && inner < slot.visualOffset(hi, hunkLen) {
+		line := inner
+		if hi < len(slot.wrapOffsets) && len(slot.wrapOffsets[hi]) > 0 {
+			offsets := slot.wrapOffsets[hi]
+			line = sort.Search(len(offsets), func(i int) bool { return offsets[i] > inner }) - 1
 		}
-	} else {
-		if inner >= 0 && inner < len(fd.Hunks[hi].Lines) {
-			return streamRow{kind: rowUnifiedLine, fileIdx: fileIdx, hunkIdx: hi, lineIdx: inner}
+		kind := rowUnifiedLine
+		if split {
+			kind = rowSplitLine
 		}
+		return streamRow{kind: kind, fileIdx: fileIdx, hunkIdx: hi, lineIdx: line, continuation: inner - slot.visualOffset(hi, line), visualRows: slot.visualOffset(hi, line+1) - inner}
 	}
 	// Trailing expand-down gap after the last hunk.
 	if hi == len(fd.Hunks)-1 && slot.totalLines > 0 {
@@ -1117,7 +1191,7 @@ func resolveStreamRow(slot *fileSlot, fileIdx, localRow int, split, hunkHeaders 
 		if split {
 			hunkBodyLen = len(last.SplitRows)
 		}
-		hunkBodyLen += slot.inlineHunkHeight(hi)
+		hunkBodyLen = slot.visualOffset(hi, hunkBodyLen) + slot.inlineHunkHeight(hi)
 		afterHunk := slot.hunkOffsets[hi] + hunkBodyLen
 		if hunkHeaders && !hunkHasInlineGap(slot, hi) {
 			afterHunk++
@@ -1165,6 +1239,7 @@ func splitForFile(slot *fileSlot, split, smart bool) bool {
 
 // layoutIndex maintains prefix sums of file row counts for O(log N) lookup.
 type layoutIndex struct {
+	wrap      wrapGeometry
 	offsets   []int
 	totalRows int
 	fileGap   int
@@ -1191,7 +1266,7 @@ func (l *layoutIndex) rebuild(slots []fileSlot, split, hunkHeaders bool) {
 	}
 	sum := 0
 	for i := range slots {
-		rc := computeFileRows(&slots[i], splitForFile(&slots[i], split, l.smart), hunkHeaders, l.fileGap, l.hunkGap)
+		rc := computeFileRows(&slots[i], splitForFile(&slots[i], split, l.smart), hunkHeaders, l.fileGap, l.hunkGap, l.wrap)
 		slots[i].rowCount = rc
 		l.offsets[i] = sum
 		sum += rc
@@ -1203,7 +1278,7 @@ func (l *layoutIndex) rebuild(slots []fileSlot, split, hunkHeaders bool) {
 func (l *layoutIndex) updateFile(slots []fileSlot, idx int, split, hunkHeaders bool) int {
 	l.seq++
 	oldCount := slots[idx].rowCount
-	newCount := computeFileRows(&slots[idx], splitForFile(&slots[idx], split, l.smart), hunkHeaders, l.fileGap, l.hunkGap)
+	newCount := computeFileRows(&slots[idx], splitForFile(&slots[idx], split, l.smart), hunkHeaders, l.fileGap, l.hunkGap, l.wrap)
 	slots[idx].rowCount = newCount
 	delta := newCount - oldCount
 	if delta == 0 {

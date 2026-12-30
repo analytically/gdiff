@@ -238,13 +238,21 @@ func TestRound2TUIAuditFindings(t *testing.T) {
 		}
 
 		// 3) Reloading into working-tree diff must clear stale commitHash/commitShort.
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel() // pre-cancelled so background git LoadIndex exits immediately
-		app.applySessionReload(ctx, session.Request{
+		dir, _ := initTestRepo(t)
+		app.opts.RepoDir = dir
+		app.applySessionReload(t.Context(), session.Request{
 			Action:     "reload",
 			ReloadArgs: []string{"diff"},
 		})
 		app.wg.Wait()
+		for sim.HasPendingEvent() {
+			if ev, ok := sim.PollEvent().(*indexRefreshedEvent); ok {
+				if ev.err != nil {
+					t.Fatal(ev.err)
+				}
+				app.applyManualRefresh(ev)
+			}
+		}
 		if app.commitHash != "" || app.commitShort != "" {
 			t.Fatalf("applySessionReload(diff) kept commitHash=%q commitShort=%q, want empty", app.commitHash, app.commitShort)
 		}

@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -198,5 +200,43 @@ func TestWalkJSONLDiscoversNewestPast100OldFilesAndUTF8Truncation(t *testing.T) 
 	}
 	if s := truncateOneLine("hello", 0); s != "" {
 		t.Fatalf("truncateOneLine(maxLen=0) = %q, want empty", s)
+	}
+}
+
+func TestSendDistinguishesLaunchFromDelivery(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell stub")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	msg, err := Send(t.Context(), Session{Provider: ProviderClaude, ID: "fake-test"}, "test")
+	if err == nil && !strings.Contains(msg, "started") {
+		t.Errorf("unconfirmed launch reported as %q", msg)
+	}
+}
+
+func TestDiscoverNestedRepository(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PATH", home)
+	t.Setenv("ANTIGRAVITY_LS_ADDRESS", "")
+	parent := filepath.Join(home, "parent")
+	child := filepath.Join(parent, "child")
+	dir := filepath.Join(home, ".claude", "projects", "p1")
+	for _, path := range []string{filepath.Join(parent, ".git"), filepath.Join(child, ".git"), dir} {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, pair := range [][2]string{{parent, child}, {child, parent}} {
+		if err := os.WriteFile(filepath.Join(dir, "one.jsonl"), fmt.Appendf(nil, "{\"cwd\":%q}\n", pair[1]), 0600); err != nil {
+			t.Fatal(err)
+		}
+		list := DiscoverWithConfig(t.Context(), pair[0], Config{HomeDir: home})
+		if len(list) != 1 || list[0].SameRepo {
+			t.Errorf("different Git roots marked as matching: %v", list)
+		}
 	}
 }

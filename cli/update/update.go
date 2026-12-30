@@ -26,6 +26,7 @@ const (
 	SourceMise     Source = "mise"
 	SourcePacman   Source = "pacman"
 	SourceCurl     Source = "curl"
+	SourceLocal    Source = "local"
 	SourceDev      Source = "dev"
 )
 
@@ -63,7 +64,7 @@ func ParseVersion(val string) (string, error) {
 func DetectSource() Source {
 	if raw := strings.ToLower(strings.TrimSpace(os.Getenv("GDIFF_INSTALL_SOURCE"))); raw != "" {
 		switch Source(raw) {
-		case SourceNPM, SourceHomebrew, SourceNix, SourceMise, SourcePacman, SourceCurl, SourceDev:
+		case SourceNPM, SourceHomebrew, SourceNix, SourceMise, SourcePacman, SourceCurl, SourceLocal, SourceDev:
 			return Source(raw)
 		}
 	}
@@ -73,6 +74,16 @@ func DetectSource() Source {
 	}
 	if real, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = real
+	}
+	// The installer and local source builds can share this directory.
+	dir := os.Getenv("GDIFF_INSTALL_DIR")
+	if dir == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			dir = filepath.Join(home, ".local", "bin")
+		}
+	}
+	if real, err := filepath.EvalSymlinks(dir); dir != "" && err == nil && filepath.Dir(exe) == real {
+		return SourceLocal
 	}
 	lower := strings.ToLower(filepath.ToSlash(exe))
 	switch {
@@ -97,6 +108,8 @@ func describeSource(s Source) string {
 		return "Homebrew"
 	case SourceNix:
 		return "Nix"
+	case SourceLocal:
+		return "a local binary"
 	case SourceDev:
 		return "a local source build"
 	case SourceCurl:
@@ -133,7 +146,7 @@ func Run(ctx context.Context, opts Options, stdout, stderr io.Writer) int {
 		src = override
 	}
 
-	if src == SourceNix || src == SourceMise || src == SourcePacman || src == SourceDev {
+	if src == SourceNix || src == SourceMise || src == SourcePacman || (!opts.Check && (src == SourceDev || src == SourceLocal)) {
 		fmt.Fprintf(stdout, "gdiff %s (installed with %s)\n", version.Version, describeSource(src))
 		switch src {
 		case SourceNix:
@@ -142,7 +155,7 @@ func Run(ctx context.Context, opts Options, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, "Run `mise up gdiff` to update it.")
 		case SourcePacman:
 			fmt.Fprintln(stdout, "Run `pacman -Syu gdiff` to update it.")
-		case SourceDev:
+		case SourceDev, SourceLocal:
 			fmt.Fprintln(stdout, "Run `go install github.com/analytically/gdiff/cmd/gdiff@latest` to update it.")
 		}
 		if opts.Check {

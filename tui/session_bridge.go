@@ -9,7 +9,6 @@ import (
 
 	"github.com/analytically/gdiff/agent/session"
 	"github.com/analytically/gdiff/core/changeset"
-	"github.com/analytically/gdiff/vcs/git"
 )
 
 func (a *App) startLiveSession(ctx context.Context) {
@@ -347,6 +346,13 @@ func parseSessionReloadOptions(base changeset.Options, sourcePath string, args [
 			next.From = pos[0]
 			next.To = pos[1]
 			next.Label = filepath.Base(pos[0]) + " ↔ " + filepath.Base(pos[1])
+		} else if next.Staged {
+			next.Source = changeset.SourceStaged
+			next.Label = "staged"
+			if len(pos) > 0 {
+				next.Target = pos[0]
+				next.Label = "staged vs " + pos[0]
+			}
 		} else if len(pos) >= 2 {
 			next.Source = changeset.SourceRange
 			next.From = pos[0]
@@ -356,9 +362,6 @@ func parseSessionReloadOptions(base changeset.Options, sourcePath string, args [
 			next.Source = changeset.SourceRef
 			next.Target = pos[0]
 			next.Label = pos[0]
-		} else if next.Staged {
-			next.Source = changeset.SourceStaged
-			next.Label = "staged"
 		} else {
 			next.Source = changeset.SourceWorkingTree
 			next.Label = "working tree"
@@ -393,42 +396,7 @@ func (a *App) applySessionReload(ctx context.Context, req session.Request) {
 		a.reloadActiveView(ctx)
 		return
 	}
-	a.stopMomentum()
-	a.currentLine = 0
 	next := parseSessionReloadOptions(a.opts, req.SourcePath, args)
-	a.mu.Lock()
-	a.opts = next
-	a.generation++
-	a.syncWorkerGenerationLocked()
-	a.workQueue = nil
-	clear(a.inFlight)
-	clear(a.dirtyInFlight)
-	a.mu.Unlock()
-	a.commitMeta = nil
-	a.commitHash = ""
-	a.commitShort = ""
-	if next.Source == changeset.SourceShow {
-		if meta, err := git.LoadCommitMeta(ctx, next.RepoDir, next.Target); err == nil {
-			a.commitMeta = &meta
-			a.commitHash = meta.Hash
-			a.commitShort = meta.Short
-		}
-	}
-	screen := a.screen
-	gen := a.generation
-	a.wg.Add(1)
-	go func() {
-		defer a.wg.Done()
-		entries, err := git.LoadIndex(ctx, next)
-		if ctx.Err() != nil || screen == nil {
-			return
-		}
-		_ = screen.PostEvent(&indexRefreshedEvent{
-			when:    time.Now(),
-			gen:     gen,
-			entries: entries,
-			err:     err,
-		})
-	}()
-	a.statusMsg = "reloaded via session"
+	a.loadReview(ctx, next, true)
+	a.statusMsg = "reloading via session…"
 }

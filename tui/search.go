@@ -268,7 +268,7 @@ func (a *App) triggerSearch(ctx context.Context) {
 			loadedMap[e.Path] = filterDiffForSearchOpts(*a.slots[i].rawDiff, opts)
 		} else if cachedFD, ok := a.searchDiffCache[e.Path]; ok && cachedFD.Loaded {
 			loadedMap[e.Path] = filterDiffForSearchOpts(cachedFD, opts)
-		} else if scope == search.ScopeModified && isHistoricalDiff && opts.RepoDir != "" && !e.Binary {
+		} else if scope == search.ScopeModified && (isHistoricalDiff || opts.Source == changeset.SourcePatch || opts.Source == changeset.SourceFiles) && !e.Binary {
 			unloadedEntries = append(unloadedEntries, e)
 		}
 	}
@@ -580,6 +580,11 @@ func (a *App) jumpToCommitFromSearch(hash, query string) {
 	}
 }
 
+func (a *App) matchScrollRow(target, hdrH int) int {
+	pad := min(a.opts.ScrollOff, max(0, (a.bodyH()-1)/2))
+	return max(min(target, hdrH), target-pad)
+}
+
 func (a *App) jumpToSearchMatch() {
 	q := strings.TrimSpace(a.searchBuf)
 	a.searchQuery = q
@@ -664,6 +669,9 @@ func (a *App) jumpToSearchMatch() {
 					}
 				}
 			}
+		}
+		if m.Line > 0 {
+			targetRow = a.matchScrollRow(targetRow, hdrH)
 		}
 		a.scrollY = targetRow
 		a.lastFindJumpY = targetRow

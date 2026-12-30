@@ -202,7 +202,7 @@ func TestDiffModeAgentBarSelectTextAndSendWithComment(t *testing.T) {
 	}
 
 	// 5) Built payload must include the user's comment, exact file:startLine-endLine, and selected code snippet!
-	payload, err := app.buildAgentPayload(t.Context(), app.agentKind, app.agentMessage)
+	payload, _, err := app.buildAgentPayload(t.Context(), app.agentKind, app.agentMessage)
 	if err != nil {
 		t.Fatalf("buildAgentPayload failed: %v", err)
 	}

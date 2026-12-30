@@ -170,7 +170,7 @@ files.forEach((f, idx) => {
   card.id = 'f-' + idx;
   card.innerHTML = '<div class="file-hdr"><span>' + esc(f.status || 'M') + ' ' + esc(f.path) + '</span><label><input type="checkbox" /> Viewed</label></div>';
   const pre = document.createElement('pre');
-  const lines = (f.patch || '').split('\n');
+  const lines = (f.patch || (f.binary ? 'Binary file' : 'Patch unavailable in this snapshot. Open the file in gdiff to review it.')).split('\n');
   lines.forEach(line => {
     const div = document.createElement('div');
     div.className = 'ln' + (line.startsWith('@@') ? ' hunk' : line.startsWith('+') && !line.startsWith('+++') ? ' add' : line.startsWith('-') && !line.startsWith('---') ? ' del' : '');

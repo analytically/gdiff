@@ -10,11 +10,12 @@ import (
 )
 
 type structuralLoadedEvent struct {
-	when time.Time
-	gen  uint64
-	idx  int
-	diff changeset.FileDiff
-	ok   bool
+	when           time.Time
+	gen            uint64
+	ignoreComments bool
+	idx            int
+	diff           changeset.FileDiff
+	ok             bool
 }
 
 func (e *structuralLoadedEvent) When() time.Time { return e.when }
@@ -60,6 +61,7 @@ func (a *App) toggleIgnoreComments() {
 	a.commitCacheOrder = nil
 	activeBefore := a.activeFileIdx()
 	for i := range a.slots {
+		a.slots[i].structuralLoading = false
 		a.slots[i].structuralReady = false
 		a.slots[i].structuralDiff = nil
 		a.applySlotFilters(&a.slots[i])
@@ -129,11 +131,12 @@ func (a *App) enqueueStructuralVisible() {
 				return
 			}
 			_ = screen.PostEvent(&structuralLoadedEvent{
-				when: time.Now(),
-				gen:  gen,
-				idx:  idx,
-				diff: fd,
-				ok:   ok,
+				when:           time.Now(),
+				gen:            gen,
+				ignoreComments: opts.IgnoreComments,
+				idx:            idx,
+				diff:           fd,
+				ok:             ok,
 			})
 		}()
 	}

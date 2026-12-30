@@ -96,4 +96,7 @@ func TestFeedbackPipedStdinAndSkipConfirmJSON(t *testing.T) {
 	if code := Run(Options{MessageFlag: "confirmed", HasMessage: true}, config.Config{}, strings.NewReader(""), &out, &errBuf); code != 1 || !strings.Contains(errBuf.String(), "nothing was sent") {
 		t.Fatalf("expected confirmed no-token exit 1, got code=%d err=%q", code, errBuf.String())
 	}
+	if !strings.Contains(out.String(), "preview only") || strings.Contains(out.String(), "Send this feedback?") {
+		t.Fatalf("misleading confirmation prompt: %s", out.String())
+	}
 }

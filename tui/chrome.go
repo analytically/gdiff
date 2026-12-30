@@ -309,7 +309,8 @@ func (a *App) menuItems(id menuID) []menuItem {
 	case menuView:
 		isSplit := a.opts.Mode == changeset.ModeSplit
 		isUni := a.opts.Mode == changeset.ModeUnified
-		isSmart := a.opts.Mode == changeset.ModeSmart || a.opts.Mode == changeset.ModeAuto
+		isSmart := a.opts.Mode == changeset.ModeSmart
+		isAuto := a.opts.Mode == changeset.ModeAuto
 		bc := a.opts.Breadcrumbs
 		if bc == "" {
 			bc = "off"
@@ -323,6 +324,7 @@ func (a *App) menuItems(id menuID) []menuItem {
 			{label: "Unified view", hint: "1", checked: boolPtr(isUni), radio: true, action: func(a *App) bool { a.setMode(changeset.ModeUnified); return false }},
 			{label: "Split view", hint: "2", checked: boolPtr(isSplit), radio: true, action: func(a *App) bool { a.setMode(changeset.ModeSplit); return false }},
 			{label: "Smart view", hint: "3", checked: boolPtr(isSmart), radio: true, action: func(a *App) bool { a.setMode(changeset.ModeSmart); return false }},
+			{label: "Auto view", checked: boolPtr(isAuto), radio: true, action: func(a *App) bool { a.setMode(changeset.ModeAuto); return false }},
 			{label: "Files sidebar", hint: "s", checked: &a.showSidebar, action: func(a *App) bool {
 				a.showSidebar = !a.showSidebar
 				if !a.showSidebar || a.sidebarWidth() == 0 {

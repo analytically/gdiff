@@ -467,7 +467,7 @@ func (a *App) resolveExactMatchLocalRow(slot *fileSlot, m search.Match, query st
 						}
 					}
 					if sideHit {
-						base := slot.hunkOffsets[hi] + ri
+						base := slot.hunkOffsets[hi] + slot.visualOffset(hi, ri)
 						if a.opts.HunkHeaders && !hunkHasInlineGap(slot, hi) {
 							base++
 						}
@@ -488,7 +488,7 @@ func (a *App) resolveExactMatchLocalRow(slot *fileSlot, m search.Match, query st
 						numMatch = ln.Kind != changeset.LineDelete && ln.NewNum == m.Line
 					}
 					if numMatch && search.IndexCaseFold(ln.Text, q) >= 0 {
-						base := slot.hunkOffsets[hi] + li
+						base := slot.hunkOffsets[hi] + slot.visualOffset(hi, li)
 						if a.opts.HunkHeaders && !hunkHasInlineGap(slot, hi) {
 							base++
 						}
@@ -717,12 +717,7 @@ func (a *App) jumpToFindMatch(matchIdx int, padTop bool) bool {
 		}
 	}
 	if padTop && m.Line > 0 && a.bodyH() >= 10 {
-		pad := min(4, max(2, a.bodyH()/5))
-		minRow := 0
-		if targetRow >= hdrH {
-			minRow = hdrH
-		}
-		targetRow = max(minRow, targetRow-pad)
+		targetRow = a.matchScrollRow(targetRow, hdrH)
 	}
 	a.scrollY = targetRow
 	a.lastFindJumpY = targetRow

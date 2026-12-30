@@ -64,8 +64,6 @@ func blameRevsForOpts(opts changeset.Options) (oldRev string, newRev string, has
 			target = "HEAD"
 		}
 		return target, "", true, true
-	case changeset.SourceStaged:
-		return "HEAD", "", true, true
 	case changeset.SourceStash:
 		target := opts.Target
 		if target == "" {
@@ -73,10 +71,14 @@ func blameRevsForOpts(opts changeset.Options) (oldRev string, newRev string, has
 		}
 		return target + "^1", target, true, true
 	default:
-		if opts.Staged {
-			return "HEAD", "", true, true
+		if opts.Source == changeset.SourceStaged || opts.Staged {
+			target := opts.Target
+			if target == "" {
+				target = "HEAD"
+			}
+			return target, git.BlameIndex, true, true
 		}
-		return "HEAD", "", true, true
+		return git.BlameIndex, "", true, true
 	}
 }
 

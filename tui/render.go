@@ -110,6 +110,15 @@ func (a *App) render() {
 		paneW = diffW - 1
 		a.syncInlineAgentLayout(paneW)
 	}
+	var wrap wrapGeometry
+	if a.opts.Wrap {
+		half := (paneW - 1) / 2
+		wrap = wrapGeometry{unified: paneW - a.unifiedGutterWidth(paneW) - 2, left: a.splitSideCodeWidth(half, 0, true), right: a.splitSideCodeWidth(paneW-half-1, 0, false), tab: a.tabWidthForFile("")}
+	}
+	if a.layout.wrap != wrap {
+		a.layout.wrap = wrap
+		a.layout.rebuild(a.slots, a.useSplit(paneW), a.opts.HunkHeaders)
+	}
 	a.drawDiffPane(diffX, bodyY, paneW, bodyH)
 	if showSB {
 		a.drawScrollbar(diffX+paneW, bodyY, bodyH)
@@ -290,6 +299,9 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 		slot := &a.slots[fileIdx]
 		fileSplit := splitForFile(slot, split, a.layout.smart)
 		sr := resolveStreamRow(slot, fileIdx, localRow, fileSplit, a.opts.HunkHeaders, a.layout.fileGap, a.layout.hunkGap)
+		if sr.visualRows > 1 {
+			streamRowIdx += sr.visualRows - 1
+		}
 		a.renderingCursor = false
 		if !cursorMarked && (sr.kind == rowUnifiedLine || sr.kind == rowSplitLine || sr.kind == rowExpandedContext) {
 			a.renderingCursor = true
@@ -300,7 +312,7 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 		case rowFileHeader:
 			a.drawFileBar(x, y+drawn, w, slot)
 			drawn++
-			if a.opts.AgentNotes || len(a.notes) > 0 {
+			if sr.continuation == 0 && (a.opts.AgentNotes || len(a.notes) > 0) {
 				for _, n := range a.notesForFile(slot.entry.Path) {
 					if drawn >= h {
 						break
@@ -311,7 +323,7 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 
 		case rowHunkHeader:
 			hk := &slot.diff.Hunks[sr.hunkIdx]
-			if a.opts.AgentNotes || len(a.notes) > 0 {
+			if sr.continuation == 0 && (a.opts.AgentNotes || len(a.notes) > 0) {
 				for _, n := range a.notesForHunk(slot.entry.Path, sr.hunkIdx+1) {
 					if drawn >= h {
 						break
@@ -432,7 +444,7 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 		case rowUnifiedLine:
 			hk := &slot.diff.Hunks[sr.hunkIdx]
 			ln := hk.Lines[sr.lineIdx]
-			if a.opts.AgentNotes || len(a.notes) > 0 {
+			if sr.continuation == 0 && (a.opts.AgentNotes || len(a.notes) > 0) {
 				side, num := "new", ln.NewNum
 				if ln.Kind == changeset.LineDelete {
 					side, num = "old", ln.OldNum
@@ -456,8 +468,9 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 				hlPath := slotHLPath(slot)
 				a.activeLexState = slot.unifiedLexState(a.hl, hlPath, sr.hunkIdx, sr.lineIdx)
 				a.activeBlameSlot = slot
+				ln.Text = lineWithEOF(ln.Text, ln.NoNewline)
 				if a.opts.Wrap {
-					drawn += a.drawUnifiedLineWrapped(x, y+drawn, w, h-drawn, hlPath, ln, wordSpans)
+					drawn += a.drawUnifiedLineWrapped(x, y+drawn, w, min(h-drawn, sr.visualRows), sr.continuation, hlPath, ln, wordSpans)
 				} else {
 					a.drawUnifiedLine(x, y+drawn, w, hlPath, ln, wordSpans)
 					drawn++
@@ -470,7 +483,7 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 		case rowSplitLine:
 			hk := &slot.diff.Hunks[sr.hunkIdx]
 			row := hk.SplitRows[sr.lineIdx]
-			if a.opts.AgentNotes || len(a.notes) > 0 {
+			if sr.continuation == 0 && (a.opts.AgentNotes || len(a.notes) > 0) {
 				seen := map[string]bool{}
 				if row.HasNew {
 					for _, n := range a.notesForLine(slot.entry.Path, "new", row.NewNum) {
@@ -505,8 +518,10 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 				}
 				hlPath := slotHLPath(slot)
 				a.activeOldLexState, a.activeNewLexState = slot.splitLexState(a.hl, hlPath, sr.hunkIdx, sr.lineIdx)
+				row.OldText = lineWithEOF(row.OldText, row.OldNoNewline)
+				row.NewText = lineWithEOF(row.NewText, row.NewNoNewline)
 				if a.opts.Wrap {
-					drawn += a.drawSplitLineWrapped(x, y+drawn, w, h-drawn, hlPath, row, oldSpans, newSpans)
+					drawn += a.drawSplitLineWrapped(x, y+drawn, w, min(h-drawn, sr.visualRows), sr.continuation, hlPath, row, oldSpans, newSpans)
 				} else {
 					a.drawSplitLine(x, y+drawn, w, hlPath, row, oldSpans, newSpans)
 					drawn++
@@ -1103,7 +1118,7 @@ func (a *App) drawUnifiedLine(x, y, w int, filePath string, ln changeset.DiffLin
 	a.activeMDRendered = false
 }
 
-func (a *App) drawUnifiedLineWrapped(x, y, w, maxH int, filePath string, ln changeset.DiffLine, wordSpans []changeset.Span) int {
+func (a *App) drawUnifiedLineWrapped(x, y, w, maxH, skip int, filePath string, ln changeset.DiffLine, wordSpans []changeset.Span) int {
 	a.activeTabW = a.tabWidthForFile(filePath)
 	defer func() { a.activeTabW = 0 }()
 	fg, bg, sign := a.lineColors(ln.Kind)
@@ -1141,11 +1156,9 @@ func (a *App) drawUnifiedLineWrapped(x, y, w, maxH int, filePath string, ln chan
 	}
 	chunks := wrapLineOffsets(renderText, codeW, a.effectiveTabWidth())
 	rows := len(chunks)
-	if rows > maxH {
-		rows = maxH
-	}
-	for i := 0; i < rows; i++ {
-		ry := y + i
+	rows = max(0, min(maxH, rows-skip))
+	for i := skip; i < skip+rows; i++ {
+		ry := y + i - skip
 		fillRow(a.screen, x, ry, w, rowSt)
 		if gutterW+covW+2+blameW > 0 {
 			fillRow(a.screen, x, ry, blameW+gutterW+covW+2, gutterSt)
@@ -1212,7 +1225,7 @@ func (a *App) drawSplitLine(x, y, w int, filePath string, row changeset.SplitRow
 	}
 }
 
-func (a *App) drawSplitLineWrapped(x, y, w, maxH int, filePath string, row changeset.SplitRow, oldDiff, newDiff []changeset.Span) int {
+func (a *App) drawSplitLineWrapped(x, y, w, maxH, skip int, filePath string, row changeset.SplitRow, oldDiff, newDiff []changeset.Span) int {
 	a.activeTabW = a.tabWidthForFile(filePath)
 	defer func() { a.activeTabW = 0 }()
 	half := (w - 1) / 2
@@ -1259,13 +1272,11 @@ func (a *App) drawSplitLineWrapped(x, y, w, maxH int, filePath string, row chang
 	if rows == 0 {
 		rows = 1
 	}
-	if rows > maxH {
-		rows = maxH
-	}
+	rows = max(0, min(maxH, rows-skip))
 	divSt := tcell.StyleDefault.Background(a.codeSurface(a.theme.BG)).Foreground(a.theme.Border)
 
-	for i := 0; i < rows; i++ {
-		ry := y + i
+	for i := skip; i < skip+rows; i++ {
+		ry := y + i - skip
 		a.screen.SetContent(x+half, ry, '│', nil, divSt)
 		if row.HasOld && i < len(leftChunks) {
 			if oldMD && len(oldLinks) > 0 {
@@ -3224,6 +3235,9 @@ func wrapLineOffsets(text string, maxW, tabW int) []changeset.Span {
 			spans = append(spans, changeset.Span{Start: start, End: i})
 			start = i
 			col = 0
+			if r == '\t' {
+				adv = tabW
+			}
 		}
 		col += adv
 		i += size

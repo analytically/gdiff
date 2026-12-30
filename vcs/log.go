@@ -56,13 +56,18 @@ func LoadLog(ctx context.Context, opts LogOptions) ([]CommitEntry, error) {
 	if prov == "" {
 		prov = Detect(opts.Dir)
 	}
+	if (prov == ProviderJJ || prov == ProviderSapling) && (opts.Author != "" || opts.Grep != "" || opts.Since != "" || opts.Until != "" || opts.All || opts.FirstParent || len(opts.Pathspecs) > 0) {
+		return nil, fmt.Errorf("%s history supports only revision and count filters", prov)
+	}
 	switch prov {
 	case ProviderJJ:
 		return loadJJLog(ctx, opts)
 	case ProviderSapling:
 		return loadSaplingLog(ctx, opts)
-	default:
+	case ProviderGit, "":
 		return loadGitLog(ctx, opts)
+	default:
+		return nil, fmt.Errorf("unknown VCS provider %q", prov)
 	}
 }
 
@@ -75,7 +80,7 @@ func loadGitLog(ctx context.Context, opts LogOptions) ([]CommitEntry, error) {
 	args := []string{
 		"log",
 		"--format=" + format,
-		"--date=format:%Y-%m-%d %H:%M:%SZ",
+		"--date=format-local:%Y-%m-%d %H:%M:%SZ",
 		"--decorate=short",
 	}
 	if opts.All {
@@ -112,7 +117,7 @@ func loadGitLog(ctx context.Context, opts LogOptions) ([]CommitEntry, error) {
 
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = opts.Dir
-	cmd.Env = append(cmd.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = append(cmd.Environ(), "GIT_OPTIONAL_LOCKS=0", "TZ=UTC")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

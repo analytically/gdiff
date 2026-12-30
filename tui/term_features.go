@@ -2,13 +2,15 @@ package tui
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"os"
-	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/analytically/gdiff/core/changeset"
 	"github.com/analytically/gdiff/core/theme"
+	"github.com/analytically/gdiff/vcs/git"
 	"github.com/gdamore/tcell/v2"
 )
 
@@ -617,35 +619,23 @@ func (a *App) loadSafePNG(relPath string) []byte {
 	if a.opts.RepoDir == "" || relPath == "" {
 		return nil
 	}
-	if a.pngCache != nil {
-		if data, ok := a.pngCache[relPath]; ok {
-			return data
-		}
+	if a.opts.Source == changeset.SourcePatch {
+		return nil
 	}
-	cacheResult := func(data []byte) []byte {
-		if a.pngCache == nil {
-			a.pngCache = make(map[string][]byte)
-		}
-		a.pngCache[relPath] = data
+	if data, ok := a.pngCache[relPath]; ok {
 		return data
 	}
-	clean := filepath.Clean(relPath)
-	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || filepath.IsAbs(clean) {
-		return cacheResult(nil)
+	ctx := a.runCtx
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	root, err := os.OpenRoot(a.opts.RepoDir)
-	if err != nil {
-		return cacheResult(nil)
-	}
-	defer func() { _ = root.Close() }()
-
-	info, err := root.Stat(clean)
-	if err != nil || info.IsDir() || info.Size() == 0 || info.Size() > 2<<20 {
-		return cacheResult(nil)
-	}
-	data, err := root.ReadFile(clean)
+	data, err := git.ReadNewSideFile(ctx, a.opts, relPath, 2<<20)
 	if err != nil || !bytes.HasPrefix(data, pngMagic) {
-		return cacheResult(nil)
+		data = nil
 	}
-	return cacheResult(data)
+	if a.pngCache == nil {
+		a.pngCache = make(map[string][]byte)
+	}
+	a.pngCache[relPath] = data
+	return data
 }
