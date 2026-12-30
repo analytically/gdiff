@@ -8,48 +8,81 @@ import (
 
 var (
 	cKeywords = map[string]bool{
-		// C / C23 / C++23 control, storage, and qualifiers.
-		"alignas": true, "alignof": true, "and": true, "asm": true, "auto": true,
-		"break": true, "case": true, "catch": true, "class": true, "co_await": true,
-		"co_return": true, "co_yield": true, "concept": true, "const": true,
-		"const_cast": true, "consteval": true, "constexpr": true, "constinit": true,
-		"continue": true, "decltype": true, "default": true, "delete": true,
-		"do": true, "dynamic_cast": true, "else": true, "enum": true, "explicit": true,
-		"export": true, "extern": true, "final": true, "for": true, "friend": true,
-		"goto": true, "if": true, "inline": true, "mutable": true, "namespace": true,
-		"new": true, "noexcept": true, "not": true, "operator": true, "or": true,
-		"override": true, "private": true, "protected": true, "public": true,
-		"register": true, "reinterpret_cast": true, "requires": true, "restrict": true,
+		// ISO C89/C99/C11/C23 control, storage, qualifiers, and operators.
+		"alignas": true, "alignof": true, "asm": true, "auto": true,
+		"break": true, "case": true, "const": true, "constexpr": true,
+		"continue": true, "default": true, "do": true, "else": true,
+		"enum": true, "extern": true, "for": true, "goto": true,
+		"if": true, "inline": true, "register": true, "restrict": true,
 		"return": true, "sizeof": true, "static": true, "static_assert": true,
-		"static_cast": true, "struct": true, "switch": true, "template": true,
-		"this": true, "thread_local": true, "throw": true, "try": true, "typedef": true,
-		"typeid": true, "typename": true, "typeof": true, "typeof_unqual": true,
-		"union": true, "using": true, "virtual": true, "volatile": true, "while": true,
+		"struct": true, "switch": true, "thread_local": true, "typedef": true,
+		"typeof": true, "typeof_unqual": true, "union": true, "volatile": true,
+		"while":    true,
 		"_Alignas": true, "_Alignof": true, "_Atomic": true, "_Bool": true,
-		"_Complex": true, "_Generic": true, "_Noreturn": true, "_Static_assert": true,
-		"_Thread_local": true,
-		// OpenCL / CUDA / Metal / GLSL qualifiers.
-		"kernel": true, "__kernel": true, "global": true, "__global": true,
-		"local": true, "__local": true, "constant": true, "__constant": true,
-		"__private": true, "__restrict__": true, "__attribute__": true,
-		"__device__": true, "__host__": true, "__shared__": true, "__managed__": true,
-		"__forceinline__": true, "__noinline__": true, "__launch_bounds__": true, "__inline__": true,
+		"_Complex": true, "_Generic": true, "_Imaginary": true, "_Noreturn": true,
+		"_Static_assert": true, "_Thread_local": true,
+		// GNU C / GCC / Clang compiler keywords.
+		"__asm__": true, "__asm": true, "__volatile__": true, "__volatile": true,
+		"__inline__": true, "__inline": true, "__const__": true, "__const": true,
+		"__signed__": true, "__signed": true, "__unsigned__": true,
+		"__typeof__": true, "__typeof": true, "__alignof__": true, "__alignof": true,
+		"__extension__": true, "__restrict__": true, "__restrict": true,
+		"__attribute__": true, "__attribute": true, "__thread": true,
+		"__label__": true, "__auto_type": true,
+	}
+
+	cppKeywords = map[string]bool{
+		// C++ / C++23 keywords & CUDA/OpenCL double-underscore qualifiers.
+		"and": true, "catch": true, "class": true, "co_await": true,
+		"co_return": true, "co_yield": true, "concept": true,
+		"const_cast": true, "consteval": true, "constinit": true,
+		"decltype": true, "delete": true, "dynamic_cast": true, "explicit": true,
+		"export": true, "final": true, "friend": true, "mutable": true,
+		"namespace": true, "new": true, "noexcept": true, "not": true,
+		"operator": true, "or": true, "override": true, "private": true,
+		"protected": true, "public": true, "reinterpret_cast": true,
+		"requires": true, "static_cast": true, "template": true, "this": true,
+		"throw": true, "try": true, "typeid": true, "typename": true,
+		"using": true, "virtual": true,
+		"__kernel": true, "__global": true, "__local": true, "__constant": true,
+		"__private": true, "__device__": true, "__host__": true, "__shared__": true,
+		"__global__": true, "__constant__": true, "__align__": true,
+		"__grid_constant__": true, "__cluster_dims__": true,
+		"__managed__": true, "__forceinline__": true, "__noinline__": true,
+		"__launch_bounds__": true,
+	}
+
+	shaderKeywords = map[string]bool{
+		// OpenCL / Metal / GLSL / HLSL bareword qualifiers.
+		"kernel": true, "global": true, "local": true, "constant": true,
 		"device": true, "thread": true, "threadgroup": true, "uniform": true,
 		"varying": true, "buffer": true, "in": true, "out": true, "inout": true,
 		"layout": true, "precision": true, "highp": true, "mediump": true, "lowp": true,
 	}
 
 	cTypes = map[string]bool{
-		// Primitives & fixed-width integer/char types.
+		// Primitives & ISO C / POSIX / BSD / Linux fixed-width integer/char types.
 		"void": true, "bool": true, "char": true, "signed": true, "unsigned": true,
 		"short": true, "int": true, "long": true, "float": true, "double": true,
-		"half": true, "bfloat16": true, "size_t": true, "ssize_t": true,
-		"ptrdiff_t": true, "intptr_t": true, "uintptr_t": true, "wchar_t": true,
-		"char8_t": true, "char16_t": true, "char32_t": true,
+		"size_t": true, "ssize_t": true, "ptrdiff_t": true, "intptr_t": true,
+		"uintptr_t": true, "wchar_t": true, "char8_t": true, "char16_t": true,
+		"char32_t": true, "va_list": true,
 		"int8_t": true, "int16_t": true, "int32_t": true, "int64_t": true,
 		"uint8_t": true, "uint16_t": true, "uint32_t": true, "uint64_t": true,
-		"uchar": true, "ushort": true, "uint": true, "ulong": true,
-		// OpenCL / CUDA / Metal / GLSL vector, matrix, BF16, and FP8 types.
+		"uchar": true, "unchar": true, "ushort": true, "uint": true, "ulong": true,
+		"u_char": true, "u_short": true, "u_int": true, "u_long": true,
+		"u8": true, "u16": true, "u32": true, "u64": true,
+		"s8": true, "s16": true, "s32": true, "s64": true,
+		"__u8": true, "__u16": true, "__u32": true, "__u64": true,
+		"__s8": true, "__s16": true, "__s32": true, "__s64": true,
+		"__le16": true, "__le32": true, "__le64": true,
+		"__be16": true, "__be32": true, "__be64": true,
+		"FILE": true,
+	}
+
+	cppTypes = map[string]bool{
+		// C++ / OpenCL / CUDA / Metal / GLSL vector, matrix, BF16, FP8, and std types.
+		"std": true, "half": true, "bfloat16": true,
 		"__half": true, "__half2": true, "__nv_bfloat16": true, "__nv_bfloat162": true,
 		"nv_bfloat16": true, "nv_bfloat162": true, "__nv_fp8_e4m3": true, "__nv_fp8_e5m2": true,
 		"dim3": true, "float2": true, "float3": true, "float4": true, "float8": true, "float16": true,
@@ -65,24 +98,39 @@ var (
 		"dvec2": true, "dvec3": true, "dvec4": true, "bvec2": true, "bvec3": true, "bvec4": true,
 		"ivec2": true, "ivec3": true, "ivec4": true, "uvec2": true, "uvec3": true, "uvec4": true,
 		"mat2": true, "mat3": true, "mat4": true, "sampler2D": true, "samplerCube": true,
-		"FILE": true, "std": true,
 	}
 
 	cppScopedTypes = map[string]bool{
 		"string": true, "string_view": true, "wstring": true, "u8string": true,
-		"vector": true, "array": true, "span": true, "deque": true, "list": true,
-		"map": true, "unordered_map": true, "set": true, "unordered_set": true,
-		"multimap": true, "multiset": true, "pair": true, "tuple": true,
-		"optional": true, "variant": true, "any": true, "expected": true,
+		"vector": true, "array": true, "span": true, "mdspan": true,
+		"deque": true, "list": true, "stack": true, "queue": true, "priority_queue": true,
+		"map": true, "unordered_map": true, "flat_map": true,
+		"set": true, "unordered_set": true, "flat_set": true,
+		"multimap": true, "multiset": true, "pair": true, "tuple": true, "bitset": true,
+		"optional": true, "variant": true, "any": true, "expected": true, "monostate": true,
 		"unique_ptr": true, "shared_ptr": true, "weak_ptr": true, "function": true,
-		"atomic": true, "mutex": true, "shared_mutex": true, "lock_guard": true,
-		"unique_lock": true, "condition_variable": true, "thread": true, "jthread": true,
+		"atomic": true, "atomic_ref": true, "memory_order": true,
+		"mutex": true, "shared_mutex": true, "recursive_mutex": true, "timed_mutex": true,
+		"lock_guard": true, "unique_lock": true, "scoped_lock": true, "shared_lock": true,
+		"condition_variable": true, "latch": true, "barrier": true,
+		"thread": true, "jthread": true, "stop_token": true,
 		"future": true, "promise": true, "byte": true, "nullptr_t": true,
 		"filesystem": true, "chrono": true, "ranges": true, "views": true,
+		"exception": true, "runtime_error": true, "logic_error": true,
+		"invalid_argument": true, "out_of_range": true, "bad_alloc": true,
+		"system_error": true, "error_code": true, "errc": true, "exception_ptr": true,
+		"ifstream": true, "ofstream": true, "fstream": true,
+		"istringstream": true, "ostringstream": true, "stringstream": true,
+		"istream": true, "ostream": true, "iostream": true,
+		"streamsize": true, "streamoff": true,
+		"mt19937": true, "mt19937_64": true, "random_device": true,
+		"true_type": true, "false_type": true, "milli": true, "micro": true, "nano": true,
+		"source_location": true, "regex": true, "complex": true,
+		"initializer_list": true, "reference_wrapper": true, "type_info": true, "type_index": true,
 	}
 
 	cConstants = map[string]bool{
-		"true": true, "false": true, "NULL": true, "nullptr": true,
+		"true": true, "false": true, "NULL": true, "nullptr": true, "__func__": true,
 		"INFINITY": true, "NAN": true, "FLT_MAX": true, "FLT_MIN": true,
 		"INT_MAX": true, "INT_MIN": true, "UINT_MAX": true, "SIZE_MAX": true,
 	}
@@ -95,15 +143,26 @@ const (
 	cTokKeyword  uint8 = 2
 	cTokType     uint8 = 3
 	cFlagScoped  uint8 = 1 << 4
+	cFlagCPP     uint8 = 1 << 5
+	cFlagShader  uint8 = 1 << 6
 )
 
 var cIdentMap = func() map[string]uint8 {
-	m := make(map[string]uint8, len(cKeywords)+len(cTypes)+len(cppScopedTypes)+len(cConstants))
+	m := make(map[string]uint8, len(cKeywords)+len(cppKeywords)+len(shaderKeywords)+len(cTypes)+len(cppTypes)+len(cppScopedTypes)+len(cConstants))
 	for k := range cTypes {
 		m[k] = cTokType
 	}
+	for k := range cppTypes {
+		m[k] = cTokType | cFlagCPP
+	}
 	for k := range cKeywords {
 		m[k] = cTokKeyword
+	}
+	for k := range cppKeywords {
+		m[k] = cTokKeyword | cFlagCPP
+	}
+	for k := range shaderKeywords {
+		m[k] = cTokKeyword | cFlagShader
 	}
 	for k := range cConstants {
 		m[k] = cTokConst
@@ -113,6 +172,17 @@ var cIdentMap = func() map[string]uint8 {
 	}
 	return m
 }()
+
+func isCPreprocDirective(dir string) bool {
+	switch dir {
+	case "include", "include_next", "define", "undef",
+		"if", "ifdef", "ifndef", "elif", "elifdef", "elifndef", "else", "endif",
+		"line", "error", "warning", "pragma", "embed",
+		"import", "ident", "sccs", "assert", "unassert":
+		return true
+	}
+	return false
+}
 
 func lookupCIdent(word string) uint8 {
 	if len(word) < 2 || len(word) > 20 {
@@ -124,14 +194,14 @@ func lookupCIdent(word string) uint8 {
 // highlightCLine lexes a single line of C, C++, OpenCL, CUDA, Metal, or GLSL
 // without Chroma regex overhead. Zero allocations on lines without highlights.
 func highlightCLine(text string, pal Palette) []Span {
-	spans, _ := highlightCLineState(text, pal, StateNormal)
+	spans, _ := highlightCLineStateForLang(langShader, text, pal, StateNormal)
 	return spans
 }
 
-func nextCLexState(text string, in LexState) LexState {
+func nextCLexStateForLang(lang langID, text string, in LexState) LexState {
 	n := len(text)
 	i := 0
-	switch in {
+	switch in.base() {
 	case stateBlockComment:
 		idx := strings.Index(text, "*/")
 		if idx < 0 {
@@ -139,11 +209,13 @@ func nextCLexState(text string, in LexState) LexState {
 		}
 		i = idx + 2
 	case stateRawString:
-		idx := strings.Index(text, ")\"")
-		if idx < 0 {
-			return stateRawString
+		if lang != langC {
+			end, closed := scanCPPRawStringClose(text, 0, in)
+			if !closed {
+				return in
+			}
+			i = end
 		}
-		i = idx + 2
 	}
 	for i < n && (text[i] == ' ' || text[i] == '\t') {
 		i++
@@ -158,36 +230,38 @@ func nextCLexState(text string, in LexState) LexState {
 			j++
 		}
 		dir := text[dirStart:j]
-		i = j
-		switch dir {
-		case "include", "include_next":
-			for i < n && (text[i] == ' ' || text[i] == '\t') {
-				i++
-			}
-			if i < n && (text[i] == '<' || text[i] == '"') {
-				closeCh := byte('>')
-				if text[i] == '"' {
-					closeCh = '"'
+		if isCPreprocDirective(dir) {
+			i = j
+			switch dir {
+			case "include", "include_next":
+				for i < n && (text[i] == ' ' || text[i] == '\t') {
+					i++
 				}
-				k := i + 1
-				for k < n && text[k] != closeCh {
-					k++
+				if i < n && (text[i] == '<' || text[i] == '"') {
+					closeCh := byte('>')
+					if text[i] == '"' {
+						closeCh = '"'
+					}
+					k := i + 1
+					for k < n && text[k] != closeCh {
+						k++
+					}
+					if k < n {
+						k++
+					}
+					i = k
 				}
-				if k < n {
-					k++
+			case "define", "undef", "ifdef", "ifndef", "elifdef", "elifndef":
+				for i < n && (text[i] == ' ' || text[i] == '\t') {
+					i++
 				}
-				i = k
-			}
-		case "define", "undef", "ifdef", "ifndef", "elifdef", "elifndef":
-			for i < n && (text[i] == ' ' || text[i] == '\t') {
-				i++
-			}
-			if i < n && isFastIdentStart(text[i]) {
-				k := i + 1
-				for k < n && isFastIdentPart(text[k]) {
-					k++
+				if i < n && isFastIdentStart(text[i]) {
+					k := i + 1
+					for k < n && isFastIdentPart(text[k]) {
+						k++
+					}
+					i = k
 				}
-				i = k
 			}
 		}
 	}
@@ -211,31 +285,13 @@ func nextCLexState(text string, in LexState) LexState {
 			}
 			return stateBlockComment
 		}
-		if ch == 'R' || ch == 'u' || ch == 'U' || ch == 'L' {
-			if _, delimStart, ok := matchCPPRawStringPrefix(text, i); ok {
-				parenIdx := strings.IndexByte(text[delimStart:], '(')
-				if parenIdx >= 0 && parenIdx <= 16 {
-					delim := text[delimStart : delimStart+parenIdx]
-					validDelim := true
-					for di := 0; di < len(delim); di++ {
-						b := delim[di]
-						if b == ' ' || b == '\t' || b == ')' || b == '\\' || b == '"' {
-							validDelim = false
-							break
-						}
-					}
-					if validDelim {
-						bodyStart := delimStart + parenIdx + 1
-						closer := ")" + delim + "\""
-						if closeRel := strings.Index(text[bodyStart:], closer); closeRel >= 0 {
-							i = bodyStart + closeRel + len(closer)
-							continue
-						} else if delim == "" {
-							return stateRawString
-						}
-						return StateNormal
-					}
+		if lang != langC && (ch == 'R' || ch == 'u' || ch == 'U' || ch == 'L') {
+			if _, end, delim, closed, ok := scanCPPRawStringOnLine(text, i); ok {
+				if closed {
+					i = end
+					continue
 				}
+				return cppRawStringState(delim)
 			}
 		}
 		if ch == '"' || ch == '\'' {
@@ -265,7 +321,7 @@ func nextCLexState(text string, in LexState) LexState {
 	return StateNormal
 }
 
-func highlightCLineState(text string, pal Palette, in LexState) ([]Span, LexState) {
+func highlightCLineStateForLang(lang langID, text string, pal Palette, in LexState) ([]Span, LexState) {
 	n := len(text)
 	if n == 0 {
 		return nil, in
@@ -273,7 +329,7 @@ func highlightCLineState(text string, pal Palette, in LexState) ([]Span, LexStat
 	var spans []Span
 	i := 0
 	out := StateNormal
-	switch in {
+	switch in.base() {
 	case stateBlockComment:
 		var open bool
 		spans, i, open = consumeBlockCommentPrefix(text, pal)
@@ -281,13 +337,14 @@ func highlightCLineState(text string, pal Palette, in LexState) ([]Span, LexStat
 			return spans, stateBlockComment
 		}
 	case stateRawString:
-		idx := strings.Index(text, ")\"")
-		if idx < 0 {
-			return appendSpan(spans, n, Span{Start: 0, End: n, FG: pal.String}), stateRawString
+		if lang != langC {
+			end, closed := scanCPPRawStringClose(text, 0, in)
+			if !closed {
+				return appendSpan(spans, n, Span{Start: 0, End: n, FG: pal.String}), in
+			}
+			spans = appendSpan(spans, n, Span{Start: 0, End: end, FG: pal.String})
+			i = end
 		}
-		end := idx + 2
-		spans = appendSpan(spans, n, Span{Start: 0, End: end, FG: pal.String})
-		i = end
 	}
 
 	// Skip leading indentation.
@@ -302,7 +359,6 @@ func highlightCLineState(text string, pal Palette, in LexState) ([]Span, LexStat
 	lastCPPAttrClose := -2
 	// Preprocessor directive (#include, #define, #pragma, #if, ...).
 	if in == StateNormal && i < n && text[i] == '#' {
-		isPreproc = true
 		j := i + 1
 		for j < n && (text[j] == ' ' || text[j] == '\t') {
 			j++
@@ -312,42 +368,48 @@ func highlightCLineState(text string, pal Palette, in LexState) ([]Span, LexStat
 			j++
 		}
 		dir := text[dirStart:j]
-		spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Keyword})
-		i = j
-		switch dir {
-		case "include", "include_next":
-			for i < n && (text[i] == ' ' || text[i] == '\t') {
-				i++
-			}
-			if i < n && (text[i] == '<' || text[i] == '"') {
-				closeCh := byte('>')
-				if text[i] == '"' {
-					closeCh = '"'
+		if isCPreprocDirective(dir) {
+			isPreproc = true
+			spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Keyword})
+			i = j
+			switch dir {
+			case "include", "include_next":
+				for i < n && (text[i] == ' ' || text[i] == '\t') {
+					i++
 				}
-				k := i + 1
-				for k < n && text[k] != closeCh {
-					k++
+				if i < n && (text[i] == '<' || text[i] == '"') {
+					closeCh := byte('>')
+					if text[i] == '"' {
+						closeCh = '"'
+					}
+					k := i + 1
+					for k < n && text[k] != closeCh {
+						k++
+					}
+					if k < n {
+						k++
+					}
+					spans = appendSpan(spans, n, Span{Start: i, End: k, FG: pal.String})
+					i = k
 				}
-				if k < n {
-					k++
+			case "define", "undef", "ifdef", "ifndef", "elifdef", "elifndef":
+				for i < n && (text[i] == ' ' || text[i] == '\t') {
+					i++
 				}
-				spans = appendSpan(spans, n, Span{Start: i, End: k, FG: pal.String})
-				i = k
-			}
-		case "define", "undef", "ifdef", "ifndef", "elifdef", "elifndef":
-			for i < n && (text[i] == ' ' || text[i] == '\t') {
-				i++
-			}
-			if i < n && isFastIdentStart(text[i]) {
-				k := i + 1
-				for k < n && isFastIdentPart(text[k]) {
-					k++
+				if i < n && isFastIdentStart(text[i]) {
+					k := i + 1
+					for k < n && isFastIdentPart(text[k]) {
+						k++
+					}
+					spans = appendSpan(spans, n, Span{Start: i, End: k, FG: pal.Func})
+					i = k
 				}
-				spans = appendSpan(spans, n, Span{Start: i, End: k, FG: pal.Func})
-				i = k
 			}
 		}
 	}
+
+	afterMember := false
+	tagKw := ""
 
 	for i < n {
 		ch := text[i]
@@ -373,6 +435,8 @@ func highlightCLineState(text string, pal Palette, in LexState) ([]Span, LexStat
 				out = stateBlockComment
 			}
 			spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
+			afterMember = false
+			tagKw = ""
 			i = end
 			continue
 		}
@@ -387,13 +451,16 @@ func highlightCLineState(text string, pal Palette, in LexState) ([]Span, LexStat
 				noCPPAttrClose = true
 			} else {
 				var attrEnd int
+				allowRawStr := lang != langC
 				if cppParenMapBuilt {
-					attrEnd = scanCPPAttributeMapped(text, i, cppParenMap)
+					attrEnd = scanCPPAttributeMapped(text, i, cppParenMap, allowRawStr)
 				} else {
-					attrEnd = scanCPPAttribute(text, i)
+					attrEnd = scanCPPAttribute(text, i, allowRawStr)
 				}
 				if attrEnd > i {
 					spans = appendSpan(spans, n, Span{Start: i, End: attrEnd, FG: pal.Accent})
+					afterMember = false
+					tagKw = ""
 					i = attrEnd
 					continue
 				}
@@ -406,52 +473,38 @@ func highlightCLineState(text string, pal Palette, in LexState) ([]Span, LexStat
 				if !noCPPAttrClose && !cppParenMapBuilt {
 					failedCPPAttr++
 					if failedCPPAttr >= 4 {
-						cppParenMap = precomputeCPPParenMap(text, i)
+						cppParenMap = precomputeCPPParenMap(text, i, allowRawStr)
 						cppParenMapBuilt = true
 					}
 				}
 			}
 		}
 		// CUDA kernel launch chevrons <<< ... >>>.
-		if (ch == '<' || ch == '>') && i+2 < n && text[i+1] == ch && text[i+2] == ch && (i+3 >= n || text[i+3] != '=') {
+		if lang != langC && (ch == '<' || ch == '>') && i+2 < n && text[i+1] == ch && text[i+2] == ch && (i+3 >= n || text[i+3] != '=') {
 			spans = appendSpan(spans, n, Span{Start: i, End: i + 3, FG: pal.Keyword, Bold: true})
+			afterMember = false
+			tagKw = ""
 			i += 3
 			continue
 		}
 		// C++11 Raw string literal: R"delim(...)delim" (with optional u8/u/U/L prefix), or prefixed L"...", u"...", U"...", u8"...".
 		if ch == 'R' || ch == 'u' || ch == 'U' || ch == 'L' {
-			if rawStart, delimStart, ok := matchCPPRawStringPrefix(text, i); ok {
-				parenIdx := strings.IndexByte(text[delimStart:], '(')
-				if parenIdx >= 0 && parenIdx <= 16 {
-					delim := text[delimStart : delimStart+parenIdx]
-					validDelim := true
-					for di := 0; di < len(delim); di++ {
-						b := delim[di]
-						if b == ' ' || b == '\t' || b == ')' || b == '\\' || b == '"' {
-							validDelim = false
-							break
-						}
+			if lang != langC {
+				if rawStart, end, delim, closed, ok := scanCPPRawStringOnLine(text, i); ok {
+					spans = appendSpan(spans, n, Span{Start: rawStart, End: end, FG: pal.String})
+					if !closed {
+						return spans, cppRawStringState(delim)
 					}
-					if validDelim {
-						bodyStart := delimStart + parenIdx + 1
-						closer := ")" + delim + "\""
-						if closeRel := strings.Index(text[bodyStart:], closer); closeRel >= 0 {
-							end := bodyStart + closeRel + len(closer)
-							spans = appendSpan(spans, n, Span{Start: rawStart, End: end, FG: pal.String})
-							i = end
-							continue
-						} else if delim == "" {
-							spans = appendSpan(spans, n, Span{Start: rawStart, End: n, FG: pal.String})
-							return spans, stateRawString
-						} else {
-							spans = appendSpan(spans, n, Span{Start: rawStart, End: n, FG: pal.String})
-							return spans, StateNormal
-						}
-					}
+					afterMember = false
+					tagKw = ""
+					i = end
+					continue
 				}
 			}
 			if pLen := matchCPPStringPrefix(text, i); pLen > 0 {
 				spans = appendSpan(spans, n, Span{Start: i, End: i + pLen, FG: pal.Keyword})
+				afterMember = false
+				tagKw = ""
 				i += pLen
 				ch = text[i]
 			}
@@ -481,12 +534,16 @@ func highlightCLineState(text string, pal Palette, in LexState) ([]Span, LexStat
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.String})
 				i = j
 			}
+			afterMember = false
+			tagKw = ""
 			continue
 		}
 		// Numeric literal (decimal, leading-dot .5f, hex, binary, float, C++ digit separators, suffixes).
 		if (ch >= '0' && ch <= '9') || ch == '.' {
 			if endNum := scanCNumberEnd(text, i); endNum > i {
 				spans = appendSpan(spans, n, Span{Start: i, End: endNum, FG: pal.Number})
+				afterMember = false
+				tagKw = ""
 				i = endNum
 				continue
 			}
@@ -497,24 +554,44 @@ func highlightCLineState(text string, pal Palette, in LexState) ([]Span, LexStat
 			for j < n && isFastIdentPart(text[j]) {
 				j++
 			}
+			wasAfterMember := afterMember
+			afterMember = false
+			wasTagKw := tagKw
+			tagKw = ""
+
 			word := text[i:j]
-			afterScope := i >= 2 && text[i-1] == ':' && text[i-2] == ':'
+			afterScope := lang != langC && i >= 2 && text[i-1] == ':' && text[i-2] == ':'
+			hasScopeAfter := lang != langC && j+1 < n && text[j] == ':' && text[j+1] == ':'
 			tok := lookupCIdent(word)
 			kind := tok & cTokKindMask
+			if (tok&cFlagShader != 0 && lang != langShader) || (tok&cFlagCPP != 0 && lang == langC) {
+				kind = cTokNone
+			}
+			allowMemberKw := !wasAfterMember || (lang != langC && (word == "template" || word == "operator"))
+			allowTagKw := wasTagKw == "" || word == "__attribute__" || word == "__attribute" ||
+				word == "alignas" || word == "_Alignas" || (lang != langC && word == "__align__") ||
+				(wasTagKw == "enum" && lang != langC && (word == "class" || word == "struct"))
 			switch {
 			case isPreproc && word == "defined":
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Keyword})
-			case kind == cTokConst:
+			case !wasAfterMember && kind == cTokConst:
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
-			case !afterScope && kind == cTokKeyword:
+			case !afterScope && allowMemberKw && allowTagKw && kind == cTokKeyword:
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Keyword})
-			case kind == cTokType || isCTypedefName(word) || (afterScope && (tok&cFlagScoped != 0 || (j < n && text[j] == '<'))):
+				if word == "struct" || word == "union" || word == "enum" {
+					tagKw = word
+				}
+			case hasScopeAfter:
+				// Namespace or scoped class (std::vector, ns::Foo, x.Base::foo).
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Type})
-			case j+1 < n && text[j] == ':' && text[j+1] == ':':
-				// Namespace or scoped class (std::vector, ns::Foo).
+			case (!wasAfterMember && (kind == cTokType || isCTypedefName(word))) || (afterScope && tok&cFlagScoped != 0):
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Type})
 			case isFollowedByCall(text, j):
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Func})
+			case lang != langC && !isCPascalType(word) && isFollowedByTemplateCall(text, j):
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Func})
+			case afterScope && j < n && text[j] == '<':
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Type})
 			case isAllCapsMacro(word):
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
 			case isCPascalType(word):
@@ -523,6 +600,21 @@ func highlightCLineState(text string, pal Palette, in LexState) ([]Span, LexStat
 			i = j
 			continue
 		}
+		if ch == '.' {
+			isEllipsis := (i >= 2 && text[i-1] == '.' && text[i-2] == '.') || (i+1 < n && text[i+1] == '.')
+			afterMember = !isEllipsis
+			tagKw = ""
+			i++
+			continue
+		}
+		if ch == '-' && i+1 < n && text[i+1] == '>' {
+			afterMember = true
+			tagKw = ""
+			i += 2
+			continue
+		}
+		afterMember = false
+		tagKw = ""
 		i++
 	}
 	return spans, out
@@ -582,11 +674,11 @@ func scanCNumberEnd(text string, i int) int {
 	return j
 }
 
-func scanCPPAttribute(text string, start int) int {
-	return scanCPPAttributeMapped(text, start, nil)
+func scanCPPAttribute(text string, start int, allowRawStr bool) int {
+	return scanCPPAttributeMapped(text, start, nil, allowRawStr)
 }
 
-func precomputeCPPParenMap(text string, start int) map[int]int {
+func precomputeCPPParenMap(text string, start int, allowRawStr bool) map[int]int {
 	n := len(text)
 	var stack []int
 	matches := make(map[int]int)
@@ -605,6 +697,15 @@ func precomputeCPPParenMap(text string, start int) map[int]int {
 				continue
 			}
 			break
+		}
+		if allowRawStr && (c == 'R' || c == 'u' || c == 'U' || c == 'L') {
+			if _, end, _, closed, ok := scanCPPRawStringOnLine(text, j); ok {
+				if !closed {
+					break
+				}
+				j = end
+				continue
+			}
 		}
 		if c == '"' || c == '\'' {
 			q := c
@@ -634,7 +735,7 @@ func precomputeCPPParenMap(text string, start int) map[int]int {
 	return matches
 }
 
-func scanCPPAttributeMapped(text string, start int, parenMap map[int]int) int {
+func scanCPPAttributeMapped(text string, start int, parenMap map[int]int, allowRawStr bool) int {
 	n := len(text)
 	j := start + 2
 	depth := 0
@@ -646,30 +747,13 @@ func scanCPPAttributeMapped(text string, start int, parenMap map[int]int) int {
 		if text[j] == '[' && text[j+1] == '[' && depth == 0 {
 			return start
 		}
-		if text[j] == 'R' || text[j] == 'u' || text[j] == 'U' || text[j] == 'L' {
-			if _, delimStart, ok := matchCPPRawStringPrefix(text, j); ok {
-				parenIdx := strings.IndexByte(text[delimStart:], '(')
-				if parenIdx >= 0 && parenIdx <= 16 {
-					delim := text[delimStart : delimStart+parenIdx]
-					validDelim := true
-					for di := 0; di < len(delim); di++ {
-						b := delim[di]
-						if b == ' ' || b == '\t' || b == ')' || b == '\\' || b == '"' {
-							validDelim = false
-							break
-						}
-					}
-					if validDelim {
-						bodyStart := delimStart + parenIdx + 1
-						closer := ")" + delim + "\""
-						closeRel := strings.Index(text[bodyStart:], closer)
-						if closeRel < 0 {
-							return start
-						}
-						j = bodyStart + closeRel + len(closer)
-						continue
-					}
+		if allowRawStr && (text[j] == 'R' || text[j] == 'u' || text[j] == 'U' || text[j] == 'L') {
+			if _, end, _, closed, ok := scanCPPRawStringOnLine(text, j); ok {
+				if !closed {
+					return start
 				}
+				j = end
+				continue
 			}
 		}
 		if (text[j] >= '0' && text[j] <= '9') || text[j] == '.' {
@@ -867,10 +951,169 @@ func isCPascalType(word string) bool {
 	return false
 }
 
+func isValidCPPRawDelimChar(b byte) bool {
+	return b > 0x20 && b < 0x7f && b != '(' && b != ')' && b != '\\'
+}
+
+func isValidCPPRawDelim(delim string) bool {
+	for i := 0; i < len(delim); i++ {
+		if !isValidCPPRawDelimChar(delim[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func scanCPPRawStringOnLine(text string, i int) (rawStart, end int, delim string, closed, ok bool) {
+	rawStart, delimStart, matched := matchCPPRawStringPrefix(text, i)
+	if !matched {
+		return 0, 0, "", false, false
+	}
+	parenIdx := strings.IndexByte(text[delimStart:], '(')
+	if parenIdx < 0 || parenIdx > 16 {
+		return 0, 0, "", false, false
+	}
+	delim = text[delimStart : delimStart+parenIdx]
+	if !isValidCPPRawDelim(delim) {
+		return 0, 0, "", false, false
+	}
+	bodyStart := delimStart + parenIdx + 1
+	closer := ")" + delim + "\""
+	if closeRel := strings.Index(text[bodyStart:], closer); closeRel >= 0 {
+		return rawStart, bodyStart + closeRel + len(closer), delim, true, true
+	}
+	return rawStart, len(text), delim, false, true
+}
+
+func cppRawStringState(delim string) LexState {
+	if delim == "" {
+		return stateRawString
+	}
+	if delim == `""` {
+		// Reserve ID 1 for the common R"""(...)""" delimiter so it also fits inside 13-bit Markdown fence sub-states.
+		return stateRawString | (1 << 8)
+	}
+	var h uint32 = 2166136261
+	for i := 0; i < len(delim); i++ {
+		h ^= uint32(delim[i])
+		h *= 16777619
+	}
+	h &= 0xffffff
+	if h < 2 {
+		h += 2
+	}
+	return stateRawString | LexState(h<<8)
+}
+
+func scanCPPRawStringClose(text string, start int, in LexState) (int, bool) {
+	if in == stateRawString {
+		idx := strings.Index(text[start:], ")\"")
+		if idx < 0 {
+			return len(text), false
+		}
+		return start + idx + 2, true
+	}
+	n := len(text)
+	for j := start; j < n; j++ {
+		if text[j] != ')' {
+			continue
+		}
+		limit := min(n, j+18)
+		for k := j + 1; k < limit; k++ {
+			b := text[k]
+			if b == '"' && k > j+1 && cppRawStringState(text[j+1:k]) == in {
+				return k + 1, true
+			}
+			if !isValidCPPRawDelimChar(b) {
+				break
+			}
+		}
+	}
+	return n, false
+}
+
 func isFollowedByCall(text string, j int) bool {
 	n := len(text)
 	for j < n && (text[j] == ' ' || text[j] == '\t') {
 		j++
 	}
 	return j < n && text[j] == '('
+}
+
+func isFollowedByTemplateCall(text string, j int) bool {
+	n := len(text)
+	if j >= n || text[j] != '<' {
+		return false
+	}
+	// CUDA kernel launch: foo<<<grid, block>>>(args)
+	if j+2 < n && text[j+1] == '<' && text[j+2] == '<' && (j+3 >= n || text[j+3] != '=') {
+		return true
+	}
+	if j+1 < n && (text[j+1] == '<' || text[j+1] == '=') {
+		return false
+	}
+	limit := min(n, j+128)
+	angleDepth := 1
+	parenDepth := 0
+	for k := j + 1; k < limit; k++ {
+		c := text[k]
+		switch c {
+		case ';', '{', '}':
+			return false
+		case '"', '\'':
+			q := c
+			k++
+			for k < limit {
+				if text[k] == '\\' && k+1 < limit {
+					k += 2
+					continue
+				}
+				if text[k] == q {
+					break
+				}
+				k++
+			}
+			continue
+		case '/':
+			if k+1 < limit && (text[k+1] == '/' || text[k+1] == '*') {
+				return false
+			}
+		case '&', '|':
+			if angleDepth == 1 && parenDepth == 0 && k+1 < limit && text[k+1] == c {
+				return false
+			}
+		case '(':
+			parenDepth++
+		case ')':
+			if parenDepth > 0 {
+				parenDepth--
+			} else {
+				return false
+			}
+		case '<':
+			if k+1 < limit && (text[k+1] == '<' || text[k+1] == '=') {
+				k++
+				continue
+			}
+			if parenDepth == 0 {
+				angleDepth++
+			}
+		case '>':
+			if k+1 < limit && text[k+1] == '=' {
+				k++
+				continue
+			}
+			if parenDepth == 0 {
+				angleDepth--
+				if angleDepth == 0 {
+					m := k + 1
+					for m < n && (text[m] == ' ' || text[m] == '\t') {
+						m++
+					}
+					return m < n && (text[m] == '(' || (m+2 < n && text[m] == '<' && text[m+1] == '<' && text[m+2] == '<'))
+				}
+			}
+		}
+	}
+	return false
 }

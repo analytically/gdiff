@@ -7,11 +7,41 @@ import (
 )
 
 const (
-	// stateScalaInterpTriple marks an open interpolated triple-quoted string (s""", raw""", sql""", ...).
-	stateScalaInterpTriple LexState = stateLiteralTripleDouble | (1 << 8)
-	// stateScalaFmtTriple marks an open f"""...""" formatted interpolated triple-quoted string.
-	stateScalaFmtTriple LexState = stateLiteralTripleDouble | (2 << 8)
+	scalaStrPlainTriple  uint32 = 0 // """..."""
+	scalaStrInterpTriple uint32 = 1 // s"""...""", code"""...""", raw"""..."""
+	scalaStrFmtTriple    uint32 = 2 // f"""..."""
+	scalaStrInterpDouble uint32 = 3 // s"...", log"..." paused inside multiline ${...}
+	scalaStrFmtDouble    uint32 = 4 // f"..." paused inside multiline ${...}
+	scalaStrRawDouble    uint32 = 5 // raw"..." paused inside multiline ${...}
 )
+
+const (
+	// stateScalaInterpTriple marks an open interpolated triple-quoted string (s""", raw""", sql""", ...).
+	stateScalaInterpTriple LexState = stateLiteralTripleDouble | LexState(scalaStrInterpTriple<<8)
+	// stateScalaFmtTriple marks an open f"""...""" formatted interpolated triple-quoted string.
+	stateScalaFmtTriple LexState = stateLiteralTripleDouble | LexState(scalaStrFmtTriple<<8)
+)
+
+func packScalaStringState(kind uint32, braceDepth int) LexState {
+	if braceDepth < 0 {
+		braceDepth = 0
+	} else if braceDepth > 31 {
+		braceDepth = 31
+	}
+	return stateLiteralTripleDouble | LexState((kind&0x7)<<8) | LexState(uint32(braceDepth)<<11)
+}
+
+func unpackScalaStringState(st LexState) (ok bool, kind uint32, braceDepth int) {
+	if st.base() != stateLiteralTripleDouble {
+		return false, 0, 0
+	}
+	kind = uint32(st>>8) & 0x7
+	braceDepth = int(uint32(st>>11) & 0x1f)
+	if kind > scalaStrRawDouble {
+		return false, 0, 0
+	}
+	return true, kind, braceDepth
+}
 
 const scalaTokSoftKeyword uint8 = 5
 
@@ -52,17 +82,22 @@ var (
 	}()
 )
 
-func scalaTripleStateInfo(st LexState) (isTriple, interp, isFmt bool) {
-	if st.base() != stateLiteralTripleDouble {
-		return false, false, false
-	}
-	switch st >> 8 {
-	case 1:
-		return true, true, false
-	case 2:
-		return true, true, true
+func scalaStringKindFlags(kind uint32) (isTriple, isInterp, isFmt, isRaw bool) {
+	switch kind {
+	case scalaStrPlainTriple:
+		return true, false, false, true
+	case scalaStrInterpTriple:
+		return true, true, false, true
+	case scalaStrFmtTriple:
+		return true, true, true, true
+	case scalaStrInterpDouble:
+		return false, true, false, false
+	case scalaStrFmtDouble:
+		return false, true, true, false
+	case scalaStrRawDouble:
+		return false, true, false, true
 	default:
-		return true, false, false
+		return false, false, false, false
 	}
 }
 
@@ -252,27 +287,56 @@ func scanScalaFormatSpec(text string, start, end int) int {
 	return start
 }
 
+func isScalaOpChar(c byte) bool {
+	switch c {
+	case '!', '#', '%', '&', '*', '+', '-', '/', ':', '<', '=', '>', '?', '@', '\\', '^', '|', '~':
+		return true
+	}
+	return false
+}
+
+// scanScalaMixedIdentEnd extends a Scala mixed alphanumeric-operator identifier
+// (`q_?`, `q_*`, `foo_=`, `must_==`, `unary_!`) while leaving bare `_` and comments intact.
+func scanScalaMixedIdentEnd(text string, start, end int) int {
+	n := len(text)
+	if end <= start+1 || text[end-1] != '_' {
+		return end
+	}
+	j := end
+	for j < n {
+		c := text[j]
+		if c == '/' && j+1 < n && (text[j+1] == '/' || text[j+1] == '*') {
+			break
+		}
+		if !isScalaOpChar(c) {
+			break
+		}
+		j++
+	}
+	return j
+}
+
 func isScalaInterpolatorPrefix(word string) bool {
 	tok := scalaIdentMap[word]
 	return tok != exTokKeyword && tok != exTokConst
 }
 
-func scanScalaInterpExprEndDepth(text string, exprStart, limit, depth int) int {
+func scanScalaInterpExprEndDepth(text string, exprStart, limit, initBrace, depth int) (int, int) {
 	if depth > 24 {
-		return limit
+		return limit, initBrace
 	}
 	k := exprStart
-	brace := 1
+	brace := initBrace
 	for k < limit {
 		c := text[k]
 		if c == '/' && k+1 < limit {
 			if text[k+1] == '/' {
-				return limit
+				return limit, brace
 			}
 			if text[k+1] == '*' {
 				nextK, rem := scanBlockCommentDepth(text[:limit], k+2, 1, true)
 				if rem > 0 {
-					return limit
+					return limit, brace
 				}
 				k = nextK
 				continue
@@ -314,30 +378,36 @@ func scanScalaInterpExprEndDepth(text string, exprStart, limit, depth int) int {
 			for k < limit && isFastIdentPart(text[k]) {
 				k++
 			}
+			k = scanScalaMixedIdentEnd(text[:limit], s, k)
 			if k < limit && text[k] == '"' && isScalaInterpolatorPrefix(text[s:k]) {
 				if k+2 < limit && text[k+1] == '"' && text[k+2] == '"' {
-					endTri, closed := scanScalaTripleQuoteDepth(text[:limit], k+3, true, depth+1)
+					endTri, closed, _ := scanScalaTripleQuoteDepth(text[:limit], k+3, true, depth+1)
 					if !closed {
-						return limit
+						return limit, brace
 					}
 					k = endTri
 					continue
 				}
-				k = scanScalaDoubleStringEndDepth(text[:limit], k, true, depth+1)
+				endStr, unclosedB := scanScalaDoubleStringBody(text[:limit], k+1, true, depth+1)
+				if unclosedB > 0 {
+					return limit, brace
+				}
+				k = endStr
 				continue
 			}
 			continue
 		}
 		if c == '"' {
 			if k+2 < limit && text[k+1] == '"' && text[k+2] == '"' {
-				endTri, closed := scanScalaTripleQuoteDepth(text[:limit], k+3, false, depth+1)
+				endTri, closed, _ := scanScalaTripleQuoteDepth(text[:limit], k+3, false, depth+1)
 				if !closed {
-					return limit
+					return limit, brace
 				}
 				k = endTri
 				continue
 			}
-			k = scanScalaDoubleStringEndDepth(text[:limit], k, false, depth+1)
+			endStr, _ := scanScalaDoubleStringBody(text[:limit], k+1, false, depth+1)
+			k = endStr
 			continue
 		}
 		switch c {
@@ -346,21 +416,21 @@ func scanScalaInterpExprEndDepth(text string, exprStart, limit, depth int) int {
 		case '}':
 			brace--
 			if brace == 0 {
-				return k
+				return k, 0
 			}
 		}
 		k++
 	}
-	return limit
+	return limit, brace
 }
 
-func scanScalaDoubleStringEnd(text string, start int, interp bool) int {
-	return scanScalaDoubleStringEndDepth(text, start, interp, 0)
+func scanScalaDoubleStringEnd(text string, start int, interp bool) (int, int) {
+	return scanScalaDoubleStringBody(text, start+1, interp, 0)
 }
 
-func scanScalaDoubleStringEndDepth(text string, start int, interp bool, depth int) int {
+func scanScalaDoubleStringBody(text string, start int, interp bool, depth int) (int, int) {
 	n := len(text)
-	j := start + 1
+	j := start
 	for j < n {
 		c := text[j]
 		if c == '\\' && j+1 < n {
@@ -377,26 +447,26 @@ func scanScalaDoubleStringEndDepth(text string, start int, interp bool, depth in
 					j += 2
 					continue
 				}
-				closeBrace := scanScalaInterpExprEndDepth(text, j+2, n, depth+1)
-				if closeBrace >= n {
-					return n
+				closeBrace, rem := scanScalaInterpExprEndDepth(text, j+2, n, 1, depth+1)
+				if rem > 0 {
+					return n, rem
 				}
 				j = closeBrace + 1
 				continue
 			}
 		}
 		if c == '"' {
-			return j + 1
+			return j + 1, 0
 		}
 		j++
 	}
-	return n
+	return n, 0
 }
 
-func scanScalaTripleQuoteDepth(text string, start int, interp bool, depth int) (end int, closed bool) {
+func scanScalaTripleQuoteDepth(text string, start int, interp bool, depth int) (end int, closed bool, unclosedBrace int) {
 	n := len(text)
 	if depth > 24 {
-		return n, false
+		return n, false, 0
 	}
 	for j := start; j < n; j++ {
 		if interp && text[j] == '$' && j+1 < n {
@@ -405,9 +475,9 @@ func scanScalaTripleQuoteDepth(text string, start int, interp bool, depth int) (
 				continue
 			}
 			if text[j+1] == '{' {
-				closeBrace := scanScalaInterpExprEndDepth(text, j+2, n, depth+1)
-				if closeBrace >= n {
-					return n, false
+				closeBrace, rem := scanScalaInterpExprEndDepth(text, j+2, n, 1, depth+1)
+				if rem > 0 {
+					return n, false, rem
 				}
 				j = closeBrace
 				continue
@@ -418,10 +488,10 @@ func scanScalaTripleQuoteDepth(text string, start int, interp bool, depth int) (
 			for k < n && text[k] == '"' {
 				k++
 			}
-			return k, true
+			return k, true, 0
 		}
 	}
-	return n, false
+	return n, false, 0
 }
 
 func isScalaEndSoftKeyword(text string, j int) bool {
@@ -433,7 +503,39 @@ func isScalaEndSoftKeyword(text string, j int) bool {
 	if k == j || k >= n {
 		return false
 	}
-	return isFastIdentStart(text[k]) || text[k] == '`'
+	if text[k] == '`' {
+		k = scanScalaBacktickEnd(text, k)
+	} else if isFastIdentStart(text[k]) {
+		identStart := k
+		k++
+		for k < n && isFastIdentPart(text[k]) {
+			k++
+		}
+		k = scanScalaMixedIdentEnd(text, identStart, k)
+	} else {
+		return false
+	}
+	for k < n && (text[k] == ' ' || text[k] == '\t') {
+		k++
+	}
+	return k >= n || text[k] == ';' || (text[k] == '/' && k+1 < n && (text[k+1] == '/' || text[k+1] == '*'))
+}
+
+// isScalaScreamingConst matches SCREAMING_SNAKE constants (requiring '_') so
+// uppercase Scala acronym types (UUID, IO, ZIO, NES, RWST, JSON) stay pal.Type.
+func isScalaScreamingConst(word string) bool {
+	hasUnderscore := false
+	for i := 0; i < len(word); i++ {
+		c := word[i]
+		if c == '_' {
+			hasUnderscore = true
+			continue
+		}
+		if (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
+			return false
+		}
+	}
+	return hasUnderscore
 }
 
 func isScalaDeclOrModifierStart(word string) bool {
@@ -618,12 +720,34 @@ func nextScalaLexState(text string, in LexState) LexState {
 			return jvmBlockCommentState(rem, true)
 		}
 		i = nextI
-	} else if isTri, interp, _ := scalaTripleStateInfo(in); isTri {
-		end, closed := scanScalaTripleQuoteDepth(text, 0, interp, 0)
-		if !closed {
-			return in
+	} else if ok, kind, braceDepth := unpackScalaStringState(in); ok {
+		isTri, isInterp, _, _ := scalaStringKindFlags(kind)
+		if braceDepth > 0 && isInterp {
+			closeBrace, rem := scanScalaInterpExprEndDepth(text, 0, n, braceDepth, 0)
+			if rem > 0 {
+				return packScalaStringState(kind, rem)
+			}
+			bodyStart := closeBrace + 1
+			if isTri {
+				end, closed, unclosedB := scanScalaTripleQuoteDepth(text, bodyStart, true, 0)
+				if !closed {
+					return packScalaStringState(kind, unclosedB)
+				}
+				i = end
+			} else {
+				end, unclosedB := scanScalaDoubleStringBody(text, bodyStart, true, 0)
+				if unclosedB > 0 {
+					return packScalaStringState(kind, unclosedB)
+				}
+				i = end
+			}
+		} else if isTri {
+			end, closed, unclosedB := scanScalaTripleQuoteDepth(text, 0, isInterp, 0)
+			if !closed {
+				return packScalaStringState(kind, unclosedB)
+			}
+			i = end
 		}
-		i = end
 	}
 	for i < n {
 		ch := text[i]
@@ -676,34 +800,48 @@ func nextScalaLexState(text string, in LexState) LexState {
 			for i < n && isFastIdentPart(text[i]) {
 				i++
 			}
+			i = scanScalaMixedIdentEnd(text, s, i)
 			word := text[s:i]
 			if i < n && text[i] == '"' && isScalaInterpolatorPrefix(word) {
 				if i+2 < n && text[i+1] == '"' && text[i+2] == '"' {
-					end, closed := scanScalaTripleQuoteDepth(text, i+3, true, 0)
+					end, closed, unclosedB := scanScalaTripleQuoteDepth(text, i+3, true, 0)
 					if !closed {
+						kind := scalaStrInterpTriple
 						if word == "f" {
-							return stateScalaFmtTriple
+							kind = scalaStrFmtTriple
 						}
-						return stateScalaInterpTriple
+						return packScalaStringState(kind, unclosedB)
 					}
 					i = end
 					continue
 				}
-				i = scanScalaDoubleStringEnd(text, i, true)
+				end, unclosedB := scanScalaDoubleStringEnd(text, i, true)
+				if unclosedB > 0 {
+					kind := scalaStrInterpDouble
+					switch word {
+					case "f":
+						kind = scalaStrFmtDouble
+					case "raw":
+						kind = scalaStrRawDouble
+					}
+					return packScalaStringState(kind, unclosedB)
+				}
+				i = end
 				continue
 			}
 			continue
 		}
 		if ch == '"' {
 			if i+2 < n && text[i+1] == '"' && text[i+2] == '"' {
-				end, closed := scanScalaTripleQuoteDepth(text, i+3, false, 0)
+				end, closed, _ := scanScalaTripleQuoteDepth(text, i+3, false, 0)
 				if !closed {
 					return stateLiteralTripleDouble
 				}
 				i = end
 				continue
 			}
-			i = scanScalaDoubleStringEnd(text, i, false)
+			end, _ := scanScalaDoubleStringEnd(text, i, false)
+			i = end
 			continue
 		}
 		i++
@@ -729,17 +867,64 @@ func highlightScalaLineStateInto(spans []Span, text string, pal Palette, in LexS
 		}
 		spans = appendSpan(spans, n, Span{Start: 0, End: nextI, FG: pal.Comment, Italic: pal.commentItalic()})
 		i = nextI
-	} else if isTri, interp, isFmt := scalaTripleStateInfo(in); isTri {
-		end, closed := scanScalaTripleQuoteDepth(text, 0, interp, 0)
-		if interp {
-			spans = appendScalaStringRange(spans, text, 0, end, pal, true, true, isFmt, true, depth)
-		} else {
-			spans = appendSpan(spans, n, Span{Start: 0, End: end, FG: pal.String})
+	} else if ok, kind, braceDepth := unpackScalaStringState(in); ok {
+		isTri, isInterp, isFmt, isRaw := scalaStringKindFlags(kind)
+		if braceDepth > 0 && isInterp {
+			closeBrace, rem := scanScalaInterpExprEndDepth(text, 0, n, braceDepth, 0)
+			if closeBrace > 0 && depth+1 < maxInterpDepth {
+				spans, _ = highlightScalaLineStateInto(spans, text[:closeBrace], pal, StateNormal, depth+1)
+			}
+			if rem > 0 {
+				return spans, packScalaStringState(kind, rem)
+			}
+			spans = appendSpan(spans, n, Span{Start: closeBrace, End: closeBrace + 1, FG: pal.Accent})
+			bodyStart := closeBrace + 1
+			emitLeadingFmt := func(start, end int) int {
+				if !isFmt || start >= end || text[start] != '%' {
+					return start
+				}
+				escFG := pal.Warning
+				if escFG == tcell.ColorDefault || escFG == pal.String {
+					escFG = pal.Type
+				}
+				if escFG == tcell.ColorDefault || escFG == pal.String {
+					return start
+				}
+				if fmtEnd := scanScalaFormatSpec(text, start, end); fmtEnd > start {
+					spans = appendSpan(spans, n, Span{Start: start, End: fmtEnd, FG: escFG})
+					return fmtEnd
+				}
+				return start
+			}
+			if isTri {
+				end, closed, unclosedB := scanScalaTripleQuoteDepth(text, bodyStart, true, 0)
+				bodyStart = emitLeadingFmt(bodyStart, end)
+				spans = appendScalaStringRange(spans, text, bodyStart, end, pal, true, true, isFmt, true, depth)
+				if !closed {
+					return spans, packScalaStringState(kind, unclosedB)
+				}
+				i = end
+			} else {
+				end, unclosedB := scanScalaDoubleStringBody(text, bodyStart, true, 0)
+				bodyStart = emitLeadingFmt(bodyStart, end)
+				spans = appendScalaStringRange(spans, text, bodyStart, end, pal, true, isRaw, isFmt, true, depth)
+				if unclosedB > 0 {
+					return spans, packScalaStringState(kind, unclosedB)
+				}
+				i = end
+			}
+		} else if isTri {
+			end, closed, unclosedB := scanScalaTripleQuoteDepth(text, 0, isInterp, 0)
+			if isInterp {
+				spans = appendScalaStringRange(spans, text, 0, end, pal, true, true, isFmt, true, depth)
+			} else {
+				spans = appendSpan(spans, n, Span{Start: 0, End: end, FG: pal.String})
+			}
+			if !closed {
+				return spans, packScalaStringState(kind, unclosedB)
+			}
+			i = end
 		}
-		if !closed {
-			return spans, in
-		}
-		i = end
 	}
 
 	lineFirstTok := i == 0
@@ -814,6 +999,14 @@ func highlightScalaLineStateInto(spans []Span, text string, pal Palette, in LexS
 				i = endChar
 				continue
 			}
+			if i+1 < n && (text[i+1] == '{' || text[i+1] == '[') {
+				spans = appendSpan(spans, n, Span{Start: i, End: i + 2, FG: pal.Accent})
+				lineFirstTok = false
+				afterDef = false
+				afterDot = false
+				i += 2
+				continue
+			}
 			if i+1 < n && isFastIdentStart(text[i+1]) {
 				j := i + 2
 				for j < n && isFastIdentPart(text[j]) {
@@ -826,12 +1019,20 @@ func highlightScalaLineStateInto(spans []Span, text string, pal Palette, in LexS
 			i++
 			continue
 		}
+		if ch == '$' && i+1 < n && text[i+1] == '{' {
+			spans = appendSpan(spans, n, Span{Start: i, End: i + 2, FG: pal.Accent})
+			lineFirstTok = false
+			afterDef = false
+			afterDot = false
+			i += 2
+			continue
+		}
 		if ch == '"' {
 			lineFirstTok = false
 			afterDef = false
 			afterDot = false
 			if i+2 < n && text[i+1] == '"' && text[i+2] == '"' {
-				end, closed := scanScalaTripleQuoteDepth(text, i+3, false, 0)
+				end, closed, _ := scanScalaTripleQuoteDepth(text, i+3, false, 0)
 				spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.String})
 				if !closed {
 					return spans, stateLiteralTripleDouble
@@ -839,7 +1040,7 @@ func highlightScalaLineStateInto(spans []Span, text string, pal Palette, in LexS
 				i = end
 				continue
 			}
-			end := scanScalaDoubleStringEnd(text, i, false)
+			end, _ := scanScalaDoubleStringEnd(text, i, false)
 			spans = appendScalaStringRange(spans, text, i, end, pal, false, false, false, false, depth)
 			i = end
 			continue
@@ -857,6 +1058,7 @@ func highlightScalaLineStateInto(spans []Span, text string, pal Palette, in LexS
 			for j < n && isFastIdentPart(text[j]) {
 				j++
 			}
+			j = scanScalaMixedIdentEnd(text, i, j)
 			word := text[i:j]
 			isFirst := lineFirstTok
 			wasAfterDot := afterDot
@@ -870,19 +1072,29 @@ func highlightScalaLineStateInto(spans []Span, text string, pal Palette, in LexS
 				isFmt := word == "f"
 				isRaw := word == "raw"
 				if j+2 < n && text[j+1] == '"' && text[j+2] == '"' {
-					end, closed := scanScalaTripleQuoteDepth(text, j+3, true, 0)
+					end, closed, unclosedB := scanScalaTripleQuoteDepth(text, j+3, true, 0)
 					spans = appendScalaStringRange(spans, text, j, end, pal, true, true, isFmt, false, depth)
 					if !closed {
+						kind := scalaStrInterpTriple
 						if isFmt {
-							return spans, stateScalaFmtTriple
+							kind = scalaStrFmtTriple
 						}
-						return spans, stateScalaInterpTriple
+						return spans, packScalaStringState(kind, unclosedB)
 					}
 					i = end
 					continue
 				}
-				end := scanScalaDoubleStringEnd(text, j, true)
+				end, unclosedB := scanScalaDoubleStringEnd(text, j, true)
 				spans = appendScalaStringRange(spans, text, j, end, pal, true, isRaw, isFmt, false, depth)
+				if unclosedB > 0 {
+					kind := scalaStrInterpDouble
+					if isFmt {
+						kind = scalaStrFmtDouble
+					} else if isRaw {
+						kind = scalaStrRawDouble
+					}
+					return spans, packScalaStringState(kind, unclosedB)
+				}
 				i = end
 				continue
 			}
@@ -890,6 +1102,9 @@ func highlightScalaLineStateInto(spans []Span, text string, pal Palette, in LexS
 			if len(word) >= 2 && len(word) <= 11 {
 				switch scalaIdentMap[word] {
 				case exTokKeyword:
+					if wasAfterDot && (word == "export" || word == "enum" || word == "then") {
+						break
+					}
 					spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Keyword})
 					afterDef = word == "def"
 					if word == "import" || word == "export" {
@@ -920,7 +1135,7 @@ func highlightScalaLineStateInto(spans []Span, text string, pal Palette, in LexS
 			}
 			if word[0] >= 'A' && word[0] <= 'Z' {
 				fg := pal.Type
-				if len(word) > 1 && isAllCapsMacro(word) {
+				if len(word) > 2 && isScalaScreamingConst(word) {
 					fg = pal.Number
 				}
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: fg})
@@ -991,7 +1206,7 @@ func appendScalaStringRange(spans []Span, text string, start, end int, pal Palet
 				}
 				spans = appendSpan(spans, n, Span{Start: j, End: j + 2, FG: pal.Accent})
 				exprStart := j + 2
-				k := scanScalaInterpExprEndDepth(text, exprStart, end, depth+1)
+				k, _ := scanScalaInterpExprEndDepth(text, exprStart, end, 1, depth+1)
 				if k > exprStart && depth+1 < maxInterpDepth {
 					mark := len(spans)
 					spans, _ = highlightScalaLineStateInto(spans, text[exprStart:k], pal, StateNormal, depth+1)

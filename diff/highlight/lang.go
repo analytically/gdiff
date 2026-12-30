@@ -24,6 +24,8 @@ const (
 	langPython
 	langRust
 	langC
+	langCPP
+	langShader
 	langAsm
 	langPTX
 	langIgnore
@@ -83,11 +85,15 @@ func detectLang(ext string) langID {
 		return langPython
 	case ".rs":
 		return langRust
-	case ".c", ".h", ".cc", ".cpp", ".cxx", ".c++", ".hh", ".hpp", ".hxx", ".h++",
-		".ipp", ".tpp", ".txx", ".ixx", ".cppm", ".ino",
-		".mm", ".cu", ".cuh", ".cl", ".metal",
-		".glsl", ".hlsl", ".hlsli", ".vert", ".frag", ".comp", ".geom", ".tesc", ".tese":
+	case ".c":
 		return langC
+	case ".h", ".cc", ".cpp", ".cxx", ".c++", ".hh", ".hpp", ".hxx", ".h++",
+		".ipp", ".tpp", ".txx", ".ixx", ".cppm", ".ino",
+		".mm", ".cu", ".cuh":
+		return langCPP
+	case ".cl", ".metal",
+		".glsl", ".hlsl", ".hlsli", ".vert", ".frag", ".comp", ".geom", ".tesc", ".tese":
+		return langShader
 	case ".s", ".asm", ".nasm":
 		return langAsm
 	case ".ptx", ".sass":
@@ -242,6 +248,8 @@ var nativeLangCacheKeys = [...]string{
 	langPython:        ":py",
 	langRust:          ":rs",
 	langC:             ":c",
+	langCPP:           ":cpp",
+	langShader:        ":shader",
 	langAsm:           ":asm",
 	langPTX:           ":ptx",
 	langIgnore:        ":ignore",
@@ -422,8 +430,8 @@ func nextLangLexState(lang langID, text string, in LexState) LexState {
 		return nextMarkdownLexState(text, in)
 	case langHTML:
 		return nextHTMLLexState(text, in)
-	case langC:
-		return nextCLexState(text, in)
+	case langC, langCPP, langShader:
+		return nextCLexStateForLang(lang, text, in)
 	case langRust:
 		return nextRustLexState(text, in)
 	case langBlood:
@@ -477,8 +485,8 @@ func highlightLangLineState(lang langID, text string, pal Palette, in LexState) 
 		return highlightGoModLineState(text, pal, in)
 	case langMarkdown:
 		return highlightMarkdownLineState(text, pal, in)
-	case langC:
-		return highlightCLineState(text, pal, in)
+	case langC, langCPP, langShader:
+		return highlightCLineStateForLang(lang, text, pal, in)
 	case langRust:
 		return highlightRustLineState(text, pal, in)
 	case langBlood:

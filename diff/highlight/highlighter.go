@@ -68,7 +68,7 @@ func SupportsMultilineState(filePath string) bool {
 	}
 	ext := fastExtLower(filePath)
 	switch detectLangPath(filePath, ext) {
-	case langGo, langGoMod, langMarkdown, langC, langRust, langBlood, langJS, langPython, langSQL,
+	case langGo, langGoMod, langMarkdown, langC, langCPP, langShader, langRust, langBlood, langJS, langPython, langSQL,
 		langJava, langSwift, langKotlin, langScala, langZig, langHTML, langCSS, langHCL,
 		langProto, langJSON, langTOML, langShell, langNix, langDockerfile,
 		langAsm, langPTX:

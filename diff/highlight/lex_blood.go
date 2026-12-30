@@ -2,6 +2,8 @@ package highlight
 
 import "github.com/gdamore/tcell/v2"
 
+const bloodTokSoftKeyword uint8 = 5
+
 var (
 	bloodKeywords = map[string]bool{
 		// Declarations & modules
@@ -10,8 +12,8 @@ var (
 		"trait": true, "impl": true, "type": true, "const": true,
 		"let": true, "var": true, "service": true, "layer": true, "bundle": true,
 		// Ownership & modifiers
-		"mut": true, "move": true, "view": true, "own": true, "ref": true,
-		"extern": true, "unsafe": true, "static": true,
+		"mut": true, "move": true, "ref": true,
+		"extern": true, "unsafe": true, "static": true, "shareable": true,
 		// Effects & error handling
 		"needs": true, "fails": true, "fail": true, "provide": true,
 		"try": true, "catch": true, "defer": true, "errdefer": true,
@@ -21,12 +23,18 @@ var (
 		"return": true, "recur": true, "where": true, "as": true, "is": true,
 		"and": true, "or": true, "not": true,
 		// Structured concurrency
-		"scope": true, "fork": true, "race": true,
+		"fork": true, "race": true,
 		// Built-in testing & verification
 		"test": true, "prop": true, "verify": true,
 		// Self & boolean/null-like constants
 		"self": true, "Self": true,
 		"true": true, "false": true, "none": true, "nil": true, "null": true,
+	}
+
+	// Contextual modifiers/constructs that are also valid identifier names
+	// (e.g. functions, parameters, local bindings, struct fields).
+	bloodSoftKeywords = map[string]bool{
+		"own": true, "view": true, "scope": true,
 	}
 
 	bloodTypes = map[string]bool{
@@ -37,9 +45,12 @@ var (
 	}
 
 	bloodIdentMap = func() map[string]uint8 {
-		m := make(map[string]uint8, len(bloodKeywords)+len(bloodTypes))
+		m := make(map[string]uint8, len(bloodKeywords)+len(bloodSoftKeywords)+len(bloodTypes))
 		for k := range bloodTypes {
 			m[k] = exTokType
+		}
+		for k := range bloodSoftKeywords {
+			m[k] = bloodTokSoftKeyword
 		}
 		for k := range bloodKeywords {
 			switch k {
@@ -54,6 +65,87 @@ var (
 		return m
 	}()
 )
+
+func isBloodSoftKeyword(word, text string, i, j int, afterFnKw, wasAfterDot bool) bool {
+	if afterFnKw || wasAfterDot {
+		return false
+	}
+	n := len(text)
+	k := j
+	for k < n && (text[k] == ' ' || text[k] == '\t') {
+		k++
+	}
+	switch word {
+	case "own", "view":
+		// Ownership/borrowing type modifier: `view Item`, `own [u8]`, `view str`, `own *T`.
+		if k == j || k >= n {
+			return false
+		}
+		c := text[k]
+		if c == '[' || c == '(' || c == '*' {
+			return true
+		}
+		if isFastIdentStart(c) {
+			m := k + 1
+			for m < n && isFastIdentPart(text[m]) {
+				m++
+			}
+			switch text[k:m] {
+			case "and", "or", "in", "is", "as":
+				return false
+			}
+			return true
+		}
+		return false
+	case "scope":
+		// Reject expression/condition operands (`if scope {`, `while scope {`, `if x == scope {`).
+		p := i - 1
+		for p >= 0 && (text[p] == ' ' || text[p] == '\t') {
+			p--
+		}
+		if p >= 0 {
+			pc := text[p]
+			switch pc {
+			case '<', '&', '|', '+', '-', '*', '/', '%', '^', '!':
+				return false
+			case '>':
+				if p == 0 || (text[p-1] != '=' && text[p-1] != '-') {
+					return false
+				}
+			case '=':
+				if p > 0 && (text[p-1] == '=' || text[p-1] == '!' || text[p-1] == '<' || text[p-1] == '>') {
+					return false
+				}
+			}
+			if isFastIdentPart(pc) {
+				s := p
+				for s > 0 && isFastIdentPart(text[s-1]) {
+					s--
+				}
+				switch text[s : p+1] {
+				case "if", "while", "match", "for", "in", "and", "or", "not", "is", "as":
+					return false
+				}
+			}
+		}
+		// Structured concurrency block: `scope { ... }` or `scope name { ... }`.
+		if k < n && text[k] == '{' {
+			return true
+		}
+		if k > j && k < n && isFastIdentStart(text[k]) {
+			m := k + 1
+			for m < n && isFastIdentPart(text[m]) {
+				m++
+			}
+			for m < n && (text[m] == ' ' || text[m] == '\t') {
+				m++
+			}
+			return m < n && text[m] == '{'
+		}
+		return false
+	}
+	return false
+}
 
 func matchBloodRawPrefix(text string, i int) (prefixEnd, hashes int, ok bool) {
 	if i > 0 && isFastIdentPart(text[i-1]) {
@@ -337,6 +429,7 @@ func highlightBloodLineStateInto(spans []Span, text string, pal Palette, in LexS
 	}
 	canHighlightEsc := escFG != tcell.ColorDefault && escFG != pal.String
 	afterFnKw := false
+	afterDot := false
 
 	for i < n {
 		ch := text[i]
@@ -365,6 +458,7 @@ func highlightBloodLineStateInto(spans []Span, text string, pal Palette, in LexS
 			}
 			spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Accent})
 			afterFnKw = false
+			afterDot = false
 			i = j
 			continue
 		}
@@ -374,6 +468,7 @@ func highlightBloodLineStateInto(spans []Span, text string, pal Palette, in LexS
 				end, closed := scanHashRawStringBody(text, bodyStart, hashes)
 				spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.String})
 				afterFnKw = false
+				afterDot = false
 				if !closed {
 					out = rustRawStateForHashes(hashes)
 					break
@@ -387,6 +482,7 @@ func highlightBloodLineStateInto(spans []Span, text string, pal Palette, in LexS
 					end := scanBloodByteStringEnd(text, i+1)
 					spans = appendBloodByteStringRange(spans, text, i+1, end, pal, escFG, canHighlightEsc)
 					afterFnKw = false
+					afterDot = false
 					i = end
 					continue
 				}
@@ -394,6 +490,7 @@ func highlightBloodLineStateInto(spans []Span, text string, pal Palette, in LexS
 					if endChar, ok := scanRustCharLiteral(text, i+1); ok {
 						spans = appendSpan(spans, n, Span{Start: i, End: endChar, FG: pal.String})
 						afterFnKw = false
+						afterDot = false
 						i = endChar
 						continue
 					}
@@ -405,10 +502,12 @@ func highlightBloodLineStateInto(spans []Span, text string, pal Palette, in LexS
 			if endChar, ok := scanRustCharLiteral(text, i); ok {
 				spans = appendSpan(spans, n, Span{Start: i, End: endChar, FG: pal.String})
 				afterFnKw = false
+				afterDot = false
 				i = endChar
 				continue
 			}
 			afterFnKw = false
+			afterDot = false
 			i++
 			continue
 		}
@@ -417,6 +516,7 @@ func highlightBloodLineStateInto(spans []Span, text string, pal Palette, in LexS
 			end := scanBloodDoubleStringEnd(text, i)
 			spans = appendBloodStringRange(spans, text, i, end, pal, escFG, canHighlightEsc, depth)
 			afterFnKw = false
+			afterDot = false
 			i = end
 			continue
 		}
@@ -442,6 +542,7 @@ func highlightBloodLineStateInto(spans []Span, text string, pal Palette, in LexS
 			}
 			spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
 			afterFnKw = false
+			afterDot = false
 			i = j
 			continue
 		}
@@ -458,6 +559,7 @@ func highlightBloodLineStateInto(spans []Span, text string, pal Palette, in LexS
 			} else if !isMethodReceiver {
 				afterFnKw = false
 			}
+			afterDot = false
 			i = j
 			continue
 		}
@@ -466,6 +568,8 @@ func highlightBloodLineStateInto(spans []Span, text string, pal Palette, in LexS
 			for j < n && isFastIdentPart(text[j]) {
 				j++
 			}
+			wasAfterDot := afterDot
+			afterDot = false
 			word := text[i:j]
 			if len(word) >= 2 && len(word) <= 9 {
 				switch bloodIdentMap[word] {
@@ -474,6 +578,13 @@ func highlightBloodLineStateInto(spans []Span, text string, pal Palette, in LexS
 					afterFnKw = word == "fn"
 					i = j
 					continue
+				case bloodTokSoftKeyword:
+					if isBloodSoftKeyword(word, text, i, j, afterFnKw, wasAfterDot) {
+						spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Keyword})
+						afterFnKw = false
+						i = j
+						continue
+					}
 				case exTokConst:
 					spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
 					afterFnKw = false
@@ -494,9 +605,9 @@ func highlightBloodLineStateInto(spans []Span, text string, pal Palette, in LexS
 				i = j
 				continue
 			}
-			if len(word) > 1 && word[0] >= 'A' && word[0] <= 'Z' {
+			if word[0] >= 'A' && word[0] <= 'Z' {
 				fg := pal.Type
-				if isAllCapsMacro(word) {
+				if len(word) > 1 && isAllCapsMacro(word) {
 					fg = pal.Number
 				}
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: fg})
@@ -515,6 +626,7 @@ func highlightBloodLineStateInto(spans []Span, text string, pal Palette, in LexS
 		if !afterFnKw || ch != '.' {
 			afterFnKw = false
 		}
+		afterDot = ch == '.'
 		i++
 	}
 	return spans, out

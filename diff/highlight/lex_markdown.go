@@ -30,6 +30,13 @@ func sanitizeMarkdownSubState(lang langID, sub LexState) LexState {
 		return rustRawStateForHashes(min(int(sub>>8), 31))
 	case stateBlockComment:
 		return stateBlockComment | LexState(uint32(min(int(sub>>8), 31))<<8)
+	case stateLiteralTripleDouble:
+		if lang == langScala {
+			if ok, kind, braceDepth := unpackScalaStringState(sub); ok {
+				return packScalaStringState(kind, min(braceDepth, 3))
+			}
+		}
+		return StateNormal
 	default:
 		return StateNormal
 	}

@@ -110,7 +110,7 @@ func FuzzHighlightLineState(f *testing.F) {
 	pal := defaultPalette()
 	h.SetPalette(pal)
 	files := []string{
-		"main.go", "go.mod", "README.md", "kernel.cl", "engine.cpp", "lib.rs", "main.blood", "app.tsx", "train.py",
+		"main.go", "go.mod", "README.md", "main.c", "kernel.cl", "engine.cpp", "lib.rs", "main.blood", "app.tsx", "train.py",
 		"q.sql", "S.java", "V.swift", "R.kt", "App.scala", "i.html", "App.vue", "t.css", "m.tf", "s.proto",
 		"c.jsonc", "cfg.toml", "flake.nix", "Dockerfile", "k.asm", "k.ptx",
 	}
@@ -124,14 +124,20 @@ func FuzzHighlightLineState(f *testing.F) {
 	htmlStyleComment := packHTMLSubState(stateHTMLStyle, stateBlockComment)
 	nestedBlockDepth2 := stateBlockComment | (1 << 8)
 	sqlNamedDollar := sqlDollarStateForTag("$body$")
+	scalaInterpDoubleBrace1 := packScalaStringState(scalaStrInterpDouble, 1)
+	scalaInterpTripleBrace2 := packScalaStringState(scalaStrInterpTriple, 2)
+	cppRawTriple := cppRawStringState(`""`)
+	cppRawJSON := cppRawStringState("json")
 
 	validInitState := func(file string, st LexState) bool {
 		if st == StateNormal {
 			return true
 		}
 		switch file {
-		case "main.go", "kernel.cl", "engine.cpp", "app.tsx":
+		case "main.go", "app.tsx":
 			return st == stateBlockComment || st == stateRawString
+		case "kernel.cl", "engine.cpp":
+			return st == stateBlockComment || st == stateRawString || st == cppRawTriple || st == cppRawJSON
 		case "go.mod":
 			return st == stateBlockComment
 		case "README.md":
@@ -151,7 +157,9 @@ func FuzzHighlightLineState(f *testing.F) {
 		case "R.kt":
 			return st == stateBlockComment || st == stateLiteralTripleDouble || st == nestedBlockDepth2
 		case "App.scala":
-			return st == stateBlockComment || st == nestedBlockDepth2 || st == stateLiteralTripleDouble || st == stateScalaInterpTriple || st == stateScalaFmtTriple
+			return st == stateBlockComment || st == nestedBlockDepth2 || st == stateLiteralTripleDouble ||
+				st == stateScalaInterpTriple || st == stateScalaFmtTriple ||
+				st == scalaInterpDoubleBrace1 || st == scalaInterpTripleBrace2
 		case "i.html", "App.vue":
 			return st == stateHTMLComment || st == stateHTMLTag || st == stateHTMLScriptTag || st == stateHTMLStyleTag ||
 				st == stateHTMLScript || st == htmlScriptComment || st == stateHTMLStyle || st == htmlStyleComment
@@ -177,6 +185,8 @@ func FuzzHighlightLineState(f *testing.F) {
 		rustRaw1, rustRaw2, rustRaw3,
 		stateSQLDollarQuote, sqlNamedDollar, stateNixMultilineString, stateDockerCont,
 		nestedBlockDepth2, stateScalaInterpTriple, stateScalaFmtTriple,
+		scalaInterpDoubleBrace1, scalaInterpTripleBrace2,
+		cppRawTriple, cppRawJSON,
 	}
 
 	f.Fuzz(func(t *testing.T, body string) {

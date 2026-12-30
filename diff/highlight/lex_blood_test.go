@@ -312,4 +312,82 @@ func TestBloodEdgeCasesAndManifests(t *testing.T) {
 	if mdSt != StateNormal {
 		t.Fatalf("expected closing ``` to return StateNormal, got %v", mdSt)
 	}
+
+	// 7. Real-world bloodykernel idioms: `shareable` modifier, single-letter service/type `K`,
+	//    and contextual `own`/`view`/`scope` not hijacking functions, variables, or struct fields.
+	expectTok := func(line, tok string, wantFG tcell.Color) {
+		t.Helper()
+		spans := h.Line("kern.blood", line)
+		for _, sp := range spans {
+			if line[sp.Start:sp.End] == tok && sp.FG == wantFG {
+				return
+			}
+		}
+		t.Fatalf("token %q in %q expected FG=%v, got spans=%+v", tok, line, wantFG, spans)
+	}
+	forbidFG := func(line, tok string, badFG tcell.Color) {
+		t.Helper()
+		spans := h.Line("kern.blood", line)
+		for _, sp := range spans {
+			if line[sp.Start:sp.End] == tok && sp.FG == badFG {
+				t.Fatalf("token %q in %q must not have FG=%v, got spans=%+v", tok, line, badFG, spans)
+			}
+		}
+	}
+
+	svcLine := `shareable extern service K {`
+	expectTok(svcLine, "shareable", pal.Keyword)
+	expectTok(svcLine, "extern", pal.Keyword)
+	expectTok(svcLine, "service", pal.Keyword)
+	expectTok(svcLine, "K", pal.Type)
+
+	fnOwn := `@overflow(wrap) @inline fn own(w: World, f: u64) -> bool needs { K, std.Unsafe } { if own(w, f) { true } else { false } }`
+	expectTok(fnOwn, "own", pal.Func)
+	expectTok(fnOwn, "K", pal.Type)
+	forbidFG(fnOwn, "own", pal.Keyword)
+
+	forbidFG(`let own = group_worth(w, x); part * own / n`, "own", pal.Keyword)
+	forbidFG(`let g = w.procs[me(w)].own.group`, "own", pal.Keyword)
+	forbidFG(`pub struct Wall { scope: u64 = 0, view: u32 = 0 }`, "scope", pal.Keyword)
+	forbidFG(`pub struct Wall { scope: u64 = 0, view: u32 = 0 }`, "view", pal.Keyword)
+	forbidFG(`if q.scope & what != 0 { w.sp.view = 0 }`, "scope", pal.Keyword)
+	forbidFG(`if q.scope & what != 0 { w.sp.view = 0 }`, "view", pal.Keyword)
+
+	// Ownership modifiers and scope blocks still highlight as Keyword in keyword position.
+	expectTok(`fn copy(item: view Item, buf: own [u8]) -> view str { scope { work() } }`, "view", pal.Keyword)
+	expectTok(`fn copy(item: view Item, buf: own [u8]) -> view str { scope { work() } }`, "own", pal.Keyword)
+	expectTok(`fn copy(item: view Item, buf: own [u8]) -> view str { scope { work() } }`, "scope", pal.Keyword)
+	expectTok(`let r = scope s { work(s) }`, "scope", pal.Keyword)
+	expectTok(`fn f(p: own *u8, t: own (i32, i32)) -> view Item`, "own", pal.Keyword)
+	expectTok(`fn f(p: own *u8, t: own (i32, i32)) -> view Item`, "view", pal.Keyword)
+
+	// Contextual soft keywords must NOT trigger in expression/condition positions.
+	forbidFG(`if own and ready { return }`, "own", pal.Keyword)
+	forbidFG(`if scope { step() }`, "scope", pal.Keyword)
+	forbidFG(`if x == scope { step() }`, "scope", pal.Keyword)
+	forbidFG(`if x > scope { step() }`, "scope", pal.Keyword)
+	forbidFG(`if x + scope { step() }`, "scope", pal.Keyword)
+	forbidFG(`while scope { step() }`, "scope", pal.Keyword)
+	expectTok(`x => scope { step() }`, "scope", pal.Keyword)
+	expectTok(`fn f() -> scope { step() }`, "scope", pal.Keyword)
+
+	// Blood interpolation expression edge cases: @a.b, r#ident, r"...", b"...", b'x', 'x', nested {}, // comment.
+	interpEdge := `let s = "${r#type} ${r#"a}"#} ${b"x}"} ${b'}'} ${'{'} ${if a { 1 } else { 2 }} ${"inner}"} ${@http.get fn_call()}"`
+	expectTok(interpEdge, "@http.get", pal.Accent)
+	expectTok(interpEdge, `"inner}"`, pal.String)
+	expectTok(interpEdge, `b'}'`, pal.String)
+	expectTok(interpEdge, `'{'`, pal.String)
+	if st := h.NextLexState("kern.blood", interpEdge, StateNormal); st != StateNormal {
+		t.Fatalf("expected StateNormal for Blood interpEdge, got %v", st)
+	}
+	for _, parityLine := range []string{
+		`let a = b"hello\""; let c = b'x'; let d = 'y'; let e = '`,
+		`let s = "${ // unclosed comment`,
+		`let s = "${r#"unclosed raw`,
+	} {
+		_, stL := h.LineState("kern.blood", parityLine, StateNormal)
+		if stN := h.NextLexState("kern.blood", parityLine, StateNormal); stN != stL {
+			t.Fatalf("Blood parity mismatch on %q: line=%v next=%v", parityLine, stL, stN)
+		}
+	}
 }
