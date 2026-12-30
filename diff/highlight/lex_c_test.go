@@ -287,8 +287,43 @@ func TestCPPLexerBasaltIdioms(t *testing.T) {
 	expectTok("ops.cpp", `wrap<"\"\"">(x); nested<Foo<int>>(y);`, "wrap", pal.Func)
 	expectTok("ops.cpp", `wrap<"\"\"">(x); nested<Foo<int>>(y);`, "nested", pal.Func)
 
-	// Pathological 5+ [[ attributes triggering precomputeCPPParenMap with strings, comments, and R"(")" raw string.
-	pathAttr := `[[a(1) [[b("x\"") [[c('a') [[d(/* c */) [[e(R"(")")]] /* open`
+	// Nested C++ templates closing with `>>>` must NOT be mis-highlighted as CUDA launch chevrons,
+	// while real `<<<...>>>` launches still highlight both chevrons as Bold Keyword.
+	nestedTpl := `std::vector<std::vector<std::vector<int>>> v; foo<Bar<Baz<int>>>(x);`
+	for _, sp := range h.Line("tpl.cpp", nestedTpl) {
+		if nestedTpl[sp.Start:sp.End] == ">>>" && sp.FG == pal.Keyword {
+			t.Fatalf("nested template closer >>> in %q must not highlight as CUDA chevron Keyword: %+v", nestedTpl, h.Line("tpl.cpp", nestedTpl))
+		}
+	}
+	expectTok("tpl.cpp", nestedTpl, "foo", pal.Func)
+	cudaLaunch := `gemm<<<grid, block>>>(std::vector<std::vector<std::vector<int>>>{});`
+	expectTok("ops.cu", cudaLaunch, "<<<", pal.Keyword)
+	expectTok("ops.cu", cudaLaunch, ">>>", pal.Keyword)
+	kwChevrons := 0
+	for _, sp := range h.Line("ops.cu", cudaLaunch) {
+		if cudaLaunch[sp.Start:sp.End] == ">>>" && sp.FG == pal.Keyword {
+			kwChevrons++
+		}
+	}
+	if kwChevrons != 1 {
+		t.Fatalf("expected exactly 1 >>> CUDA chevron Keyword in %q, got %d", cudaLaunch, kwChevrons)
+	}
+
+	// Markdown ```cpp fence preserves R"""(...)""" multiline state via reserved ID 1.
+	_, mdCpp := h.LineState("README.md", "```cpp", StateNormal)
+	_, mdCpp1 := h.LineState("README.md", `auto s = R"""({`, mdCpp)
+	spMdCpp2, mdCpp2 := h.LineState("README.md", `  "k": "v"`, mdCpp1)
+	if len(spMdCpp2) != 1 || spMdCpp2[0].FG != pal.String {
+		t.Fatalf("expected ```cpp fence R\"\"\"( continuation to highlight String, got %+v", spMdCpp2)
+	}
+	_, mdCpp3 := h.LineState("README.md", `})""";`, mdCpp2)
+	_, _, _, mdCppSub3 := unpackMarkdownFenceState(mdCpp3)
+	if mdCppSub3 != StateNormal {
+		t.Fatalf("expected }) \"\"\" in ```cpp fence to return to StateNormal sub-state, got %v", mdCppSub3)
+	}
+
+	// Pathological 5+ [[ attributes triggering precomputeCPPParenMap with strings, chars, comments, and R"(")" raw string.
+	pathAttr := `[[a(1) [[b(2) [[c(3) [[d("x\"" /* c */ 'a') [[e(R"(")")]] /* open`
 	spPath, stPath := h.LineState("attr.cpp", pathAttr, StateNormal)
 	if gotNext := h.NextLexState("attr.cpp", pathAttr, StateNormal); gotNext != stPath || stPath != stateBlockComment {
 		t.Fatalf("precomputeCPPParenMap with R\"(\")\" parity mismatch: line=%v next=%v", stPath, gotNext)
@@ -302,7 +337,7 @@ func TestCPPLexerBasaltIdioms(t *testing.T) {
 	if !foundAttrE {
 		t.Fatalf("expected [[e(R\"(\")\")]] to highlight as Accent after precomputeCPPParenMap, got %+v", spPath)
 	}
-	// Also exercise precomputeCPPParenMap hitting // comment and unclosed /* comment.
+	// Also exercise precomputeCPPParenMap hitting // comment, unclosed /* comment, and unclosed R"(.
 	pathAttrCmt := `[[a(1) [[b(2) [[c(3) [[d(4) // ]]`
 	if _, st := h.LineState("attr.cpp", pathAttrCmt, StateNormal); st != StateNormal {
 		t.Fatalf("expected StateNormal for unclosed [[ with // ]], got %v", st)
@@ -310,5 +345,21 @@ func TestCPPLexerBasaltIdioms(t *testing.T) {
 	pathAttrBlk := `[[a(1) [[b(2) [[c(3) [[d(4) /* ]]`
 	if _, st := h.LineState("attr.cpp", pathAttrBlk, StateNormal); st != stateBlockComment {
 		t.Fatalf("expected stateBlockComment for unclosed [[ with /* ]], got %v", st)
+	}
+	pathAttrRawOpen := `[[a(1) [[b(2) [[c(3) [[d(4) R"( ]]`
+	if _, st := h.LineState("attr.cpp", pathAttrRawOpen, StateNormal); st != stateRawString {
+		t.Fatalf("expected stateRawString for unclosed [[ with R\"( ]], got %v", st)
+	}
+	// C/C++ string escape variants (\x, \u, \U, octal, UTF-8 escaped char) via scanGoStringEscape.
+	escLine := `const char *s = "\x1b\u0041\U0001F600\033\λ\n";`
+	for _, esc := range []string{`\x1b`, `\u0041`, `\U0001F600`, `\033`, `\λ`, `\n`} {
+		expectTok("esc.c", escLine, esc, pal.Warning)
+	}
+	// Unclosed long template-like expression exercises the 128-byte bound in isFollowedByTemplateCall.
+	longTpl := `foo<` + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" + `>(x)`
+	for _, sp := range h.Line("ops.cpp", longTpl) {
+		if longTpl[sp.Start:sp.End] == "foo" && sp.FG == pal.Func {
+			t.Fatalf("expected >128-byte template args to fall back cleanly without panic")
+		}
 	}
 }

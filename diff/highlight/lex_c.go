@@ -410,6 +410,7 @@ func highlightCLineStateForLang(lang langID, text string, pal Palette, in LexSta
 
 	afterMember := false
 	tagKw := ""
+	inCudaLaunch := false
 
 	for i < n {
 		ch := text[i]
@@ -479,9 +480,10 @@ func highlightCLineStateForLang(lang langID, text string, pal Palette, in LexSta
 				}
 			}
 		}
-		// CUDA kernel launch chevrons <<< ... >>>.
-		if lang != langC && (ch == '<' || ch == '>') && i+2 < n && text[i+1] == ch && text[i+2] == ch && (i+3 >= n || text[i+3] != '=') {
+		// CUDA kernel launch chevrons <<< ... >>> (only match >>> after an open <<< on the line so C++ nested `>>>` templates stay punctuation).
+		if lang != langC && ((ch == '<') || (ch == '>' && inCudaLaunch)) && i+2 < n && text[i+1] == ch && text[i+2] == ch && (i+3 >= n || text[i+3] != '=') {
 			spans = appendSpan(spans, n, Span{Start: i, End: i + 3, FG: pal.Keyword, Bold: true})
+			inCudaLaunch = ch == '<'
 			afterMember = false
 			tagKw = ""
 			i += 3

@@ -562,12 +562,17 @@ func TestScalaMultilineStatesFencesAndHeredocs(t *testing.T) {
 		}
 	}
 
-	// Scala char escapes, format specifiers (positional/date-time), and deep Markdown fence sub-state clamping.
-	charLine := `val cs = List('\n', '\'', '\u0041', '\101')`
-	for _, ch := range []string{`'\n'`, `'\''`, `'\u0041'`, `'\101'`} {
+	// Scala char escapes (including UTF-8 runes, \uuXXXX, invalid forms), format specifiers, and fence clamping.
+	charLine := `val cs = List('\n', '\'', '\u0041', '\uu0041', '\101', 'λ')`
+	for _, ch := range []string{`'\n'`, `'\''`, `'\u0041'`, `'\uu0041'`, `'\101'`, `'λ'`} {
 		assertTokenColor(t, "A.scala", charLine, h.Line("A.scala", charLine), ch, pal.String)
 	}
-	fmtSpecLine := `val r = f"${a}%1$04d ${b}%+10.2f ${d}%tY ${s}%-5s"`
+	for _, badChar := range []string{`''`, `'ab'`, `'\u12'`, `'\7777'`, `'\x'`, `'λx'`} {
+		if _, ok := scanScalaCharLiteral(badChar, 0); ok {
+			t.Fatalf("expected %q to be rejected by scanScalaCharLiteral", badChar)
+		}
+	}
+	fmtSpecLine := `val r = f"${a}%1$04d ${b}%+10.2f ${d}%tY ${s}%-5s ${x}%tZ ${y}%q"`
 	spFmtSpec := h.Line("A.scala", fmtSpecLine)
 	for _, spec := range []string{`%1$04d`, `%+10.2f`, `%tY`, `%-5s`} {
 		assertTokenColor(t, "A.scala", fmtSpecLine, spFmtSpec, spec, pal.Warning)

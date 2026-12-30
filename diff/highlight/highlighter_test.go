@@ -609,3 +609,127 @@ func TestChromaV3IteratorPanicRecovery(t *testing.T) {
 		t.Fatalf("expected partial span preserved after recovered Chroma v3 iterator panic, got %+v", spans)
 	}
 }
+
+func TestResolveFenceLangFileAndDialects(t *testing.T) {
+	cases := []struct {
+		info     string
+		wantFile string
+		wantLang langID
+	}{
+		{"", "", langNone},
+		{"   ", "", langNone},
+		{"golang", "fence.go", langGo},
+		{"go.mod", "go.mod", langGoMod},
+		{"go.sum", "go.sum", langGoMod},
+		{"rust", "fence.rs", langRust},
+		{"python3 {linenos=table}", "fence.py", langPython},
+		{"javascript", "fence.js", langJS},
+		{"jsx", "fence.jsx", langJS},
+		{"typescript", "fence.ts", langJS},
+		{"tsx", "fence.tsx", langJS},
+		{"c", "fence.c", langC},
+		{"cpp", "fence.cpp", langCPP},
+		{"objc", "fence.mm", langCPP},
+		{"cuda", "fence.cu", langCPP},
+		{"opencl", "fence.cl", langShader},
+		{"metal", "fence.metal", langShader},
+		{"glsl", "fence.glsl", langShader},
+		{"postgresql", "fence.sql", langSQL},
+		{"java", "fence.java", langJava},
+		{"kotlin", "fence.kt", langKotlin},
+		{"scala3", "fence.scala", langScala},
+		{"swift", "fence.swift", langSwift},
+		{"zig", "fence.zig", langZig},
+		{"blood", "fence.blood", langBlood},
+		{"ruby", "fence.rb", langRuby},
+		{"html", "fence.html", langHTML},
+		{"xml", "fence.xml", langHTML},
+		{"vue", "fence.vue", langHTML},
+		{"svelte", "fence.svelte", langHTML},
+		{"jinja2", "fence.j2", langHTML},
+		{"css", "fence.css", langCSS},
+		{"scss", "fence.scss", langCSS},
+		{"less", "fence.less", langCSS},
+		{"terraform", "fence.tf", langHCL},
+		{"protobuf", "fence.proto", langProto},
+		{"dockerfile", "Dockerfile", langDockerfile},
+		{"json", "fence.json", langJSON},
+		{"jsonc", "fence.jsonc", langJSON},
+		{"yaml", "fence.yaml", langYAML},
+		{"toml", "fence.toml", langTOML},
+		{"ini", "fence.ini", langNone},
+		{"bash", "fence.sh", langShell},
+		{"powershell", "fence.ps1", langNone},
+		{"batch", "fence.bat", langNone},
+		{"nix", "fence.nix", langNix},
+		{"asm", "fence.s", langAsm},
+		{"ptx", "fence.ptx", langPTX},
+		{"sass", "fence.scss", langCSS},
+		{"gitignore", ".gitignore", langIgnore},
+		{"gitattributes", ".gitattributes", langGitAttributes},
+		{"markdown", "fence.md", langMarkdown},
+		{"elixir", "fence.ex", langNone},
+		{"csharp", "fence.cs", langNone},
+		{"fsharp", "chroma:FSharp", langNone},
+		{"makefile", "Makefile", langNone},
+		{"cmake", "CMakeLists.txt", langNone},
+		{"justfile", "Justfile", langNone},
+		{"diff", "fence.diff", langNone},
+		{"graphql", "fence.graphql", langNone},
+		{"matlab", "chroma:MATLAB", langNone},
+		{"prolog", "chroma:Prolog", langNone},
+		{"coq", "chroma:Coq", langNone},
+		{"verilog", "chroma:verilog", langNone},
+		{"systemverilog", "chroma:systemverilog", langNone},
+		{"customlang", "fence.customlang", langNone},
+	}
+	for _, tc := range cases {
+		gotFile := ResolveFenceLangFile(tc.info)
+		if gotFile != tc.wantFile {
+			t.Fatalf("ResolveFenceLangFile(%q) = %q, want %q", tc.info, gotFile, tc.wantFile)
+		}
+		if gotFile != "" && !strings.HasPrefix(gotFile, "chroma:") {
+			gotLang := detectLangPath(gotFile, fastExtLower(gotFile))
+			if gotLang != tc.wantLang {
+				t.Fatalf("detectLangPath(%q) = %v, want %v", gotFile, gotLang, tc.wantLang)
+			}
+		}
+	}
+	if got := langCacheKey(langC); got != ":c" {
+		t.Fatalf("langCacheKey(langC) = %q, want :c", got)
+	}
+	if got := langCacheKey(langCPP); got != ":cpp" {
+		t.Fatalf("langCacheKey(langCPP) = %q, want :cpp", got)
+	}
+	if got := langCacheKey(langShader); got != ":shader" {
+		t.Fatalf("langCacheKey(langShader) = %q, want :shader", got)
+	}
+	if got := langCacheKey(langID(255)); got != ":native" {
+		t.Fatalf("langCacheKey(255) = %q, want :native", got)
+	}
+	for _, p := range []string{"a.c", "a.h", "a.cpp", "a.cu", "a.cl", "a.metal", "a.glsl", "a.scala", "a.blood"} {
+		if !SupportsMultilineState(p) {
+			t.Fatalf("SupportsMultilineState(%q) = false, want true", p)
+		}
+	}
+
+	// SetItalicComments toggles italic comment rendering cleanly, and <<MD heredoc embeds Markdown.
+	h := New("github-dark-default")
+	pal := defaultPalette()
+	h.SetPalette(pal)
+	h.SetItalicComments(false)
+	spNoIt := h.Line("a.c", "// plain comment")
+	if len(spNoIt) != 1 || spNoIt[0].Italic {
+		t.Fatalf("expected non-italic comment after SetItalicComments(false), got %+v", spNoIt)
+	}
+	h.SetItalicComments(true)
+	spIt := h.Line("a.c", "// italic comment")
+	if len(spIt) != 1 || !spIt[0].Italic {
+		t.Fatalf("expected italic comment after SetItalicComments(true), got %+v", spIt)
+	}
+	_, mdHeredoc := h.LineState("doc.sh", `cat <<'MD'`, StateNormal)
+	spMdHd, _ := h.LineState("doc.sh", `# Heading`, mdHeredoc)
+	if len(spMdHd) == 0 || !spMdHd[0].Bold {
+		t.Fatalf("expected embedded Markdown heading inside <<'MD' heredoc, got %+v", spMdHd)
+	}
+}

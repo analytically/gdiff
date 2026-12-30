@@ -381,9 +381,11 @@ func TestBloodEdgeCasesAndManifests(t *testing.T) {
 		t.Fatalf("expected StateNormal for Blood interpEdge, got %v", st)
 	}
 	for _, parityLine := range []string{
-		`let a = b"hello\""; let c = b'x'; let d = 'y'; let e = '`,
+		`let a = b"hello\"\x{41}\u{1F600}\u{12"; let c = b'x'; let d = 'y'; let e = '`,
 		`let s = "${ // unclosed comment`,
 		`let s = "${r#"unclosed raw`,
+		`let s = "${'unclosed}"`,
+		`let x = r#type + r#match`,
 	} {
 		_, stL := h.LineState("kern.blood", parityLine, StateNormal)
 		if stN := h.NextLexState("kern.blood", parityLine, StateNormal); stN != stL {

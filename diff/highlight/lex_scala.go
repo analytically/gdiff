@@ -119,9 +119,6 @@ func scanScalaCharLiteral(text string, i int) (int, bool) {
 		return i, false
 	}
 	if text[i+1] == '\\' {
-		if i+2 >= n {
-			return i, false
-		}
 		c := text[i+2]
 		if c == 'u' {
 			// Unicode escape \uXXXX (Scala also allows multiple 'u's like \uuXXXX, keep bounded).
@@ -144,8 +141,11 @@ func scanScalaCharLiteral(text string, i int) (int, bool) {
 			}
 			return i, false
 		}
-		if i+3 < n && text[i+3] == '\'' {
-			return i + 4, true
+		switch c {
+		case 'b', 't', 'n', 'f', 'r', 's', '"', '\'', '\\':
+			if i+3 < n && text[i+3] == '\'' {
+				return i + 4, true
+			}
 		}
 		return i, false
 	}
