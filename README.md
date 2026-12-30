@@ -40,8 +40,8 @@ Review massive diffs instantaneously with zero-lag lazy loading, IntelliJ-grade 
 - **Auto-collapse generated & vendored diffs (`V`):** Collapses lockfiles, codegen outputs, and vendored directories with `gen`/`vendor` badges, honoring `.gitattributes` overrides, shebangs, and modelines.
 - **One-key filters:** Hide Go `import` blocks (`I`), collapse Mermaid diagrams (`M`), expand full file context (`z`), and cycle whitespace/formatting ignore modes (`W`).
 
-### 4. 27 Native Highlighters, Rendered Markdown & PDF Preview
-- **Zero-regex syntax highlighting:** 27 hand-tuned lexers (including semantic Go highlighting, C/C++/CUDA/OpenCL/Metal, Rust, Python, JS/TS, Java/Kotlin, Swift, Zig, SQL, Shell heredocs, Nix, HCL, Protobuf, PTX/SASS) plus Chroma v3 for 250+ languages.
+### 4. 29 Native Highlighters, Rendered Markdown & PDF Preview
+- **Zero-regex syntax highlighting:** 29 hand-tuned linear-time lexers with cross-line state tracking (semantic Go, C/C++/CUDA/OpenCL/Metal, Rust, Python, JS/TS/TSX, Java/Kotlin, Scala 2/3.10, Swift, Zig, Blood, Ruby, SQL, HTML/Vue/Svelte/CSS, Shell heredocs, Nix, HCL, Protobuf, Dockerfile, Markdown/JSON/YAML/TOML/`go.mod`, ASM, PTX/SASS) plus Chroma v3 for 250+ languages.
 - **Markdown, word diffs (`P`) & documents:** Styled Markdown headings, alerts, code fences, and aligned tables (including deleted rows), token-aware word-diff emphasis, inline PNG previews, and one-click PDF opening (`Enter`) without raw binary noise.
 
 ### 5. Structural AST Diffs (`a`) & Moved Blocks (`S`)
@@ -64,7 +64,7 @@ Review massive diffs instantaneously with zero-lag lazy loading, IntelliJ-grade 
 curl -fsSL https://raw.githubusercontent.com/analytically/gdiff/main/install.sh | sh
 ```
 
-*(Downloads the latest release archive including `gdiff` and bundled `gdiff-difft` for Linux/macOS (`amd64`/`arm64`), verifies its SHA-256 checksum, and installs to `~/.local/bin`. Override with `GDIFF_VERSION=v1.2.0` or `GDIFF_INSTALL_DIR=/usr/local/bin`.)*
+*(Downloads the latest release archive including `gdiff` and bundled `gdiff-difft` for Linux/macOS (`amd64`/`arm64`), verifies its SHA-256 checksum, and installs to `~/.local/bin`. Override with `GDIFF_VERSION=v1.2.1` or `GDIFF_INSTALL_DIR=/usr/local/bin`.)*
 
 Native Linux packages (`.deb`, `.rpm`, Arch `.pkg.tar.zst` with shell completions and `/usr/lib/gdiff/difft`) and Windows `amd64` `.zip` archives are also available on [GitHub Releases](https://github.com/analytically/gdiff/releases/latest).
 
@@ -258,6 +258,7 @@ Requires **Go 1.27+** (or install the prebuilt binary).
 
 ```bash
 go vet ./...
+golangci-lint run ./...
 go test -race -count=1 ./...
 ```
 
