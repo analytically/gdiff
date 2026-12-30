@@ -45,6 +45,7 @@ func FuzzFastLexAllLanguages(f *testing.F) {
 	f.Add(`#define FOO(x) ((x) + 1.5e-3f)`)
 	f.Add(`kernel void k(global const half *p) { return 1'024ULL; }`)
 	f.Add(`pub fn greet(name: view str) -> str needs { std.sys.Fs } { "hi $$${name} $name" }`)
+	f.Add(`sealed trait Res[+A] derives Eq; given [T](using Show[T]): Codec[T] = s"v=$x ${f"$y%2.2f"}"`)
 	f.Add("\xff\xc0\"a\\")
 	f.Add("")
 
@@ -53,7 +54,7 @@ func FuzzFastLexAllLanguages(f *testing.F) {
 	h.SetPalette(pal)
 	files := []string{
 		"a.ts", "b.tsx", "c.json", "d.yaml", "e.toml", "f.sh", "g.nix", "h.py", "i.rs", "j.c", "k.cpp", "l.cl",
-		"m.sql", "n.java", "o.swift", "p.kt", "q.rb", "r.html", "s.css", "t.tf", "u.proto", "Dockerfile", "v.zig", "w.blood",
+		"m.sql", "n.java", "o.swift", "p.kt", "q.rb", "r.html", "s.css", "t.tf", "u.proto", "Dockerfile", "v.zig", "w.blood", "x.scala",
 	}
 
 	f.Fuzz(func(t *testing.T, line string) {
@@ -102,14 +103,15 @@ func FuzzHighlightLineState(f *testing.F) {
 	f.Add("let s = \"val = \\(#\")\"#)\" /*\n\\$${\"/*\"}\n")
 	f.Add("```golang\nfunc F() { /* open\nend */ }\n```\n~~~dockerfile\nRUN a \\\n\nUSER b\n~~~\n")
 	f.Add("pub fn f() { let s = r#\"open \"quote\"\nend\"#; let t = \"$$${r#\"}\"#} $x\" }\n")
+	f.Add("val q = s\"\"\"open ${\"\"\"inner\"\"\"}\n  $name ${x + 1}\"\"\"\" /* outer /* inner */\nstill */ val ok = `a/*b`\n")
 	f.Add("<script\n  lang=\"ts\">\nconst s = `a\nb`; /* c\n*/</script><style>.a { /*\n*/ }</style>\n")
 
 	h := New("github-dark-default")
 	pal := defaultPalette()
 	h.SetPalette(pal)
 	files := []string{
-		"main.go", "README.md", "kernel.cl", "engine.cpp", "lib.rs", "main.blood", "app.tsx", "train.py",
-		"q.sql", "S.java", "V.swift", "R.kt", "i.html", "App.vue", "t.css", "m.tf", "s.proto",
+		"main.go", "go.mod", "README.md", "kernel.cl", "engine.cpp", "lib.rs", "main.blood", "app.tsx", "train.py",
+		"q.sql", "S.java", "V.swift", "R.kt", "App.scala", "i.html", "App.vue", "t.css", "m.tf", "s.proto",
 		"c.jsonc", "cfg.toml", "flake.nix", "Dockerfile", "k.asm", "k.ptx",
 	}
 
@@ -121,6 +123,7 @@ func FuzzHighlightLineState(f *testing.F) {
 	htmlScriptComment := packHTMLSubState(stateHTMLScript, stateBlockComment)
 	htmlStyleComment := packHTMLSubState(stateHTMLStyle, stateBlockComment)
 	nestedBlockDepth2 := stateBlockComment | (1 << 8)
+	sqlNamedDollar := sqlDollarStateForTag("$body$")
 
 	validInitState := func(file string, st LexState) bool {
 		if st == StateNormal {
@@ -129,22 +132,26 @@ func FuzzHighlightLineState(f *testing.F) {
 		switch file {
 		case "main.go", "kernel.cl", "engine.cpp", "app.tsx":
 			return st == stateBlockComment || st == stateRawString
+		case "go.mod":
+			return st == stateBlockComment
 		case "README.md":
 			return st == mdGoFence || st == mdDockerContFence
 		case "lib.rs":
-			return st == stateBlockComment || st == stateRawString || st == rustRaw1 || st == rustRaw2 || st == rustRaw3
+			return st == stateBlockComment || st == nestedBlockDepth2 || st == stateRawString || st == rustRaw1 || st == rustRaw2 || st == rustRaw3
 		case "main.blood":
 			return st == stateRawString || st == rustRaw1 || st == rustRaw2 || st == rustRaw3
 		case "train.py":
 			return st == stateTripleDouble || st == stateTripleSingle || st == statePyRawTripleDouble || st == statePyRawTripleSingle
 		case "q.sql":
-			return st == stateBlockComment || st == stateSQLDollarQuote
+			return st == stateBlockComment || st == stateSQLDollarQuote || st == sqlNamedDollar
 		case "S.java":
 			return st == stateBlockComment || st == stateTripleDouble
 		case "V.swift":
-			return st == stateBlockComment || st == stateTripleDouble || st == nestedBlockDepth2
+			return st == stateBlockComment || st == stateTripleDouble || st == nestedBlockDepth2 || st == rustRaw1 || st == rustRaw2
 		case "R.kt":
 			return st == stateBlockComment || st == stateLiteralTripleDouble || st == nestedBlockDepth2
+		case "App.scala":
+			return st == stateBlockComment || st == nestedBlockDepth2 || st == stateLiteralTripleDouble || st == stateScalaInterpTriple || st == stateScalaFmtTriple
 		case "i.html", "App.vue":
 			return st == stateHTMLComment || st == stateHTMLTag || st == stateHTMLScriptTag || st == stateHTMLStyleTag ||
 				st == stateHTMLScript || st == htmlScriptComment || st == stateHTMLStyle || st == htmlStyleComment
@@ -168,8 +175,8 @@ func FuzzHighlightLineState(f *testing.F) {
 		stateHTMLScript, htmlScriptComment, stateHTMLStyle, htmlStyleComment,
 		mdGoFence, mdDockerContFence,
 		rustRaw1, rustRaw2, rustRaw3,
-		stateSQLDollarQuote, stateNixMultilineString, stateDockerCont,
-		nestedBlockDepth2,
+		stateSQLDollarQuote, sqlNamedDollar, stateNixMultilineString, stateDockerCont,
+		nestedBlockDepth2, stateScalaInterpTriple, stateScalaFmtTriple,
 	}
 
 	f.Fuzz(func(t *testing.T, body string) {

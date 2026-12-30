@@ -139,7 +139,7 @@ git -c core.pager="gdiff pager" log -p -n 3
 | Split / Unified / Smart layout | ✓ | ✓ | Side-by-side / Unified | Side-by-side / Inline | Unified | Unified | Split / Unified |
 | Full-commit, historical tree & history search | ✓ (`/` + macOS `Cmd+F`) | Basic | Pager `less` | — | Basic | Basic | ✓ |
 | Generated / vendored auto-collapse | ✓ (`.gitattributes` + `V`) | — | — | — | — | — | ✓ |
-| Native highlighters | 28 zero-regex + Chroma v3 | Shiki | syntect (bat) | tree-sitter | Chroma | Basic | Linguist / tree-sitter |
+| Native highlighters | 29 zero-regex + Chroma v3 | Shiki | syntect (bat) | tree-sitter | Chroma | Basic | Linguist / tree-sitter |
 | Inline word-diff emphasis | ✓ (+ AST spans) | ✓ | ✓ | ✓ (AST) | Basic | — | ✓ |
 | Built-in AST diff (zero external tools) | Go + JSON | — | — | ✓ (30+ langs) | — | — | — |
 | C/C++/OpenCL/CUDA/Rust/Py/JS AST | ✓ (bundled `difft`, `--ignore-comments`) | — | — | ✓ | — | — | — |
@@ -157,7 +157,7 @@ git -c core.pager="gdiff pager" log -p -n 3
 - Use **`delta`** or **`difft`** when you want a fast stateless pager for `git log -p`.
 - Use **`lazygit`** for full interactive staging, rebasing, and branch management.
 - Use **`Hunk`** when you want its Shiki/React web UI and JS/TS extension runtime.
-- Use **`gdiff`** when you want a fast single binary with instant lazy diffing, full-commit `/` and macOS `Cmd+F` search, generated/vendored noise collapsing, 28 zero-regex SOTA syntax highlighters, AST-aware review, coverage + blame overlays, 66 themes with live Omarchy sync, a commits timeline, and live agent review workflows.
+- Use **`gdiff`** when you want a fast single binary with instant lazy diffing, full-commit `/` and macOS `Cmd+F` search, generated/vendored noise collapsing, 29 zero-regex SOTA syntax highlighters, AST-aware review, coverage + blame overlays, 66 themes with live Omarchy sync, a commits timeline, and live agent review workflows.
 
 ## Keybindings
 
@@ -248,7 +248,7 @@ Seven top-level packages grouped by domain:
 
 - `cmd/gdiff/` — CLI entrypoint, help, and subprocess contract tests (`cli_test.go`)
 - `core/` — `changeset`, `config`, `diag`, `linguist`, `theme`, `version`
-- `diff/` — unified parser, word diff, AST/difft backend, plus `coverage`, `highlight` (28 zero-regex lexers + Chroma v3), `proofs`, `search`
+- `diff/` — unified parser, word diff, AST/difft backend, plus `coverage`, `highlight` (29 zero-regex lexers + Chroma v3), `proofs`, `search`
 - `vcs/` — status/log across Git/JJ/Sapling, plus `git` (incl. `cat-file --batch` & `diff-pairs`), `gh`, `watch`, `reviewlog`
 - `agent/` — `acp`, `agents`, `session`, `skills`, `stml`
 - `tui/` — interactive terminal UI, macOS Find Pasteboard bridge, plus `pager`

@@ -337,8 +337,8 @@ func TestWatcherRapidStartStopUnderChurnAndDeepPaths(t *testing.T) {
 			close(stopChurn)
 			<-churnDone
 			cancel()
-			<-done
-			t.Fatalf("cycle %d: timed out waiting for watch event under churn", cycle)
+			err := <-done
+			t.Fatalf("cycle %d: timed out waiting for watch event under churn (watcher err=%v)", cycle, err)
 		}
 
 		// Cancel while writes are actively hitting the watcher callback.

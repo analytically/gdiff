@@ -131,13 +131,14 @@ func highlightCLine(text string, pal Palette) []Span {
 func nextCLexState(text string, in LexState) LexState {
 	n := len(text)
 	i := 0
-	if in == stateBlockComment {
+	switch in {
+	case stateBlockComment:
 		idx := strings.Index(text, "*/")
 		if idx < 0 {
 			return stateBlockComment
 		}
 		i = idx + 2
-	} else if in == stateRawString {
+	case stateRawString:
 		idx := strings.Index(text, ")\"")
 		if idx < 0 {
 			return stateRawString
@@ -272,13 +273,14 @@ func highlightCLineState(text string, pal Palette, in LexState) ([]Span, LexStat
 	var spans []Span
 	i := 0
 	out := StateNormal
-	if in == stateBlockComment {
+	switch in {
+	case stateBlockComment:
 		var open bool
 		spans, i, open = consumeBlockCommentPrefix(text, pal)
 		if open {
 			return spans, stateBlockComment
 		}
-	} else if in == stateRawString {
+	case stateRawString:
 		idx := strings.Index(text, ")\"")
 		if idx < 0 {
 			return appendSpan(spans, n, Span{Start: 0, End: n, FG: pal.String}), stateRawString
@@ -294,6 +296,10 @@ func highlightCLineState(text string, pal Palette, in LexState) ([]Span, LexStat
 	}
 	isPreproc := false
 	noCPPAttrClose := false
+	failedCPPAttr := 0
+	var cppParenMap map[int]int
+	cppParenMapBuilt := false
+	lastCPPAttrClose := -2
 	// Preprocessor directive (#include, #define, #pragma, #if, ...).
 	if in == StateNormal && i < n && text[i] == '#' {
 		isPreproc = true
@@ -377,12 +383,34 @@ func highlightCLineState(text string, pal Palette, in LexState) ([]Span, LexStat
 		}
 		// C++20 / C23 [[attribute]] syntax.
 		if ch == '[' && i+1 < n && text[i+1] == '[' && !noCPPAttrClose {
-			if attrEnd := scanCPPAttribute(text, i); attrEnd > i {
-				spans = appendSpan(spans, n, Span{Start: i, End: attrEnd, FG: pal.Accent})
-				i = attrEnd
-				continue
+			if lastCPPAttrClose != -2 && i+2 > lastCPPAttrClose {
+				noCPPAttrClose = true
+			} else {
+				var attrEnd int
+				if cppParenMapBuilt {
+					attrEnd = scanCPPAttributeMapped(text, i, cppParenMap)
+				} else {
+					attrEnd = scanCPPAttribute(text, i)
+				}
+				if attrEnd > i {
+					spans = appendSpan(spans, n, Span{Start: i, End: attrEnd, FG: pal.Accent})
+					i = attrEnd
+					continue
+				}
+				if lastCPPAttrClose == -2 {
+					lastCPPAttrClose = strings.LastIndex(text, "]]")
+					if lastCPPAttrClose < i+2 {
+						noCPPAttrClose = true
+					}
+				}
+				if !noCPPAttrClose && !cppParenMapBuilt {
+					failedCPPAttr++
+					if failedCPPAttr >= 4 {
+						cppParenMap = precomputeCPPParenMap(text, i)
+						cppParenMapBuilt = true
+					}
+				}
 			}
-			noCPPAttrClose = strings.Index(text[i+2:], "]]") < 0
 		}
 		// CUDA kernel launch chevrons <<< ... >>>.
 		if (ch == '<' || ch == '>') && i+2 < n && text[i+1] == ch && text[i+2] == ch && (i+3 >= n || text[i+3] != '=') {
@@ -534,8 +562,9 @@ func matchCPPStringPrefix(text string, i int) int {
 func scanCNumberEnd(text string, i int) int {
 	n := len(text)
 	ch := text[i]
-	if !((ch >= '0' && ch <= '9' && (i == 0 || !isFastIdentPart(text[i-1]))) ||
-		(ch == '.' && i+1 < n && text[i+1] >= '0' && text[i+1] <= '9' && (i == 0 || (!isFastIdentPart(text[i-1]) && text[i-1] != '.')))) {
+	isDigitStart := ch >= '0' && ch <= '9' && (i == 0 || !isFastIdentPart(text[i-1]))
+	isDotStart := ch == '.' && i+1 < n && text[i+1] >= '0' && text[i+1] <= '9' && (i == 0 || (!isFastIdentPart(text[i-1]) && text[i-1] != '.'))
+	if !isDigitStart && !isDotStart {
 		return i
 	}
 	isHex := ch == '0' && i+1 < n && (text[i+1] == 'x' || text[i+1] == 'X')
@@ -554,6 +583,58 @@ func scanCNumberEnd(text string, i int) int {
 }
 
 func scanCPPAttribute(text string, start int) int {
+	return scanCPPAttributeMapped(text, start, nil)
+}
+
+func precomputeCPPParenMap(text string, start int) map[int]int {
+	n := len(text)
+	var stack []int
+	matches := make(map[int]int)
+	for j := start; j < n; {
+		c := text[j]
+		if c == '/' && j+1 < n && text[j+1] == '/' {
+			break
+		}
+		if c == '/' && j+1 < n && text[j+1] == '*' {
+			j += 2
+			for j+1 < n && (text[j] != '*' || text[j+1] != '/') {
+				j++
+			}
+			if j+1 < n {
+				j += 2
+				continue
+			}
+			break
+		}
+		if c == '"' || c == '\'' {
+			q := c
+			j++
+			for j < n {
+				if text[j] == '\\' && j+1 < n {
+					j += 2
+					continue
+				}
+				if text[j] == q {
+					j++
+					break
+				}
+				j++
+			}
+			continue
+		}
+		if c == '(' {
+			stack = append(stack, j)
+		} else if c == ')' && len(stack) > 0 {
+			open := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			matches[open] = j
+		}
+		j++
+	}
+	return matches
+}
+
+func scanCPPAttributeMapped(text string, start int, parenMap map[int]int) int {
 	n := len(text)
 	j := start + 2
 	depth := 0
@@ -614,6 +695,14 @@ func scanCPPAttribute(text string, start int) int {
 			continue
 		}
 		if text[j] == '(' {
+			if parenMap != nil {
+				closeP, ok := parenMap[j]
+				if !ok {
+					return start
+				}
+				j = closeP + 1
+				continue
+			}
 			depth++
 		} else if text[j] == ')' && depth > 0 {
 			depth--

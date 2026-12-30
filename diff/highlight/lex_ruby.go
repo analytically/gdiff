@@ -1,10 +1,6 @@
 package highlight
 
-import (
-	"strings"
-
-	"github.com/gdamore/tcell/v2"
-)
+import "github.com/gdamore/tcell/v2"
 
 var (
 	rubyKeywords = map[string]bool{
@@ -74,7 +70,10 @@ func highlightRubyLineInto(spans []Span, text string, pal Palette, depth int) []
 	canRegex := true
 	noRegexSlashFrom := n
 	noRegexBracketFrom := n
-	noPctClose := false
+	failedPct := 0
+	var pctCloseMap map[int]int
+	var pctLastUnpaired [128]int
+	pctMapsBuilt := false
 
 	for i := 0; i < n; {
 		ch := text[i]
@@ -99,17 +98,40 @@ func highlightRubyLineInto(spans []Span, text string, pal Palette, depth int) []
 			}
 		}
 		// Ruby percent literals: %w[...], %i[...], %q(...), %Q{...}, %r{...} (also after method name + space like `puts %w[a b]`).
-		if !noPctClose && ch == '%' && (canRegex || (i > 0 && (text[i-1] == ' ' || text[i-1] == '\t') && isRubyExplicitPercentKind(text, i))) {
-			if endPct, fg, ok := scanRubyPercentLiteral(text, i, pal, regexFG); ok {
+		if ch == '%' && (canRegex || (i > 0 && (text[i-1] == ' ' || text[i-1] == '\t') && isRubyExplicitPercentKind(text, i))) {
+			var endPct int
+			var fg tcell.Color
+			var ok bool
+			if pctMapsBuilt {
+				endPct, fg, ok = scanRubyPercentLiteralMapped(text, i, pal, regexFG, pctCloseMap, &pctLastUnpaired)
+			} else {
+				endPct, fg, ok = scanRubyPercentLiteral(text, i, pal, regexFG)
+				if !ok && i+2 < n {
+					failedPct++
+					if failedPct >= 4 {
+						pctCloseMap, pctLastUnpaired = precomputeRubyPercentClosers(text, i)
+						pctMapsBuilt = true
+					}
+				}
+			}
+			if ok {
 				spans = appendSpan(spans, n, Span{Start: i, End: endPct, FG: fg})
 				i = endPct
 				canRegex = false
 				afterDef = false
 				continue
-			} else if i+2 < n {
-				// If a valid percent-literal delimiter scanned to EOL without closing, avoid O(N^2) rescanning when no closers remain.
-				noPctClose = strings.IndexAny(text[i+2:], ")]}>|/!#^~-") < 0
 			}
+		}
+		if ch == '?' && canRegex && i+1 < n && text[i+1] != ' ' && text[i+1] != '\t' && text[i+1] != '\r' {
+			endCh := i + 2
+			if text[i+1] == '\\' && i+2 < n {
+				endCh = i + 3
+			}
+			spans = appendSpan(spans, n, Span{Start: i, End: endCh, FG: pal.String})
+			i = endCh
+			canRegex = false
+			afterDef = false
+			continue
 		}
 		if ch == '"' || ch == '`' {
 			var end int
@@ -279,7 +301,7 @@ func highlightRubyLineInto(spans []Span, text string, pal Palette, depth int) []
 
 func isRubySpecialGlobal(b byte) bool {
 	switch b {
-	case '!', '?', '@', '~', '&', '`', '\'', '+', '$', '/', '\\', ',', ';', '.', '<', '>', '_', '*', ':':
+	case '!', '?', '@', '~', '&', '`', '\'', '"', '+', '$', '/', '\\', ',', ';', '.', '<', '>', '_', '*', ':':
 		return true
 	}
 	return false
@@ -319,10 +341,19 @@ func scanRubyPercentLiteral(text string, i int, pal Palette, regexFG tcell.Color
 		return 0, 0, false
 	}
 	j++
+	interpPct := kind == 'Q' || kind == 'W' || kind == 'I' || kind == 'r' || kind == 'x'
 	depth := 1
 	for j < n && depth > 0 {
 		if text[j] == '\\' && j+1 < n {
 			j += 2
+			continue
+		}
+		if interpPct && text[j] == '#' && j+1 < n && text[j+1] == '{' {
+			closeB := scanRubyInterpExprEnd(text, j+2, 1)
+			if closeB >= n {
+				return 0, 0, false
+			}
+			j = closeB + 1
 			continue
 		}
 		if paired && text[j] == open {
@@ -337,9 +368,10 @@ func scanRubyPercentLiteral(text string, i int, pal Palette, regexFG tcell.Color
 					}
 				}
 				fg := pal.String
-				if kind == 'r' {
+				switch kind {
+				case 'r':
 					fg = regexFG
-				} else if kind == 'i' || kind == 'I' || kind == 's' {
+				case 'i', 'I', 's':
 					fg = pal.Number
 				}
 				return j, fg, true
@@ -350,6 +382,101 @@ func scanRubyPercentLiteral(text string, i int, pal Palette, regexFG tcell.Color
 	return 0, 0, false
 }
 
+func precomputeRubyPercentClosers(text string, start int) (map[int]int, [128]int) {
+	n := len(text)
+	var stacks [4][]int // 0:'(', 1:'[', 2:'{', 3:'<'
+	var matches map[int]int
+	var lastUnpaired [128]int
+	for k := range lastUnpaired {
+		lastUnpaired[k] = -1
+	}
+	for j := start; j < n; j++ {
+		c := text[j]
+		if c == '\\' && j+1 < n {
+			j++
+			continue
+		}
+		switch c {
+		case '(':
+			stacks[0] = append(stacks[0], j)
+		case ')':
+			if l := len(stacks[0]); l > 0 {
+				open := stacks[0][l-1]
+				stacks[0] = stacks[0][:l-1]
+				if matches == nil {
+					matches = make(map[int]int)
+				}
+				matches[open] = j
+			}
+		case '[':
+			stacks[1] = append(stacks[1], j)
+		case ']':
+			if l := len(stacks[1]); l > 0 {
+				open := stacks[1][l-1]
+				stacks[1] = stacks[1][:l-1]
+				if matches == nil {
+					matches = make(map[int]int)
+				}
+				matches[open] = j
+			}
+		case '{':
+			stacks[2] = append(stacks[2], j)
+		case '}':
+			if l := len(stacks[2]); l > 0 {
+				open := stacks[2][l-1]
+				stacks[2] = stacks[2][:l-1]
+				if matches == nil {
+					matches = make(map[int]int)
+				}
+				matches[open] = j
+			}
+		case '<':
+			stacks[3] = append(stacks[3], j)
+		case '>':
+			if l := len(stacks[3]); l > 0 {
+				open := stacks[3][l-1]
+				stacks[3] = stacks[3][:l-1]
+				if matches == nil {
+					matches = make(map[int]int)
+				}
+				matches[open] = j
+			}
+		case '|', '/', '!', '#', '^', '~', '-':
+			lastUnpaired[c] = j
+		}
+	}
+	return matches, lastUnpaired
+}
+
+func scanRubyPercentLiteralMapped(text string, i int, pal Palette, regexFG tcell.Color, closeMap map[int]int, lastUnpaired *[128]int) (int, tcell.Color, bool) {
+	n := len(text)
+	if i+2 >= n || text[i] != '%' {
+		return 0, 0, false
+	}
+	j := i + 1
+	switch text[j] {
+	case 'q', 'Q', 'w', 'W', 'i', 'I', 'r', 's', 'x':
+		j++
+	}
+	if j >= n {
+		return 0, 0, false
+	}
+	open := text[j]
+	switch open {
+	case '(', '[', '{', '<':
+		if _, ok := closeMap[j]; !ok {
+			return 0, 0, false
+		}
+	case '|', '/', '!', '#', '^', '~', '-':
+		if lastUnpaired[open] <= j {
+			return 0, 0, false
+		}
+	default:
+		return 0, 0, false
+	}
+	return scanRubyPercentLiteral(text, i, pal, regexFG)
+}
+
 func scanRubyInterpExprEnd(text string, exprStart, depth int) int {
 	n := len(text)
 	if depth > 24 {
@@ -357,22 +484,71 @@ func scanRubyInterpExprEnd(text string, exprStart, depth int) int {
 	}
 	k := exprStart
 	b := 1
+	canRegex := true
+	noSlashFrom := n
+	noBracketFrom := n
 	for k < n && b > 0 {
 		c := text[k]
+		if c == ' ' || c == '\t' {
+			k++
+			continue
+		}
+		if c == '$' && k+1 < n && isRubySpecialGlobal(text[k+1]) {
+			k += 2
+			canRegex = false
+			continue
+		}
+		if c == '?' && canRegex && k+1 < n && text[k+1] != ' ' && text[k+1] != '\t' && text[k+1] != '\r' {
+			if text[k+1] == '\\' && k+2 < n {
+				k += 3
+			} else {
+				k += 2
+			}
+			canRegex = false
+			continue
+		}
+		if c == '/' && canRegex {
+			var endRe int
+			var ok bool
+			endRe, ok, noSlashFrom, noBracketFrom = scanSlashRegexBounded(text, k, noSlashFrom, noBracketFrom)
+			if ok {
+				k = endRe
+				canRegex = false
+				continue
+			}
+		}
 		if c == '"' || c == '`' || c == '\'' {
 			k = scanRubyStringEnd(text, k, c, depth+1)
+			canRegex = false
 			continue
 		}
 		if c == '#' && (k+1 >= n || text[k+1] != '{') {
 			return n
 		}
-		if c == '{' {
+		if isFastIdentStart(c) {
+			s := k
+			k++
+			for k < n && isFastIdentPart(text[k]) {
+				k++
+			}
+			word := text[s:k]
+			canRegex = len(word) >= 2 && len(word) <= 6 && rubyIdentMap[word]&exFlagRegex != 0
+			continue
+		}
+		switch c {
+		case '{':
 			b++
-		} else if c == '}' {
+			canRegex = true
+		case '}':
 			b--
 			if b == 0 {
 				return k
 			}
+			canRegex = false
+		case ')', ']':
+			canRegex = false
+		default:
+			canRegex = true
 		}
 		k++
 	}

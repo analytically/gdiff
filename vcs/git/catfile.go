@@ -62,7 +62,7 @@ func (w *catFileWorker) refreshIndexLocked() {
 		cmd := exec.Command("git", "rev-parse", "--path-format=absolute", "--git-path", "index")
 		cmd.Dir, cmd.Env = w.repoDir, gitEnv()
 		if out, err := cmd.Output(); err == nil {
-			w.indexPath = strings.TrimSuffix(string(out), "\n")
+			w.indexPath = strings.TrimRight(string(out), "\r\n")
 		}
 	}
 	info, err := os.Stat(w.indexPath)

@@ -678,9 +678,10 @@ func TestAdversarialTDDWatchCacheInvalidationHiddenImportsAndUnicode(t *testing.
 	for i := 0; i < 15; i++ {
 		p := filepath.Join(dir, "pkg", fmt.Sprintf("w%02d.go", i))
 		body := fmt.Sprintf("package pkg\n\nimport \"fmt\"\n\nvar _ = fmt.Sprint(%d)\n", i+100)
-		if i == 13 {
+		switch i {
+		case 13:
 			body = "package pkg\n\nimport (\n\t\"fmt\"\n\t_ \"example.com/HiddenImportOnlyPkg\"\n)\n\nvar _ = fmt.Sprint(13)\n"
-		} else if i == 14 {
+		case 14:
 			body = "package pkg\n\nimport \"fmt\"\n\nvar BeforeSaveToken = fmt.Sprint(14)\n"
 		}
 		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {

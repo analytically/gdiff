@@ -406,7 +406,7 @@ func TestRealAGYACPIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start real agy acp: %v", err)
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	sess, err := c.NewSession(ctx, t.TempDir())
 	if err != nil || sess.SessionID == "" {
 		t.Fatalf("NewSession: sess=%+v err=%v", sess, err)

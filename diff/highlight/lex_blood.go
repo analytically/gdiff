@@ -110,6 +110,30 @@ func scanBloodInterpExprEndDepth(text string, exprStart, limit, depth int) int {
 		if c == '/' && k+1 < limit && text[k+1] == '/' {
 			return limit
 		}
+		if c == '@' && k+1 < limit && isFastIdentStart(text[k+1]) {
+			j := k + 2
+			for j < limit {
+				if isFastIdentPart(text[j]) {
+					j++
+					continue
+				}
+				if text[j] == '.' && j+1 < limit && isFastIdentStart(text[j+1]) {
+					j += 2
+					continue
+				}
+				break
+			}
+			k = j
+			continue
+		}
+		if c == 'r' && k+2 < limit && text[k+1] == '#' && isFastIdentStart(text[k+2]) && (k == 0 || !isFastIdentPart(text[k-1])) {
+			j := k + 3
+			for j < limit && isFastIdentPart(text[j]) {
+				j++
+			}
+			k = j
+			continue
+		}
 		if c == 'r' || c == 'b' {
 			if bodyStart, hashes, ok := matchBloodRawPrefix(text[:limit], k); ok {
 				end, closed := scanHashRawStringBody(text[:limit], bodyStart, hashes)
@@ -132,6 +156,14 @@ func scanBloodInterpExprEndDepth(text string, exprStart, limit, depth int) int {
 				}
 			}
 		}
+		if isFastIdentStart(c) && (k == 0 || !isFastIdentPart(text[k-1])) {
+			j := k + 1
+			for j < limit && isFastIdentPart(text[j]) {
+				j++
+			}
+			k = j
+			continue
+		}
 		if c == '"' {
 			k = scanBloodDoubleStringEndDepth(text[:limit], k, depth+1)
 			continue
@@ -144,9 +176,10 @@ func scanBloodInterpExprEndDepth(text string, exprStart, limit, depth int) int {
 			k++
 			continue
 		}
-		if c == '{' {
+		switch c {
+		case '{':
 			b++
-		} else if c == '}' {
+		case '}':
 			b--
 			if b == 0 {
 				return k
@@ -209,6 +242,22 @@ func nextBloodLexState(text string, in LexState) LexState {
 		ch := text[i]
 		if ch == '/' && i+1 < n && text[i+1] == '/' {
 			return StateNormal
+		}
+		if ch == '@' && i+1 < n && isFastIdentStart(text[i+1]) {
+			j := i + 2
+			for j < n {
+				if isFastIdentPart(text[j]) {
+					j++
+					continue
+				}
+				if text[j] == '.' && j+1 < n && isFastIdentStart(text[j+1]) {
+					j += 2
+					continue
+				}
+				break
+			}
+			i = j
+			continue
 		}
 		if ch == 'r' || ch == 'b' {
 			if bodyStart, hashes, ok := matchBloodRawPrefix(text, i); ok {
@@ -402,7 +451,13 @@ func highlightBloodLineStateInto(spans []Span, text string, pal Palette, in LexS
 			for j < n && isFastIdentPart(text[j]) {
 				j++
 			}
-			afterFnKw = false
+			isMethodReceiver := afterFnKw && j < n && text[j] == '.'
+			if (afterFnKw && !isMethodReceiver) || (j < n && text[j] == '(') {
+				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Func})
+				afterFnKw = false
+			} else if !isMethodReceiver {
+				afterFnKw = false
+			}
 			i = j
 			continue
 		}
@@ -457,7 +512,7 @@ func highlightBloodLineStateInto(spans []Span, text string, pal Palette, in LexS
 			i = j
 			continue
 		}
-		if !(afterFnKw && ch == '.') {
+		if !afterFnKw || ch != '.' {
 			afterFnKw = false
 		}
 		i++

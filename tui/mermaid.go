@@ -799,7 +799,7 @@ func (a *App) toggleCollapseGenerated() {
 		for i := range a.slots {
 			s := &a.slots[i]
 			s.userToggledCollapse = false
-			if !(s.entry.Generated || s.entry.Vendored) {
+			if !s.entry.Generated && !s.entry.Vendored {
 				continue
 			}
 			affected++

@@ -147,7 +147,7 @@ func highlightDockerfileLineState(text string, pal Palette, in LexState) ([]Span
 				continue
 			}
 		}
-		if ch >= '0' && ch <= '9' && (i == 0 || !isFastIdentPart(text[i-1])) {
+		if ch >= '0' && ch <= '9' && (i == 0 || (!isFastIdentPart(text[i-1]) && text[i-1] != '.' && text[i-1] != '/')) {
 			j := i + 1
 			for j < n && (text[j] >= '0' && text[j] <= '9') {
 				j++

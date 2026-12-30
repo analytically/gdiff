@@ -123,6 +123,7 @@ var all25FastLexBenchCases = []struct {
 	{"Java", "Service.java", `@Override public final CompletableFuture<Response<User>> fetchUser(final String id, int timeoutMs) { return client.get("/users/%s\n", 2500); }`},
 	{"Swift", "ViewModel.swift", `@MainActor public func refreshItems(limit: Int = 50) async throws -> [FeedItem] { try await api.fetch(path: "/v1/\(limit)", raw: #"ok"#) }`},
 	{"Kotlin", "Repository.kt", `suspend fun loadProfile(userId: String, force: Boolean = false): Result<UserProfile> = withContext(Dispatchers.IO) { api.get("u=$userId") }`},
+	{"Scala", "Service.scala", `@tailrec final def fetchUser[F[_]: Sync](id: Long)(using cfg: Config): F[Option[User]] = client.get(s"/users/$id?v=${cfg.ver}")`},
 	{"Ruby", "worker.rb", `def self.perform(id, tags: %i[fast safe]) Account.where(active: true, id: id).find_each { |a| SyncJob.perform_later("acc=#{a.id}") } end # run`},
 	{"HTML", "index.html", `<div class="card-header" data-id="42" @click="open"><span class="badge">{{ user.name }} &amp; Active</span><!-- status --></div>`},
 	{"CSS", "theme.scss", `&[data-theme="dark"]:hover > .title { --fg: #7aa2f7; color: var(--fg); margin: -0.75rem 1rem !important; /* highlight */ }`},

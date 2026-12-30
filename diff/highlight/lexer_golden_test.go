@@ -233,6 +233,16 @@ func TestSyntaxLexerGoldenCorpus(t *testing.T) {
 				`}`,
 			},
 		},
+		{
+			file: "Service.scala",
+			lines: []string{
+				`import scala.collection.mutable.{Map as MMap}`,
+				`sealed trait Result[+E, +A] derives Eq`,
+				`final case class User(id: Long, name: String)`,
+				`@tailrec def compute[A](xs: List[A])(using Show[A]): String = f"$xs%s = ${xs.size}%04d%%"`,
+				"val q = s\"\"\"SELECT * FROM users WHERE name = ${`user`}\"\"\" /* outer /* inner */ */",
+			},
+		},
 	}
 
 	for _, tc := range cases {

@@ -170,6 +170,14 @@ func scanRustAttributeEnd(text string, i int) int {
 			// Abort single-span shortcut when comments appear inside #[...] so main loop lexes comments accurately.
 			return i
 		}
+		if c == 'r' && j+2 < n && text[j+1] == '#' && isFastIdentStart(text[j+2]) && (j == 0 || !isFastIdentPart(text[j-1])) {
+			k := j + 3
+			for k < n && isFastIdentPart(text[k]) {
+				k++
+			}
+			j = k
+			continue
+		}
 		if bodyStart, hashes, ok := matchRustRawPrefix(text, j); ok {
 			end, closed := scanHashRawStringBody(text, bodyStart, hashes)
 			if !closed {
@@ -188,6 +196,14 @@ func scanRustAttributeEnd(text string, i int) int {
 					continue
 				}
 			}
+		}
+		if isFastIdentStart(c) && (j == 0 || !isFastIdentPart(text[j-1])) {
+			k := j + 1
+			for k < n && isFastIdentPart(text[k]) {
+				k++
+			}
+			j = k
+			continue
 		}
 		if c == '\'' {
 			if endChar, ok := scanRustCharLiteral(text, j); ok {
@@ -220,9 +236,10 @@ func scanRustAttributeEnd(text string, i int) int {
 			}
 			continue
 		}
-		if c == '[' {
+		switch c {
+		case '[':
 			depth++
-		} else if c == ']' {
+		case ']':
 			depth--
 		}
 		j++
@@ -233,15 +250,103 @@ func scanRustAttributeEnd(text string, i int) int {
 	return j
 }
 
+func precomputeRustAttrBrackets(text string, start int) map[int]int {
+	n := len(text)
+	var stack []int
+	var matches map[int]int
+	for j := start; j < n; {
+		c := text[j]
+		if c == '/' && j+1 < n && text[j+1] == '/' {
+			break
+		}
+		if c == '/' && j+1 < n && text[j+1] == '*' {
+			end, rem := scanBlockCommentDepth(text, j+2, 1, true)
+			if rem > 0 {
+				break
+			}
+			j = end
+			continue
+		}
+		if c == 'r' && j+2 < n && text[j+1] == '#' && isFastIdentStart(text[j+2]) && (j == 0 || !isFastIdentPart(text[j-1])) {
+			j += 3
+			for j < n && isFastIdentPart(text[j]) {
+				j++
+			}
+			continue
+		}
+		if bodyStart, hashes, ok := matchRustRawPrefix(text, j); ok {
+			end, closed := scanHashRawStringBody(text, bodyStart, hashes)
+			if !closed {
+				break
+			}
+			j = end
+			continue
+		}
+		if (c == 'b' || c == 'c') && (j == 0 || !isFastIdentPart(text[j-1])) && j+1 < n {
+			if text[j+1] == '"' {
+				j++
+				c = '"'
+			} else if c == 'b' && text[j+1] == '\'' {
+				if endChar, ok := scanRustCharLiteral(text, j+1); ok {
+					j = endChar
+					continue
+				}
+			}
+		}
+		if c == '\'' {
+			if endChar, ok := scanRustCharLiteral(text, j); ok {
+				j = endChar
+				continue
+			}
+			if j+1 < n && isFastIdentStart(text[j+1]) {
+				j += 2
+				for j < n && isFastIdentPart(text[j]) {
+					j++
+				}
+				continue
+			}
+			j++
+			continue
+		}
+		if c == '"' {
+			j++
+			for j < n {
+				if text[j] == '\\' && j+1 < n {
+					j += 2
+					continue
+				}
+				if text[j] == '"' {
+					j++
+					break
+				}
+				j++
+			}
+			continue
+		}
+		if c == '[' {
+			stack = append(stack, j)
+		} else if c == ']' && len(stack) > 0 {
+			open := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if matches == nil {
+				matches = make(map[int]int)
+			}
+			matches[open] = j
+		}
+		j++
+	}
+	return matches
+}
+
 func nextRustLexState(text string, in LexState) LexState {
 	n := len(text)
 	i := 0
-	if in == stateBlockComment {
-		idx := strings.Index(text, "*/")
-		if idx < 0 {
-			return stateBlockComment
+	if initDepth := jvmBlockCommentDepth(in, true); initDepth > 0 {
+		end, rem := scanBlockCommentDepth(text, 0, initDepth, true)
+		if rem > 0 {
+			return jvmBlockCommentState(rem, true)
 		}
-		i = idx + 2
+		i = end
 	} else if hashes, ok := rustRawHashesFromState(in); ok {
 		end, closed := scanHashRawStringBody(text, 0, hashes)
 		if !closed {
@@ -255,15 +360,12 @@ func nextRustLexState(text string, in LexState) LexState {
 			return StateNormal
 		}
 		if ch == '/' && i+1 < n && text[i+1] == '*' {
-			j := i + 2
-			for j+1 < n && (text[j] != '*' || text[j+1] != '/') {
-				j++
+			end, rem := scanBlockCommentDepth(text, i+2, 1, true)
+			if rem > 0 {
+				return jvmBlockCommentState(rem, true)
 			}
-			if j+1 < n {
-				i = j + 2
-				continue
-			}
-			return stateBlockComment
+			i = end
+			continue
 		}
 		if bodyStart, hashes, ok := matchRustRawPrefix(text, i); ok {
 			end, closed := scanHashRawStringBody(text, bodyStart, hashes)
@@ -342,12 +444,13 @@ func highlightRustLineState(text string, pal Palette, in LexState) ([]Span, LexS
 	var spans []Span
 	i := 0
 	out := StateNormal
-	if in == stateBlockComment {
-		var open bool
-		spans, i, open = consumeBlockCommentPrefix(text, pal)
-		if open {
-			return spans, stateBlockComment
+	if initDepth := jvmBlockCommentDepth(in, true); initDepth > 0 {
+		end, rem := scanBlockCommentDepth(text, 0, initDepth, true)
+		spans = appendSpan(spans, n, Span{Start: 0, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
+		if rem > 0 {
+			return spans, jvmBlockCommentState(rem, true)
 		}
+		i = end
 	} else if hashes, ok := rustRawHashesFromState(in); ok {
 		end, closed := scanHashRawStringBody(text, 0, hashes)
 		spans = appendSpan(spans, n, Span{Start: 0, End: end, FG: pal.String})
@@ -363,6 +466,10 @@ func highlightRustLineState(text string, pal Palette, in LexState) ([]Span, LexS
 	}
 	canHighlightEsc := escFG != tcell.ColorDefault && escFG != pal.String
 	noRustAttrClose := false
+	failedRustAttr := 0
+	var rustBracketMap map[int]int
+	rustBracketMapBuilt := false
+	lastRustBracket := -2
 
 	for i < n {
 		ch := text[i]
@@ -375,15 +482,9 @@ func highlightRustLineState(text string, pal Palette, in LexState) ([]Span, LexS
 			break
 		}
 		if ch == '/' && i+1 < n && text[i+1] == '*' {
-			j := i + 2
-			for j+1 < n && (text[j] != '*' || text[j+1] != '/') {
-				j++
-			}
-			end := n
-			if j+1 < n {
-				end = j + 2
-			} else {
-				out = stateBlockComment
+			end, rem := scanBlockCommentDepth(text, i+2, 1, true)
+			if rem > 0 {
+				out = jvmBlockCommentState(rem, true)
 			}
 			spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
 			i = end
@@ -391,12 +492,40 @@ func highlightRustLineState(text string, pal Palette, in LexState) ([]Span, LexS
 		}
 		// Outer #[...] or inner #![...] attributes.
 		if !noRustAttrClose && ch == '#' && (i+1 < n && (text[i+1] == '[' || (text[i+1] == '!' && i+2 < n && text[i+2] == '['))) {
-			if attrEnd := scanRustAttributeEnd(text, i); attrEnd > i {
-				spans = appendSpan(spans, n, Span{Start: i, End: attrEnd, FG: pal.Accent})
-				i = attrEnd
-				continue
+			if lastRustBracket != -2 && i+2 > lastRustBracket {
+				noRustAttrClose = true
+			} else {
+				tryAttr := true
+				if rustBracketMapBuilt {
+					openBr := i + 1
+					if text[openBr] == '!' {
+						openBr++
+					}
+					if _, ok := rustBracketMap[openBr]; !ok {
+						tryAttr = false
+					}
+				}
+				if tryAttr {
+					if attrEnd := scanRustAttributeEnd(text, i); attrEnd > i {
+						spans = appendSpan(spans, n, Span{Start: i, End: attrEnd, FG: pal.Accent})
+						i = attrEnd
+						continue
+					}
+					if lastRustBracket == -2 {
+						lastRustBracket = strings.LastIndexByte(text, ']')
+						if lastRustBracket < i+2 {
+							noRustAttrClose = true
+						}
+					}
+					if !noRustAttrClose && !rustBracketMapBuilt {
+						failedRustAttr++
+						if failedRustAttr >= 4 {
+							rustBracketMap = precomputeRustAttrBrackets(text, i)
+							rustBracketMapBuilt = true
+						}
+					}
+				}
 			}
-			noRustAttrClose = strings.IndexByte(text[i+2:], ']') < 0
 		}
 		// Raw strings: r"...", r#"..."#, br"...", cr"...", or byte / C string / byte char prefix: b"...", c"...", b'x'
 		if ch == 'r' || ch == 'b' || ch == 'c' {

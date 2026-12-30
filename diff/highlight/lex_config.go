@@ -614,17 +614,37 @@ func matchTOMLTableHeader(text string, trim int) (end int, ok bool) {
 	return j, true
 }
 
+func scanTOMLTripleQuote(text string, start int, quote byte, raw bool) (end int, closed bool) {
+	n := len(text)
+	for j := start; j < n; j++ {
+		if !raw && text[j] == '\\' && j+1 < n {
+			j++
+			continue
+		}
+		if j+2 < n && text[j] == quote && text[j+1] == quote && text[j+2] == quote {
+			// TOML 1.0 permits up to two extra quotes immediately before the closing delimiter ("""" / """"").
+			extra := 0
+			for extra < 2 && j+3+extra < n && text[j+3+extra] == quote {
+				extra++
+			}
+			return j + 3 + extra, true
+		}
+	}
+	return n, false
+}
+
 func nextTOMLLexState(text string, in LexState) LexState {
 	n := len(text)
 	i := 0
-	if in == stateTripleDouble {
-		end, closed := scanTripleQuote(text, 0, '"', false)
+	switch in {
+	case stateTripleDouble:
+		end, closed := scanTOMLTripleQuote(text, 0, '"', false)
 		if !closed {
 			return stateTripleDouble
 		}
 		i = end
-	} else if in == stateLiteralTripleSingle {
-		end, closed := scanTripleQuote(text, 0, '\'', true)
+	case stateLiteralTripleSingle:
+		end, closed := scanTOMLTripleQuote(text, 0, '\'', true)
 		if !closed {
 			return stateLiteralTripleSingle
 		}
@@ -641,7 +661,7 @@ func nextTOMLLexState(text string, in LexState) LexState {
 		}
 		if (ch == '"' || ch == '\'') && i+2 < n && text[i+1] == ch && text[i+2] == ch {
 			raw := ch == '\''
-			end, closed := scanTripleQuote(text, i+3, ch, raw)
+			end, closed := scanTOMLTripleQuote(text, i+3, ch, raw)
 			if !closed {
 				if ch == '"' {
 					return stateTripleDouble
@@ -678,15 +698,16 @@ func highlightTOMLLineState(text string, pal Palette, in LexState) ([]Span, LexS
 	var spans []Span
 	i := 0
 	out := StateNormal
-	if in == stateTripleDouble {
-		end, closed := scanTripleQuote(text, 0, '"', false)
+	switch in {
+	case stateTripleDouble:
+		end, closed := scanTOMLTripleQuote(text, 0, '"', false)
 		spans = appendSpan(spans, n, Span{Start: 0, End: end, FG: pal.String})
 		if !closed {
 			return spans, stateTripleDouble
 		}
 		i = end
-	} else if in == stateLiteralTripleSingle {
-		end, closed := scanTripleQuote(text, 0, '\'', true)
+	case stateLiteralTripleSingle:
+		end, closed := scanTOMLTripleQuote(text, 0, '\'', true)
 		spans = appendSpan(spans, n, Span{Start: 0, End: end, FG: pal.String})
 		if !closed {
 			return spans, stateLiteralTripleSingle
@@ -730,7 +751,7 @@ func highlightTOMLLineState(text string, pal Palette, in LexState) ([]Span, LexS
 		}
 		if (ch == '"' || ch == '\'') && i+2 < n && text[i+1] == ch && text[i+2] == ch {
 			raw := ch == '\''
-			end, closed := scanTripleQuote(text, i+3, ch, raw)
+			end, closed := scanTOMLTripleQuote(text, i+3, ch, raw)
 			spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.String})
 			if !closed {
 				if ch == '"' {
@@ -825,7 +846,51 @@ func highlightTOMLLineState(text string, pal Palette, in LexState) ([]Span, LexS
 // ---------------- Go Modules (go.mod, go.work, go.sum) ----------------
 
 func nextGoModLexState(text string, in LexState) LexState {
-	return nextJSONLexState(text, in)
+	n := len(text)
+	i := 0
+	if in == stateBlockComment {
+		idx := strings.Index(text, "*/")
+		if idx < 0 {
+			return stateBlockComment
+		}
+		i = idx + 2
+	}
+	for i < n {
+		ch := text[i]
+		if ch == '/' && i+1 < n && text[i+1] == '/' {
+			return StateNormal
+		}
+		if ch == '/' && i+1 < n && text[i+1] == '*' {
+			j := i + 2
+			for j+1 < n && (text[j] != '*' || text[j+1] != '/') {
+				j++
+			}
+			if j+1 < n {
+				i = j + 2
+				continue
+			}
+			return stateBlockComment
+		}
+		if ch == '"' || ch == '`' {
+			q := ch
+			j := i + 1
+			for j < n {
+				if q == '"' && text[j] == '\\' && j+1 < n {
+					j += 2
+					continue
+				}
+				if text[j] == q {
+					j++
+					break
+				}
+				j++
+			}
+			i = j
+			continue
+		}
+		i++
+	}
+	return StateNormal
 }
 
 func isGoModDirective(word string) bool {

@@ -37,7 +37,7 @@ func matchHTMLTagStart(text string, i int) (brEnd, nameEnd int, isClose, ok bool
 		j++
 	}
 	// Require a valid tag delimiter after tag name so `<string,` or `i<len(arr)` inside `<script>` isn't treated as a tag.
-	if j < n && text[j] != ' ' && text[j] != '\t' && text[j] != '>' && !(text[j] == '/' && j+1 < n && text[j+1] == '>') {
+	if j < n && text[j] != ' ' && text[j] != '\t' && text[j] != '\r' && text[j] != '>' && (text[j] != '/' || j+1 >= n || text[j+1] != '>') {
 		return 0, 0, false, false
 	}
 	return brEnd, j, isClose, true
@@ -86,9 +86,10 @@ func scanHTMLTemplateBlock(text string, i int) (end int, isComment, ok bool) {
 				}
 				continue
 			}
-			if text[j] == '{' {
+			switch text[j] {
+			case '{':
 				b++
-			} else if text[j] == '}' {
+			case '}':
 				b--
 				if b == 0 {
 					return j + 1, false, true
@@ -101,9 +102,10 @@ func scanHTMLTemplateBlock(text string, i int) (end int, isComment, ok bool) {
 	c1 := text[i+1]
 	if c1 == '{' || c1 == '%' || c1 == '#' {
 		closeCh := byte('}')
-		if c1 == '%' {
+		switch c1 {
+		case '%':
 			closeCh = '%'
-		} else if c1 == '#' {
+		case '#':
 			closeCh = '#'
 		}
 		j := i + 2
@@ -180,9 +182,10 @@ func nextHTMLLexState(text string, in LexState) LexState {
 			return in
 		}
 		if !selfClosed {
-			if in == stateHTMLScriptTag {
+			switch in {
+			case stateHTMLScriptTag:
 				pendingRaw = htmlRawScript
-			} else if in == stateHTMLStyleTag {
+			case stateHTMLStyleTag:
 				pendingRaw = htmlRawStyle
 			}
 		}
@@ -329,9 +332,10 @@ func skipHTMLTagAttrs(text string, i int) (int, bool, bool) {
 					}
 					continue
 				}
-				if text[k] == '{' {
+				switch text[k] {
+				case '{':
 					b++
-				} else if text[k] == '}' {
+				case '}':
 					b--
 				}
 				k++
@@ -387,9 +391,10 @@ func appendHTMLTagAttrs(spans []Span, text string, i int, pal Palette) ([]Span, 
 					}
 					continue
 				}
-				if text[k] == '{' {
+				switch text[k] {
+				case '{':
 					b++
-				} else if text[k] == '}' {
+				case '}':
 					b--
 				}
 				k++
@@ -439,9 +444,10 @@ func highlightHTMLLineState(text string, pal Palette, in LexState) ([]Span, LexS
 			return spans, in
 		}
 		if !selfClosed {
-			if in == stateHTMLScriptTag {
+			switch in {
+			case stateHTMLScriptTag:
 				pendingRaw = htmlRawScript
-			} else if in == stateHTMLStyleTag {
+			case stateHTMLStyleTag:
 				pendingRaw = htmlRawStyle
 			}
 		}
@@ -899,16 +905,22 @@ func nextCSSLexState(text string, in LexState) LexState {
 			}
 			if j < n && text[j] == '(' {
 				low := lowerASCIIBytes(text[i:j], lowBuf[:])
-				if bytesEqual(low, "url") && j+1 < n && text[j+1] != '"' && text[j+1] != '\'' {
-					k := j + 1
-					for k < n && text[k] != ')' {
-						if text[k] == '/' && k+1 < n && text[k+1] == '*' {
-							break
-						}
-						k++
+				if bytesEqual(low, "url") {
+					ws := j + 1
+					for ws < n && (text[ws] == ' ' || text[ws] == '\t') {
+						ws++
 					}
-					i = k
-					continue
+					if ws < n && text[ws] != '"' && text[ws] != '\'' {
+						k := ws
+						for k < n && text[k] != ')' {
+							if text[k] == '/' && k+1 < n && text[k+1] == '*' {
+								break
+							}
+							k++
+						}
+						i = k
+						continue
+					}
 				}
 			}
 			i = j
@@ -1196,19 +1208,25 @@ func highlightCSSLineState(text string, pal Palette, in LexState) ([]Span, LexSt
 			if j < n && text[j] == '(' {
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Func})
 				low := lowerASCIIBytes(text[i:j], lowBuf[:])
-				if bytesEqual(low, "url") && j+1 < n && text[j+1] != '"' && text[j+1] != '\'' {
-					k := j + 1
-					for k < n && text[k] != ')' {
-						if text[k] == '/' && k+1 < n && text[k+1] == '*' {
-							break
+				if bytesEqual(low, "url") {
+					ws := j + 1
+					for ws < n && (text[ws] == ' ' || text[ws] == '\t') {
+						ws++
+					}
+					if ws < n && text[ws] != '"' && text[ws] != '\'' {
+						k := ws
+						for k < n && text[k] != ')' {
+							if text[k] == '/' && k+1 < n && text[k+1] == '*' {
+								break
+							}
+							k++
 						}
-						k++
+						if k > ws {
+							spans = appendSpan(spans, n, Span{Start: ws, End: k, FG: pal.String})
+						}
+						i = k
+						continue
 					}
-					if k > j+1 {
-						spans = appendSpan(spans, n, Span{Start: j + 1, End: k, FG: pal.String})
-					}
-					i = k
-					continue
 				}
 				i = j
 				continue

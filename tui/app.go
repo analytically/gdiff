@@ -2176,10 +2176,6 @@ func (a *App) visibleMaxScrollX(bodyH int) int {
 	return a.computeStreamWindowMaxScrollX(paneW, bodyH, split)
 }
 
-func (a *App) maxScrollX() int {
-	return a.maxScrollXForBody(a.bodyH())
-}
-
 func (a *App) maxScrollXForBody(bodyH int) int {
 	if a.opts.Wrap {
 		return 0
@@ -4524,10 +4520,8 @@ func (a *App) jumpSearch(dir int) {
 		}
 		return
 	}
-	// If currently scrolled below the commit header and cycling wraps onto the commit header, land on it.
-	if headerMatches && hdrH > 0 && a.scrollY >= hdrH && dir < 0 {
-		// Check if there is any match between row 0 and curStream-1 first; handled below before wrapping.
-	}
+	// If currently scrolled below the commit header and cycling wraps onto the commit header,
+	// the loop below scans for any earlier match before landing on the commit header.
 	split := a.currentSplit()
 	curStream := max(0, a.scrollY-hdrH)
 	start := curStream + dir

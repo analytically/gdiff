@@ -69,7 +69,7 @@ func SupportsMultilineState(filePath string) bool {
 	ext := fastExtLower(filePath)
 	switch detectLangPath(filePath, ext) {
 	case langGo, langGoMod, langMarkdown, langC, langRust, langBlood, langJS, langPython, langSQL,
-		langJava, langSwift, langKotlin, langZig, langHTML, langCSS, langHCL,
+		langJava, langSwift, langKotlin, langScala, langZig, langHTML, langCSS, langHCL,
 		langProto, langJSON, langTOML, langShell, langNix, langDockerfile,
 		langAsm, langPTX:
 		return true
@@ -278,7 +278,7 @@ func (h *Highlighter) NextLexState(filePath, text string, in LexState) LexState 
 		if ch == '#' {
 			break
 		}
-		if (ch == '"' || ch == '\'') && i+2 < n && text[i+1] == ch && text[i+2] == ch && !(i > 0 && text[i-1] == '?') {
+		if (ch == '"' || ch == '\'') && i+2 < n && text[i+1] == ch && text[i+2] == ch && (i == 0 || text[i-1] != '?') {
 			raw := isRawElixirHeredoc(text, i)
 			end, closed := scanTripleQuote(text, i+3, ch, raw)
 			if !closed {
@@ -384,7 +384,7 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 		}
 	}
 
-	// Native zero-regex scanner path for all 28 built-in languages.
+	// Native zero-regex scanner path for all 29 built-in languages.
 	if lang != langNone {
 		key := langCacheKey(lang)
 		fc, ok := h.cache[key]
@@ -424,25 +424,30 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 func (h *Highlighter) chromaLineStateLocked(filePath, ext, text string, isElixir bool) ([]Span, LexState) {
 	fc, ok := h.cache[filePath]
 	if !ok {
-		lexKey := ext
+		lexKey := filepath.Base(filePath)
 		if strings.HasPrefix(filePath, "chroma:") {
 			lexKey = filePath
-		} else if lexKey == "" || lexKey == ".txt" {
-			lexKey = filepath.Base(filePath)
 		}
 		lex, lCached := h.extLexerCache[lexKey]
 		if !lCached {
-			if strings.HasPrefix(filePath, "chroma:") {
-				lex = lexers.Get(strings.TrimPrefix(filePath, "chroma:"))
+			if after, ok0 := strings.CutPrefix(filePath, "chroma:"); ok0 {
+				lex = lexers.Get(after)
 			} else {
 				matchName := filePath
-				if alias := chromaMatchAlias(ext); alias != "" {
+				alias := chromaMatchAlias(ext)
+				if alias != "" {
 					matchName = alias
 				}
 				lex = lexers.Match(matchName)
+				if lex == nil && alias == "" && ext != "" {
+					lex = lexers.Match("file" + ext)
+				}
 			}
 			if lex != nil {
 				lex = chroma.Coalesce(lex)
+			}
+			if len(h.extLexerCache) >= maxCachedFiles {
+				h.extLexerCache = make(map[string]chroma.Lexer)
 			}
 			h.extLexerCache[lexKey] = lex
 		}

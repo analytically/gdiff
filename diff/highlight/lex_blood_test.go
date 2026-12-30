@@ -131,7 +131,8 @@ func TestBloodNativeLexerTokens(t *testing.T) {
 	expectTok("n.blood", numLine, "1.5e-3_f64", pal.Number)
 	expectTok("n.blood", numLine, "0x1e", pal.Number)
 
-	// 7. Raw identifiers r#type / r#test must NOT highlight as keywords.
+	// 7. Raw identifiers r#type / r#test must NOT highlight as keywords,
+	// and raw identifiers in function position highlight as Func.
 	rawIdentLine := `let r#test = r#type + 1`
 	for _, sp := range h.Line("r.blood", rawIdentLine) {
 		tok := rawIdentLine[sp.Start:sp.End]
@@ -139,6 +140,10 @@ func TestBloodNativeLexerTokens(t *testing.T) {
 			t.Fatalf("raw identifier %q must not be highlighted as Keyword", tok)
 		}
 	}
+	rawFnLine := `pub fn Item.r#match(x: i64) { r#test(x) }`
+	expectTok("r.blood", rawFnLine, "Item", pal.Type)
+	expectTok("r.blood", rawFnLine, "r#match", pal.Func)
+	expectTok("r.blood", rawFnLine, "r#test", pal.Func)
 
 	// 8. Comments: // and /// are comments, /* is NOT a block comment in Blood.
 	cmtLine := `/// doc comment for main`

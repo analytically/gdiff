@@ -191,6 +191,44 @@ type commitsLoadedEvent struct {
 
 func (e *commitsLoadedEvent) When() time.Time { return e.when }
 
+func (a *App) restoreCommitListAnchor(rest commitViewAnchor, prevVisPos int) {
+	found := -1
+	if rest.hash != "" {
+		for i := range a.commits {
+			if a.commits[i].Hash == rest.hash {
+				found = i
+				break
+			}
+		}
+	}
+	if found < 0 && rest.subject != "" {
+		for i := range a.commits {
+			if a.commits[i].Subject == rest.subject {
+				found = i
+				break
+			}
+		}
+	}
+	if found < 0 {
+		found = min(max(0, rest.prevCursor), len(a.commits)-1)
+	}
+	a.commitsCursor = found
+	a.commitsManualScroll = rest.prevManual
+	if rest.prevListScrl > 0 {
+		delta := found - rest.prevCursor
+		if prevVisPos >= 0 {
+			if newVis := a.filteredCommitIndices(); len(newVis) > 0 {
+				if newVisPos := slices.Index(newVis, found); newVisPos >= 0 {
+					delta = newVisPos - prevVisPos
+				}
+			}
+		}
+		a.commitsScroll = max(0, rest.prevListScrl+delta)
+	} else {
+		a.commitsScroll = 0
+	}
+}
+
 func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 	if e.seq != 0 && e.seq != a.commitsListSeq {
 		return
@@ -247,35 +285,7 @@ func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 	}
 	if e.keepScroll {
 		if a.commitRestore.active {
-			rest := a.commitRestore
-			found := -1
-			if rest.hash != "" {
-				for i := range a.commits {
-					if a.commits[i].Hash == rest.hash {
-						found = i
-						break
-					}
-				}
-			}
-			if found < 0 && rest.subject != "" {
-				for i := range a.commits {
-					if a.commits[i].Subject == rest.subject {
-						found = i
-						break
-					}
-				}
-			}
-			if found < 0 {
-				found = min(max(0, rest.prevCursor), len(a.commits)-1)
-			}
-			delta := found - rest.prevCursor
-			a.commitsCursor = found
-			a.commitsManualScroll = rest.prevManual
-			if rest.prevListScrl > 0 || rest.prevManual {
-				a.commitsScroll = max(0, rest.prevListScrl+delta)
-			} else {
-				a.commitsScroll = 0
-			}
+			a.restoreCommitListAnchor(a.commitRestore, prevVisPos)
 		} else if e.anchorHash != "" {
 			for i := range a.commits {
 				if a.commits[i].Hash == e.anchorHash {
@@ -290,35 +300,7 @@ func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 		return
 	}
 	if a.commitRestore.active {
-		rest := a.commitRestore
-		found := -1
-		if rest.hash != "" {
-			for i := range a.commits {
-				if a.commits[i].Hash == rest.hash {
-					found = i
-					break
-				}
-			}
-		}
-		if found < 0 && rest.subject != "" {
-			for i := range a.commits {
-				if a.commits[i].Subject == rest.subject {
-					found = i
-					break
-				}
-			}
-		}
-		if found < 0 {
-			found = min(max(0, rest.prevCursor), len(a.commits)-1)
-		}
-		delta := found - rest.prevCursor
-		a.commitsCursor = found
-		a.commitsManualScroll = rest.prevManual
-		if rest.prevListScrl > 0 || rest.prevManual {
-			a.commitsScroll = max(0, rest.prevListScrl+delta)
-		} else {
-			a.commitsScroll = 0
-		}
+		a.restoreCommitListAnchor(a.commitRestore, prevVisPos)
 	} else if e.anchorHash != "" {
 		found := -1
 		for i := range a.commits {
@@ -419,7 +401,7 @@ func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 					return
 				}
 				a.commitForceReload = false
-				preserveManual := a.commitsManualScroll && a.commitsScroll > 0
+				preserveManual := a.commitsManualScroll && (a.commitsScroll > 0 || newUnread > 0)
 				a.selectCommit(a.commitsCursor)
 				if preserveManual {
 					a.commitsManualScroll = true
@@ -445,7 +427,7 @@ func (a *App) handleCommitsLoaded(e *commitsLoadedEvent) {
 			// HEAD diff prefetch started in parallel with LoadRecentCommitsFast is already in flight.
 			return
 		}
-		preserveManual := a.commitsManualScroll && a.commitsScroll > 0
+		preserveManual := a.commitsManualScroll && (a.commitsScroll > 0 || newUnread > 0)
 		a.selectCommit(a.commitsCursor)
 		if preserveManual {
 			a.commitsManualScroll = true
@@ -863,32 +845,6 @@ type marqueeTickEvent struct {
 }
 
 func (e *marqueeTickEvent) When() time.Time { return e.when }
-
-// commitMenuSummary returns the active commit's subject line (git %s) for the
-// menu bar marquee between the hash and file-count summary.
-func (a *App) commitMenuSummary() string {
-	if a.commitMeta == nil {
-		return ""
-	}
-	if a.marqueeHash == a.commitMeta.Hash && a.marqueeText != "" {
-		return a.marqueeText
-	}
-	subject := strings.TrimSpace(a.commitMeta.Subject)
-	if subject == "" {
-		if parts := git.SummarizeCommit(*a.commitMeta); len(parts) > 0 {
-			subject = parts[0]
-		}
-	}
-	a.marqueeHash = a.commitMeta.Hash
-	a.marqueeText = subject
-	a.marqueeTick = 0
-	a.marqueeOffset = 0
-	a.marqueeManual = false
-	a.marqueePaused = false
-	a.marqueeDragActive = false
-	a.marqueeDragMoved = false
-	return subject
-}
 
 const marqueePauseTicks = 8
 

@@ -2576,7 +2576,10 @@ func TestMenuWheelScrollingIsDeterministic(t *testing.T) {
 	zero := 0
 	app.opts.MenuWheelDebounceMs = &zero
 	app.lastMenuWheelAt = time.Time{}
-	if !app.allowMenuWheelStep(1) || !app.allowMenuWheelStep(1) {
+	if !app.allowMenuWheelStep(1) {
+		t.Fatal("expected MenuWheelDebounceMs=0 to allow first wheel tick immediately")
+	}
+	if !app.allowMenuWheelStep(1) {
 		t.Fatal("expected MenuWheelDebounceMs=0 to allow consecutive wheel ticks immediately")
 	}
 }

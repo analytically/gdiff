@@ -2078,6 +2078,117 @@ func TestNewCommitsMarkedUnreadAndScrollIntoView(t *testing.T) {
 	}
 }
 
+func TestCommitsModeConsecutiveNewCommitsStayVisibleAtTop(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	repo, gitRun := initTestRepo(t)
+
+	for i := 1; i <= 5; i++ {
+		_ = os.WriteFile(filepath.Join(repo, "f.go"), []byte(fmt.Sprintf("package p\nvar V = %d\n", i)), 0o644)
+		gitRun("Alice", fmt.Sprintf("2026-01-0%dT00:00:00Z", i), "add", "f.go")
+		gitRun("Alice", fmt.Sprintf("2026-01-0%dT00:00:00Z", i), "commit", "-qm", fmt.Sprintf("initial_commit_%d", i))
+	}
+
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(130, 28)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	app := New(changeset.Options{RepoDir: repo, Mode: changeset.ModeUnified})
+	app.screen = sim
+	app.runCtx = ctx
+	app.width, app.height = 130, 28
+	app.showSidebar = true
+	app.applyEntries(nil)
+
+	drain := func() {
+		app.wg.Wait()
+		for sim.HasPendingEvent() {
+			switch e := sim.PollEvent().(type) {
+			case *commitsLoadedEvent:
+				app.handleCommitsLoaded(e)
+			case *commitDiffLoadedEvent:
+				if !app.showCommitsSidebar {
+					continue
+				}
+				if e.err == nil {
+					app.applyLoadedCommit(e.meta, e.entries, e.diffs, e.totalLines...)
+				}
+			}
+			app.wg.Wait()
+		}
+	}
+
+	app.toggleCommitsSidebar()
+	drain()
+	app.render()
+	initialTopHash := app.commits[0].Hash
+	if app.commitsScroll != 0 {
+		t.Fatalf("expected initial commitsScroll=0, got %d", app.commitsScroll)
+	}
+
+	// 1. Consecutive commits arriving while user is at top (commitsScroll == 0) must all stay visible
+	// at the top of the sidebar without requiring an explicit scroll up, while keeping the viewed commit anchored.
+	for i := 6; i <= 8; i++ {
+		subj := fmt.Sprintf("fresh_commit_%d", i)
+		_ = os.WriteFile(filepath.Join(repo, "f.go"), []byte(fmt.Sprintf("package p\nvar V = %d\n", i)), 0o644)
+		gitRun("Alice", fmt.Sprintf("2026-01-0%dT00:00:00Z", i), "commit", "-qam", subj)
+		app.onWatchEvent(ctx, watch.Event{FullRefresh: true})
+		drain()
+		app.render()
+
+		if app.commitsScroll != 0 {
+			t.Fatalf("after %s: expected commitsScroll=0 so new commit is visible at top, got %d (manual=%v)",
+				subj, app.commitsScroll, app.commitsManualScroll)
+		}
+		if app.commits[app.commitsCursor].Hash != initialTopHash {
+			t.Fatalf("after %s: expected viewed commit %s preserved, got %s",
+				subj, initialTopHash, app.commits[app.commitsCursor].Hash)
+		}
+		screenText := readSimScreen(sim, 130, 28)
+		if !strings.Contains(screenText, subj) {
+			t.Fatalf("after %s: expected new commit rendered at top without scrolling up, got:\n%s", subj, screenText)
+		}
+	}
+
+	// 2. If user scrolls down and then scrolls BACK UP to top (commitsScroll == 0, commitsManualScroll == true),
+	// a newly landed commit must still be immediately visible at top (commitsScroll == 0).
+	app.scrollCommitsBy(2)
+	app.scrollCommitsBy(-2)
+	if app.commitsScroll != 0 {
+		t.Fatalf("expected scroll back to top commitsScroll=0, got %d", app.commitsScroll)
+	}
+	_ = os.WriteFile(filepath.Join(repo, "f.go"), []byte("package p\nvar V = 9\n"), 0o644)
+	gitRun("Alice", "2026-01-09T00:00:00Z", "commit", "-qam", "after_scroll_back_to_top")
+	app.onWatchEvent(ctx, watch.Event{FullRefresh: true})
+	drain()
+	app.render()
+	if app.commitsScroll != 0 {
+		t.Fatalf("after scrolling back to top: expected commitsScroll=0 for new commit, got %d", app.commitsScroll)
+	}
+	if screenText := readSimScreen(sim, 130, 28); !strings.Contains(screenText, "after_scroll_back_to_top") {
+		t.Fatalf("expected after_scroll_back_to_top visible at top, got:\n%s", screenText)
+	}
+
+	// 3. Explicit 'r' reload while at top with yet another new commit keeps commitsScroll=0 even when
+	// the viewed commit is far down the list.
+	_ = os.WriteFile(filepath.Join(repo, "f.go"), []byte("package p\nvar V = 10\n"), 0o644)
+	gitRun("Alice", "2026-01-10T00:00:00Z", "commit", "-qam", "after_r_reload_at_top")
+	app.handleKey(ctx, tcell.NewEventKey(tcell.KeyRune, 'r', tcell.ModNone))
+	drain()
+	app.render()
+	if app.commitsScroll != 0 {
+		t.Fatalf("after 'r' reload at top: expected commitsScroll=0, got %d", app.commitsScroll)
+	}
+	if screenText := readSimScreen(sim, 130, 28); !strings.Contains(screenText, "after_r_reload_at_top") {
+		t.Fatalf("expected after_r_reload_at_top visible at top after 'r', got:\n%s", screenText)
+	}
+}
+
 func TestSplitCommitStatsShardsAndParallelStream(t *testing.T) {
 	// Small input stays in a single shard.
 	small := make([]string, 20)

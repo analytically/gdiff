@@ -67,15 +67,23 @@ var jsIdentMap = func() map[string]uint8 {
 func scanJSNumberEnd(text string, i int) int {
 	n := len(text)
 	ch := text[i]
-	if !((ch >= '0' && ch <= '9' && (i == 0 || !isFastIdentPart(text[i-1]))) ||
-		(ch == '.' && i+1 < n && text[i+1] >= '0' && text[i+1] <= '9' && (i == 0 || (!isFastIdentPart(text[i-1]) && text[i-1] != '.')))) {
+	isDigitStart := ch >= '0' && ch <= '9' && (i == 0 || !isFastIdentPart(text[i-1]))
+	isDotStart := ch == '.' && i+1 < n && text[i+1] >= '0' && text[i+1] <= '9' && (i == 0 || (!isFastIdentPart(text[i-1]) && text[i-1] != '.'))
+	if !isDigitStart && !isDotStart {
 		return i
 	}
 	isHex := ch == '0' && i+1 < n && (text[i+1] == 'x' || text[i+1] == 'X')
+	seenDot := ch == '.'
 	j := i + 1
 	for j < n {
 		c := text[j]
-		if isFastIdentPart(c) || c == '.' {
+		if isFastIdentPart(c) {
+			j++
+			continue
+		}
+		if c == '.' && !seenDot && !isHex &&
+			(j+1 >= n || (!isFastIdentStart(text[j+1]) && text[j+1] != '.')) {
+			seenDot = true
 			j++
 			continue
 		}
@@ -91,13 +99,14 @@ func scanJSNumberEnd(text string, i int) int {
 func nextJSLexState(text string, in LexState) LexState {
 	n := len(text)
 	i := 0
-	if in == stateBlockComment {
+	switch in {
+	case stateBlockComment:
 		idx := strings.Index(text, "*/")
 		if idx < 0 {
 			return stateBlockComment
 		}
 		i = idx + 2
-	} else if in == stateRawString {
+	case stateRawString:
 		end, closed := scanJSTemplateEnd(text, 0)
 		if !closed {
 			return stateRawString
@@ -108,6 +117,10 @@ func nextJSLexState(text string, in LexState) LexState {
 	noRegexSlashFrom := n
 	noRegexBracketFrom := n
 	noJSXGT := false
+	failedJSX := 0
+	var jsxBraceMap map[int]int
+	jsxBraceMapBuilt := false
+	lastJSXGT := -2
 	for i < n {
 		ch := text[i]
 		if ch == ' ' || ch == '\t' {
@@ -159,12 +172,35 @@ func nextJSLexState(text string, in LexState) LexState {
 				continue
 			}
 			if !noJSXGT {
-				if _, endTag, ok := probeJSXTag(text, i); ok {
-					i = endTag
-					canRegex = true
-					continue
+				if lastJSXGT != -2 && i+2 > lastJSXGT {
+					noJSXGT = true
+				} else {
+					var endTag int
+					var ok bool
+					if jsxBraceMapBuilt {
+						_, endTag, ok = probeJSXTagMapped(text, i, jsxBraceMap)
+					} else {
+						_, endTag, ok = probeJSXTag(text, i)
+					}
+					if ok {
+						i = endTag
+						canRegex = true
+						continue
+					}
+					if lastJSXGT == -2 {
+						lastJSXGT = strings.LastIndexByte(text, '>')
+						if lastJSXGT < i+2 {
+							noJSXGT = true
+						}
+					}
+					if !noJSXGT && !jsxBraceMapBuilt {
+						failedJSX++
+						if failedJSX >= 4 {
+							jsxBraceMap = precomputeJSXBraceMap(text, i)
+							jsxBraceMapBuilt = true
+						}
+					}
 				}
-				noJSXGT = i+2 < n && strings.IndexByte(text[i+2:], '>') < 0
 			}
 		}
 		if ch == '`' {
@@ -232,11 +268,25 @@ func nextJSLexState(text string, in LexState) LexState {
 }
 
 func scanJSTemplateExprEnd(text string, exprStart int) int {
+	return scanJSTemplateExprEndDepth(text, exprStart, 0)
+}
+
+func scanJSTemplateExprEndDepth(text string, exprStart, depth int) int {
 	n := len(text)
+	if depth > 24 {
+		return n
+	}
 	k := exprStart
 	brace := 1
+	canRegex := true
+	noSlashFrom := n
+	noBracketFrom := n
 	for k < n && brace > 0 {
 		ch := text[k]
+		if ch == ' ' || ch == '\t' {
+			k++
+			continue
+		}
 		if ch == '/' && k+1 < n && text[k+1] == '/' {
 			return n
 		}
@@ -250,6 +300,16 @@ func scanJSTemplateExprEnd(text string, exprStart int) int {
 				continue
 			}
 			return n
+		}
+		if ch == '/' && canRegex {
+			var endRe int
+			var ok bool
+			endRe, ok, noSlashFrom, noBracketFrom = scanSlashRegexBounded(text, k, noSlashFrom, noBracketFrom)
+			if ok {
+				k = endRe
+				canRegex = false
+				continue
+			}
 		}
 		if ch == '\'' || ch == '"' {
 			q := ch
@@ -265,23 +325,47 @@ func scanJSTemplateExprEnd(text string, exprStart int) int {
 				}
 				k++
 			}
+			canRegex = false
 			continue
 		}
 		if ch == '`' {
-			endInner, closed := scanJSTemplateEnd(text, k+1)
+			endInner, closed := scanJSTemplateEndDepth(text, k+1, depth+1)
 			if !closed {
 				return n
 			}
 			k = endInner
+			canRegex = false
 			continue
 		}
-		if ch == '{' {
+		if isFastIdentStart(ch) || ch == '$' {
+			s := k
+			k++
+			for k < n && (isFastIdentPart(text[k]) || text[k] == '$') {
+				k++
+			}
+			word := text[s:k]
+			canRegex = len(word) >= 2 && len(word) <= 10 && jsIdentMap[word]&exFlagRegex != 0
+			continue
+		}
+		if endNum := scanJSNumberEnd(text, k); endNum > k {
+			k = endNum
+			canRegex = false
+			continue
+		}
+		switch ch {
+		case '{':
 			brace++
-		} else if ch == '}' {
+			canRegex = true
+		case '}':
 			brace--
 			if brace == 0 {
 				return k
 			}
+			canRegex = true
+		case ')', ']':
+			canRegex = false
+		default:
+			canRegex = true
 		}
 		k++
 	}
@@ -289,7 +373,14 @@ func scanJSTemplateExprEnd(text string, exprStart int) int {
 }
 
 func scanJSTemplateEnd(text string, start int) (end int, closed bool) {
+	return scanJSTemplateEndDepth(text, start, 0)
+}
+
+func scanJSTemplateEndDepth(text string, start, depth int) (end int, closed bool) {
 	n := len(text)
+	if depth > 24 {
+		return n, false
+	}
 	for j := start; j < n; j++ {
 		if text[j] == '\\' && j+1 < n {
 			j++
@@ -299,7 +390,7 @@ func scanJSTemplateEnd(text string, start int) (end int, closed bool) {
 			return j + 1, true
 		}
 		if text[j] == '$' && j+1 < n && text[j+1] == '{' {
-			closeBrace := scanJSTemplateExprEnd(text, j+2)
+			closeBrace := scanJSTemplateExprEndDepth(text, j+2, depth+1)
 			if closeBrace >= n {
 				return n, false
 			}
@@ -309,16 +400,11 @@ func scanJSTemplateEnd(text string, start int) (end int, closed bool) {
 	return n, false
 }
 
-// scanSlashRegex scans a `/pattern/flags` regex literal (shared by JS/TS and Ruby).
-func scanSlashRegex(text string, start int) (int, bool) {
-	end, ok, _, _ := scanSlashRegexBounded(text, start, len(text), len(text))
-	return end, ok
-}
-
-// scanSlashRegexBounded scans a `/pattern/flags` regex literal in O(N) amortized time across a line.
+// scanSlashRegexBounded scans a `/pattern/flags` regex literal (shared by JS/TS and Ruby)
+// in O(N) amortized time across a line.
 func scanSlashRegexBounded(text string, start, noSlashFrom, noBracketCloseFrom int) (int, bool, int, int) {
 	n := len(text)
-	if start >= noSlashFrom || start+1 >= n || text[start] != '/' || text[start+1] == '/' || text[start+1] == '*' || text[start+1] == '>' || text[start+1] == '=' {
+	if start >= noSlashFrom || start+1 >= n || text[start] != '/' || text[start+1] == '/' || text[start+1] == '*' || text[start+1] == '>' {
 		return 0, false, noSlashFrom, noBracketCloseFrom
 	}
 	inClass := false
@@ -367,8 +453,13 @@ func scanSlashRegexBounded(text string, start, noSlashFrom, noBracketCloseFrom i
 		if classOpen >= 0 && classOpen < noBracketCloseFrom {
 			noBracketCloseFrom = classOpen
 		}
-	} else if unclassedStart < noSlashFrom {
-		noSlashFrom = unclassedStart
+	} else {
+		if unclassedStart < noSlashFrom {
+			noSlashFrom = unclassedStart
+		}
+		if classOpen >= 0 && unclassedStart >= noSlashFrom && classOpen < noBracketCloseFrom {
+			noBracketCloseFrom = classOpen
+		}
 	}
 	return 0, false, noSlashFrom, noBracketCloseFrom
 }
@@ -381,7 +472,8 @@ func highlightJSLineStateInto(spans []Span, text string, pal Palette, in LexStat
 	n := len(text)
 	i := 0
 	out := StateNormal
-	if in == stateBlockComment {
+	switch in {
+	case stateBlockComment:
 		var open bool
 		var cSpans []Span
 		cSpans, i, open = consumeBlockCommentPrefix(text, pal)
@@ -391,7 +483,7 @@ func highlightJSLineStateInto(spans []Span, text string, pal Palette, in LexStat
 		if open {
 			return spans, stateBlockComment
 		}
-	} else if in == stateRawString {
+	case stateRawString:
 		var closed bool
 		spans, i, closed = appendJSTemplateBody(spans, text, 0, 0, pal, depth)
 		if !closed {
@@ -408,6 +500,10 @@ func highlightJSLineStateInto(spans []Span, text string, pal Palette, in LexStat
 	noRegexSlashFrom := n
 	noRegexBracketFrom := n
 	noJSXGT := false
+	failedJSX := 0
+	var jsxBraceMap map[int]int
+	jsxBraceMapBuilt := false
+	lastJSXGT := -2
 
 	for i < n {
 		ch := text[i]
@@ -476,13 +572,37 @@ func highlightJSLineStateInto(spans []Span, text string, pal Palette, in LexStat
 				continue
 			}
 			if depth < maxInterpDepth && !noJSXGT {
-				if nextSpans, nextIdx, ok := tryScanJSXTag(spans, text, i, pal, depth); ok {
-					spans = nextSpans
-					i = nextIdx
-					canRegex = true
-					continue
+				if lastJSXGT != -2 && i+2 > lastJSXGT {
+					noJSXGT = true
+				} else {
+					var nextSpans []Span
+					var nextIdx int
+					var ok bool
+					if jsxBraceMapBuilt {
+						nextSpans, nextIdx, ok = tryScanJSXTagMapped(spans, text, i, pal, depth, jsxBraceMap)
+					} else {
+						nextSpans, nextIdx, ok = tryScanJSXTag(spans, text, i, pal, depth)
+					}
+					if ok {
+						spans = nextSpans
+						i = nextIdx
+						canRegex = true
+						continue
+					}
+					if lastJSXGT == -2 {
+						lastJSXGT = strings.LastIndexByte(text, '>')
+						if lastJSXGT < i+2 {
+							noJSXGT = true
+						}
+					}
+					if !noJSXGT && !jsxBraceMapBuilt {
+						failedJSX++
+						if failedJSX >= 4 {
+							jsxBraceMap = precomputeJSXBraceMap(text, i)
+							jsxBraceMapBuilt = true
+						}
+					}
 				}
-				noJSXGT = i+2 < n && strings.IndexByte(text[i+2:], '>') < 0
 			}
 		}
 		// Template literal `... ${expr} ...`
@@ -605,6 +725,7 @@ func highlightJSLineStateInto(spans []Span, text string, pal Palette, in LexStat
 
 func appendJSTemplateBody(spans []Span, text string, openStart, scanStart int, pal Palette, depth int) ([]Span, int, bool) {
 	n := len(text)
+	end, closed := scanJSTemplateEnd(text, scanStart)
 	escFG := pal.Warning
 	if escFG == tcell.ColorDefault || escFG == pal.String {
 		escFG = pal.Type
@@ -612,15 +733,14 @@ func appendJSTemplateBody(spans []Span, text string, openStart, scanStart int, p
 	canHighlightEsc := escFG != tcell.ColorDefault && escFG != pal.String
 	segStart := openStart
 	j := scanStart
-	for j < n {
+	limit := end
+	if closed && limit > scanStart {
+		limit--
+	}
+	for j < limit {
 		c := text[j]
-		if c == '`' {
-			j++
-			spans = appendSpan(spans, n, Span{Start: segStart, End: j, FG: pal.String})
-			return spans, j, true
-		}
 		if c == '\\' {
-			escEnd := scanUnicodeBraceOrHexEscape(text, j)
+			escEnd := min(scanUnicodeBraceOrHexEscape(text, j), limit)
 			if canHighlightEsc {
 				if j > segStart {
 					spans = appendSpan(spans, n, Span{Start: segStart, End: j, FG: pal.String})
@@ -631,36 +751,98 @@ func appendJSTemplateBody(spans []Span, text string, openStart, scanStart int, p
 			j = escEnd
 			continue
 		}
-		if c == '$' && j+1 < n && text[j+1] == '{' {
+		if c == '$' && j+1 < limit && text[j+1] == '{' {
 			if j > segStart {
 				spans = appendSpan(spans, n, Span{Start: segStart, End: j, FG: pal.String})
 			}
 			spans = appendSpan(spans, n, Span{Start: j, End: j + 2, FG: pal.Accent})
 			exprStart := j + 2
-			k := scanJSTemplateExprEnd(text, exprStart)
+			k := scanJSTemplateExprEndDepth(text[:limit], exprStart, 1)
 			if k > exprStart && depth+1 < maxInterpDepth {
 				mark := len(spans)
 				spans, _ = highlightJSLineStateInto(spans, text[exprStart:k], pal, StateNormal, depth+1)
 				shiftSpansFrom(spans, mark, exprStart)
 			}
-			if k < n && text[k] == '}' {
+			if k < limit && text[k] == '}' {
 				spans = appendSpan(spans, n, Span{Start: k, End: k + 1, FG: pal.Accent})
 				j = k + 1
 				segStart = j
 				continue
 			}
-			return spans, n, false
+			j = k
+			segStart = j
+			continue
 		}
 		j++
 	}
-	if n > segStart {
-		spans = appendSpan(spans, n, Span{Start: segStart, End: n, FG: pal.String})
+	if end > segStart {
+		spans = appendSpan(spans, n, Span{Start: segStart, End: end, FG: pal.String})
 	}
-	return spans, n, false
+	return spans, end, closed
 }
 
 // probeJSXTag validates a single-line JSX tag without comments or unclosed templates.
 func probeJSXTag(text string, start int) (closeIdx, endTag int, ok bool) {
+	return probeJSXTagMapped(text, start, nil)
+}
+
+func precomputeJSXBraceMap(text string, start int) map[int]int {
+	n := len(text)
+	var stack []int
+	matches := make(map[int]int)
+	for j := start; j < n; {
+		c := text[j]
+		if c == '/' && j+1 < n && text[j+1] == '/' {
+			break
+		}
+		if c == '/' && j+1 < n && text[j+1] == '*' {
+			j += 2
+			for j+1 < n && (text[j] != '*' || text[j+1] != '/') {
+				j++
+			}
+			if j+1 < n {
+				j += 2
+				continue
+			}
+			break
+		}
+		if c == '`' {
+			endTpl, closed := scanJSTemplateEnd(text, j+1)
+			if !closed {
+				break
+			}
+			j = endTpl
+			continue
+		}
+		if c == '"' || c == '\'' {
+			q := c
+			j++
+			for j < n {
+				if text[j] == '\\' && j+1 < n {
+					j += 2
+					continue
+				}
+				if text[j] == q {
+					j++
+					break
+				}
+				j++
+			}
+			continue
+		}
+		if c == '{' {
+			stack = append(stack, j)
+		} else if c == '}' && len(stack) > 0 {
+			open := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			matches[open] = j
+		}
+		j++
+	}
+	return matches
+}
+
+func probeJSXTagMapped(text string, start int, braceMap map[int]int) (closeIdx, endTag int, ok bool) {
 	n := len(text)
 	if start+2 >= n || text[start] != '<' {
 		return 0, 0, false
@@ -722,6 +904,15 @@ func probeJSXTag(text string, start int) (closeIdx, endTag int, ok bool) {
 			}
 			hasJSXMarker = true
 		} else if c == '{' {
+			if brace == 0 && braceMap != nil {
+				closeB, ok := braceMap[probe]
+				if !ok {
+					return 0, 0, false
+				}
+				probe = closeB + 1
+				hasJSXMarker = true
+				continue
+			}
 			brace++
 			hasJSXMarker = true
 		} else if c == '}' && brace > 0 {
@@ -759,7 +950,11 @@ func probeJSXTag(text string, start int) (closeIdx, endTag int, ok bool) {
 }
 
 func tryScanJSXTag(spans []Span, text string, start int, pal Palette, depth int) ([]Span, int, bool) {
-	closeIdx, endTag, ok := probeJSXTag(text, start)
+	return tryScanJSXTagMapped(spans, text, start, pal, depth, nil)
+}
+
+func tryScanJSXTagMapped(spans []Span, text string, start int, pal Palette, depth int, braceMap map[int]int) ([]Span, int, bool) {
+	closeIdx, endTag, ok := probeJSXTagMapped(text, start, braceMap)
 	if !ok {
 		return spans, 0, false
 	}

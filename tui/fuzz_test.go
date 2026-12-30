@@ -418,9 +418,10 @@ func FuzzHeaderCommitIDAndHunkLexState(f *testing.F) {
 		dlines := make([]changeset.DiffLine, len(rawLines))
 		for i, ln := range rawLines {
 			kind := changeset.LineContext
-			if i%3 == 1 {
+			switch i % 3 {
+			case 1:
 				kind = changeset.LineDelete
-			} else if i%3 == 2 {
+			case 2:
 				kind = changeset.LineAdd
 			}
 			dlines[i] = changeset.DiffLine{Kind: kind, OldNum: i + 1, NewNum: i + 1, Text: ln}

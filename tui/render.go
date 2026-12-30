@@ -417,8 +417,8 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 				rightW := w - half - 1
 				divSt := tcell.StyleDefault.Background(baseBG).Foreground(a.theme.Border)
 				a.screen.SetContent(x+half, y+drawn, '│', nil, divSt)
-				a.drawSplitSide(x, y+drawn, half, hlPath, changeset.LineContext, oldNum, sr.message, nil, true)
-				a.drawSplitSide(rightX, y+drawn, rightW, hlPath, changeset.LineContext, sr.lineIdx, sr.message, nil, false)
+				a.drawSplitSide(x, y+drawn, half, hlPath, changeset.LineContext, oldNum, sr.message, nil, true, false)
+				a.drawSplitSide(rightX, y+drawn, rightW, hlPath, changeset.LineContext, sr.lineIdx, sr.message, nil, false, false)
 			} else {
 				a.activeBlameSlot = slot
 				a.drawUnifiedLine(x, y+drawn, w, hlPath, changeset.DiffLine{
@@ -468,7 +468,6 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 				hlPath := slotHLPath(slot)
 				a.activeLexState = slot.unifiedLexState(a.hl, hlPath, sr.hunkIdx, sr.lineIdx)
 				a.activeBlameSlot = slot
-				ln.Text = lineWithEOF(ln.Text, ln.NoNewline)
 				if a.opts.Wrap {
 					drawn += a.drawUnifiedLineWrapped(x, y+drawn, w, min(h-drawn, sr.visualRows), sr.continuation, hlPath, ln, wordSpans)
 				} else {
@@ -518,8 +517,6 @@ func (a *App) drawDiffPane(x, y, w, h int) {
 				}
 				hlPath := slotHLPath(slot)
 				a.activeOldLexState, a.activeNewLexState = slot.splitLexState(a.hl, hlPath, sr.hunkIdx, sr.lineIdx)
-				row.OldText = lineWithEOF(row.OldText, row.OldNoNewline)
-				row.NewText = lineWithEOF(row.NewText, row.NewNoNewline)
 				if a.opts.Wrap {
 					drawn += a.drawSplitLineWrapped(x, y+drawn, w, min(h-drawn, sr.visualRows), sr.continuation, hlPath, row, oldSpans, newSpans)
 				} else {
@@ -1079,6 +1076,7 @@ func (a *App) drawUnifiedLine(x, y, w int, filePath string, ln changeset.DiffLin
 		return
 	}
 	renderText, synSpans, mdRendered, mdLinks := a.prepareCodeLine(filePath, ln.Text)
+	displayText, synSpans := appendEOFMarker(renderText, synSpans, ln.NoNewline, a.theme.Muted)
 	var wdBuf [3]wordOverlay
 	wd := wdBuf[:0]
 	if len(wordSpans) > 0 {
@@ -1108,7 +1106,7 @@ func (a *App) drawUnifiedLine(x, y, w int, filePath string, ln changeset.DiffLin
 		}
 	}
 	a.activeMDRendered = mdRendered
-	a.drawCodeSlice(cx, y, codeW, renderText, a.scrollX, rowSt, bg, synSpans, wd)
+	a.drawCodeSlice(cx, y, codeW, displayText, a.scrollX, rowSt, bg, synSpans, wd)
 	a.recordCodeRowMeta(y, cx, codeW, selSideUnified, filePath, num, renderText, a.scrollX)
 	if n := len(a.codeRows); n > 0 && a.codeRows[n-1].y == y && a.codeRows[n-1].startX == cx {
 		a.codeRows[n-1].kind = ln.Kind
@@ -1141,6 +1139,7 @@ func (a *App) drawUnifiedLineWrapped(x, y, w, maxH, skip int, filePath string, l
 		return 1
 	}
 	renderText, synSpans, mdRendered, mdLinks := a.prepareCodeLine(filePath, ln.Text)
+	displayText, synSpans := appendEOFMarker(renderText, synSpans, ln.NoNewline, a.theme.Muted)
 	var wd []wordOverlay
 	if len(wordSpans) > 0 {
 		strongBG := a.theme.AddStrongBG
@@ -1154,7 +1153,7 @@ func (a *App) drawUnifiedLineWrapped(x, y, w, maxH, skip int, filePath string, l
 			wd = append(wd, wordOverlay{spans: occ, bg: a.theme.InfoBG, fg: tcell.ColorDefault})
 		}
 	}
-	chunks := wrapLineOffsets(renderText, codeW, a.effectiveTabWidth())
+	chunks := wrapLineOffsets(displayText, codeW, a.effectiveTabWidth())
 	rows := len(chunks)
 	rows = max(0, min(maxH, rows-skip))
 	for i := skip; i < skip+rows; i++ {
@@ -1188,13 +1187,15 @@ func (a *App) drawUnifiedLineWrapped(x, y, w, maxH, skip int, filePath string, l
 		} else {
 			drawText(a.screen, x+blameW+gutterW+covW, ry, x+w, "↳ ", gutterSt.Foreground(a.theme.Muted))
 		}
-		if mdRendered && len(mdLinks) > 0 {
-			a.recordPrecomputedLinksRange(codeX, ry, codeW, 0, renderText, chunks[i].Start, chunks[i].End, mdLinks)
+		if mdRendered && len(mdLinks) > 0 && chunks[i].Start < len(renderText) {
+			a.recordPrecomputedLinksRange(codeX, ry, codeW, 0, renderText, chunks[i].Start, min(chunks[i].End, len(renderText)), mdLinks)
 		}
 		a.activeMDRendered = mdRendered
-		a.drawCodeByteRange(codeX, ry, codeW, renderText, chunks[i].Start, chunks[i].End, rowSt, bg, synSpans, wd)
+		a.drawCodeByteRange(codeX, ry, codeW, displayText, chunks[i].Start, chunks[i].End, rowSt, bg, synSpans, wd)
 		a.activeMDRendered = false
-		a.recordCodeRowMeta(ry, codeX, codeW, selSideUnified, filePath, lineNumForKind(ln), renderText[chunks[i].Start:chunks[i].End], 0)
+		copyStart := min(chunks[i].Start, len(renderText))
+		copyEnd := min(chunks[i].End, len(renderText))
+		a.recordCodeRowMeta(ry, codeX, codeW, selSideUnified, filePath, lineNumForKind(ln), renderText[copyStart:copyEnd], 0)
 		a.codeRows[len(a.codeRows)-1].kind = ln.Kind
 	}
 	return rows
@@ -1212,14 +1213,14 @@ func (a *App) drawSplitLine(x, y, w int, filePath string, row changeset.SplitRow
 	emptySt := tcell.StyleDefault.Background(a.codeSurface(a.theme.EmptyBG)).Foreground(a.theme.Muted)
 	// Left side (old)
 	if row.HasOld {
-		a.drawSplitSide(x, y, half, filePath, row.OldKind, row.OldNum, row.OldText, oldDiff, true)
+		a.drawSplitSide(x, y, half, filePath, row.OldKind, row.OldNum, row.OldText, oldDiff, true, row.OldNoNewline)
 	} else {
 		fillRow(a.screen, x, y, half, emptySt)
 	}
 
 	// Right side (new)
 	if row.HasNew {
-		a.drawSplitSide(rightX, y, rightW, filePath, row.NewKind, row.NewNum, row.NewText, newDiff, false)
+		a.drawSplitSide(rightX, y, rightW, filePath, row.NewKind, row.NewNum, row.NewText, newDiff, false, row.NewNoNewline)
 	} else {
 		fillRow(a.screen, rightX, y, rightW, emptySt)
 	}
@@ -1247,6 +1248,7 @@ func (a *App) drawSplitLineWrapped(x, y, w, maxH, skip int, filePath string, row
 	}
 
 	var oldText, newText string
+	var oldDisplay, newDisplay string
 	var oldSyn, newSyn []highlight.Span
 	var oldMD, newMD bool
 	var oldLinks, newLinks []lineLink
@@ -1256,14 +1258,16 @@ func (a *App) drawSplitLineWrapped(x, y, w, maxH, skip int, filePath string, row
 		a.activeMDSplitNum = row.OldNum
 		a.activeLexState = a.activeOldLexState
 		oldText, oldSyn, oldMD, oldLinks = a.prepareCodeLine(filePath, row.OldText)
-		leftChunks = wrapLineOffsets(oldText, leftCodeW, a.effectiveTabWidth())
+		oldDisplay, oldSyn = appendEOFMarker(oldText, oldSyn, row.OldNoNewline, a.theme.Muted)
+		leftChunks = wrapLineOffsets(oldDisplay, leftCodeW, a.effectiveTabWidth())
 	}
 	if row.HasNew {
 		a.activeMDSplitOld = false
 		a.activeMDSplitNum = row.NewNum
 		a.activeLexState = a.activeNewLexState
 		newText, newSyn, newMD, newLinks = a.prepareCodeLine(filePath, row.NewText)
-		rightChunks = wrapLineOffsets(newText, rightCodeW, a.effectiveTabWidth())
+		newDisplay, newSyn = appendEOFMarker(newText, newSyn, row.NewNoNewline, a.theme.Muted)
+		rightChunks = wrapLineOffsets(newDisplay, rightCodeW, a.effectiveTabWidth())
 	}
 	rows := len(leftChunks)
 	if len(rightChunks) > rows {
@@ -1279,11 +1283,11 @@ func (a *App) drawSplitLineWrapped(x, y, w, maxH, skip int, filePath string, row
 		ry := y + i - skip
 		a.screen.SetContent(x+half, ry, '│', nil, divSt)
 		if row.HasOld && i < len(leftChunks) {
-			if oldMD && len(oldLinks) > 0 {
-				a.recordPrecomputedLinksRange(x+gutterW+2, ry, leftCodeW, 0, oldText, leftChunks[i].Start, leftChunks[i].End, oldLinks)
+			if oldMD && len(oldLinks) > 0 && leftChunks[i].Start < len(oldText) {
+				a.recordPrecomputedLinksRange(x+gutterW+2, ry, leftCodeW, 0, oldText, leftChunks[i].Start, min(leftChunks[i].End, len(oldText)), oldLinks)
 			}
 			a.activeMDRendered = oldMD
-			a.drawSplitSideChunk(x, ry, half, filePath, row.OldKind, row.OldNum, oldText, leftChunks[i], oldSyn, oldDiff, i == 0, true)
+			a.drawSplitSideChunk(x, ry, half, filePath, row.OldKind, row.OldNum, oldDisplay, oldText, leftChunks[i], oldSyn, oldDiff, i == 0, true)
 			a.activeMDRendered = false
 		} else {
 			bg := a.codeSurface(a.theme.EmptyBG)
@@ -1293,11 +1297,11 @@ func (a *App) drawSplitLineWrapped(x, y, w, maxH, skip int, filePath string, row
 			fillRow(a.screen, x, ry, half, tcell.StyleDefault.Background(bg))
 		}
 		if row.HasNew && i < len(rightChunks) {
-			if newMD && len(newLinks) > 0 {
-				a.recordPrecomputedLinksRange(rightX+gutterW+covW+2, ry, rightCodeW, 0, newText, rightChunks[i].Start, rightChunks[i].End, newLinks)
+			if newMD && len(newLinks) > 0 && rightChunks[i].Start < len(newText) {
+				a.recordPrecomputedLinksRange(rightX+gutterW+covW+2, ry, rightCodeW, 0, newText, rightChunks[i].Start, min(rightChunks[i].End, len(newText)), newLinks)
 			}
 			a.activeMDRendered = newMD
-			a.drawSplitSideChunk(rightX, ry, rightW, filePath, row.NewKind, row.NewNum, newText, rightChunks[i], newSyn, newDiff, i == 0, false)
+			a.drawSplitSideChunk(rightX, ry, rightW, filePath, row.NewKind, row.NewNum, newDisplay, newText, rightChunks[i], newSyn, newDiff, i == 0, false)
 			a.activeMDRendered = false
 		} else {
 			bg := a.codeSurface(a.theme.EmptyBG)
@@ -1310,7 +1314,7 @@ func (a *App) drawSplitLineWrapped(x, y, w, maxH, skip int, filePath string, row
 	return rows
 }
 
-func (a *App) drawSplitSide(x, y, w int, filePath string, kind changeset.LineKind, num int, text string, wordSpans []changeset.Span, isOld bool) {
+func (a *App) drawSplitSide(x, y, w int, filePath string, kind changeset.LineKind, num int, text string, wordSpans []changeset.Span, isOld, noNewline bool) {
 	a.activeTabW = a.tabWidthForFile(filePath)
 	defer func() { a.activeTabW = 0 }()
 	fg, bg, sign := a.lineColors(kind)
@@ -1372,6 +1376,7 @@ func (a *App) drawSplitSide(x, y, w int, filePath string, kind changeset.LineKin
 	}
 	a.activeMDSplitNum = num
 	renderText, synSpans, mdRendered, mdLinks := a.prepareCodeLine(filePath, text)
+	displayText, synSpans := appendEOFMarker(renderText, synSpans, noNewline, a.theme.Muted)
 	var wdBuf [3]wordOverlay
 	wd := wdBuf[:0]
 	if len(wordSpans) > 0 {
@@ -1397,7 +1402,7 @@ func (a *App) drawSplitSide(x, y, w int, filePath string, kind changeset.LineKin
 		}
 	}
 	a.activeMDRendered = mdRendered
-	a.drawCodeSlice(cx, y, codeW, renderText, a.scrollX, rowSt, bg, synSpans, wd)
+	a.drawCodeSlice(cx, y, codeW, displayText, a.scrollX, rowSt, bg, synSpans, wd)
 	sideCode := selSideRight
 	if isOld {
 		sideCode = selSideLeft
@@ -1411,7 +1416,7 @@ func (a *App) drawSplitSide(x, y, w int, filePath string, kind changeset.LineKin
 	a.activeMDRendered = false
 }
 
-func (a *App) drawSplitSideChunk(x, y, w int, filePath string, kind changeset.LineKind, num int, text string, chunk changeset.Span, synSpans []highlight.Span, wordSpans []changeset.Span, showGutter, isOld bool) {
+func (a *App) drawSplitSideChunk(x, y, w int, filePath string, kind changeset.LineKind, num int, displayText, copyText string, chunk changeset.Span, synSpans []highlight.Span, wordSpans []changeset.Span, showGutter, isOld bool) {
 	fg, bg, sign := a.lineColors(kind)
 	gutterBG, gutterFG := a.lineGutterColors(kind)
 	rowSt := tcell.StyleDefault.Background(bg).Foreground(fg)
@@ -1461,17 +1466,36 @@ func (a *App) drawSplitSideChunk(x, y, w int, filePath string, kind changeset.Li
 		wd = append(wd, wordOverlay{spans: wordSpans, bg: strongBG, fg: a.wordDiffFG(), isWordDiff: true})
 	}
 	if a.sel.selectedWord != "" {
-		if occ := findWholeWordOccurrences(text, a.sel.selectedWord); len(occ) > 0 {
+		if occ := findWholeWordOccurrences(copyText, a.sel.selectedWord); len(occ) > 0 {
 			wd = append(wd, wordOverlay{spans: occ, bg: a.theme.InfoBG, fg: tcell.ColorDefault})
 		}
 	}
-	a.drawCodeByteRange(cx, y, codeW, text, chunk.Start, chunk.End, rowSt, bg, synSpans, wd)
+	a.drawCodeByteRange(cx, y, codeW, displayText, chunk.Start, chunk.End, rowSt, bg, synSpans, wd)
 	sideCode := selSideRight
 	if isOld {
 		sideCode = selSideLeft
 	}
-	a.recordCodeRowMeta(y, cx, codeW, sideCode, filePath, num, text[chunk.Start:chunk.End], 0)
+	copyStart := min(chunk.Start, len(copyText))
+	copyEnd := min(chunk.End, len(copyText))
+	a.recordCodeRowMeta(y, cx, codeW, sideCode, filePath, num, copyText[copyStart:copyEnd], 0)
 	a.codeRows[len(a.codeRows)-1].kind = kind
+}
+
+func appendEOFMarker(text string, syn []highlight.Span, noNewline bool, mutedFG tcell.Color) (string, []highlight.Span) {
+	if !noNewline {
+		return text, syn
+	}
+	out := lineWithEOF(text, true)
+	// Clone before appending so cached syntax span slices are never mutated.
+	cp := make([]highlight.Span, len(syn), len(syn)+1)
+	copy(cp, syn)
+	cp = append(cp, highlight.Span{
+		Start:  len(text),
+		End:    len(out),
+		FG:     mutedFG,
+		Italic: true,
+	})
+	return out, cp
 }
 
 type wordOverlay struct {

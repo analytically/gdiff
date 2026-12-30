@@ -1,10 +1,6 @@
 package highlight
 
-import (
-	"strings"
-
-	"github.com/gdamore/tcell/v2"
-)
+import "github.com/gdamore/tcell/v2"
 
 var (
 	sqlKeywords = map[string]bool{
@@ -29,6 +25,7 @@ var (
 		"rows": true, "range": true, "filter": true, "within": true, "lateral": true,
 		"conflict": true, "do": true, "nothing": true, "grant": true, "revoke": true,
 		"explain": true, "analyze": true, "vacuum": true, "if": true, "for": true,
+		"returns": true, "language": true,
 	}
 
 	sqlTypes = map[string]bool{
@@ -77,7 +74,7 @@ var (
 	}()
 )
 
-func scanSQLBracketIdent(text string, i int) int {
+func scanSQLBracketIdent(text string, i int) (int, bool) {
 	n := len(text)
 	if i+2 < n && text[i] == '[' && isFastIdentStart(text[i+1]) && (i == 0 || (!isFastIdentPart(text[i-1]) && text[i-1] != ']')) {
 		j := i + 2
@@ -85,10 +82,51 @@ func scanSQLBracketIdent(text string, i int) int {
 			j++
 		}
 		if j < n {
-			return j + 1
+			return j + 1, false
+		}
+		return i, true
+	}
+	return i, false
+}
+
+func sqlDollarStateForTag(tag string) LexState {
+	if tag == "$$" {
+		return stateSQLDollarQuote
+	}
+	// 24-bit FNV-1a hash of the named $tag$ (guaranteed non-zero to distinguish from bare $$).
+	var h uint32 = 2166136261
+	for i := 0; i < len(tag); i++ {
+		h ^= uint32(tag[i])
+		h *= 16777619
+	}
+	h &= 0xffffff
+	if h == 0 {
+		h = 1
+	}
+	return stateSQLDollarQuote | LexState(h<<8)
+}
+
+func scanSQLDollarClose(text string, in LexState) (end int, closed bool) {
+	n := len(text)
+	if in == stateSQLDollarQuote {
+		for j := 0; j+1 < n; j++ {
+			if text[j] == '$' && text[j+1] == '$' {
+				return j + 2, true
+			}
+		}
+		return n, false
+	}
+	for j := 0; j < n; j++ {
+		if text[j] != '$' {
+			continue
+		}
+		if tagEnd, ok := matchSQLDollarTag(text, j); ok {
+			if sqlDollarStateForTag(text[j:tagEnd]) == in {
+				return tagEnd, true
+			}
 		}
 	}
-	return i
+	return n, false
 }
 
 func nextSQLLexState(text string, in LexState) LexState {
@@ -103,15 +141,12 @@ func nextSQLLexState(text string, in LexState) LexState {
 			return stateBlockComment
 		}
 		i = j + 2
-	} else if in == stateSQLDollarQuote {
-		j := 0
-		for j+1 < n && (text[j] != '$' || text[j+1] != '$') {
-			j++
+	} else if in.base() == stateSQLDollarQuote {
+		end, closed := scanSQLDollarClose(text, in)
+		if !closed {
+			return in
 		}
-		if j+1 >= n {
-			return stateSQLDollarQuote
-		}
-		i = j + 2
+		i = end
 	}
 	noBracketClose := false
 	for i < n {
@@ -138,10 +173,7 @@ func nextSQLLexState(text string, in LexState) LexState {
 					i = tagEnd + closeIdx + len(tag)
 					continue
 				}
-				if tag == "$$" {
-					return stateSQLDollarQuote
-				}
-				return StateNormal
+				return sqlDollarStateForTag(tag)
 			}
 		}
 		if ch == '\'' {
@@ -176,11 +208,14 @@ func nextSQLLexState(text string, in LexState) LexState {
 			continue
 		}
 		if ch == '[' && !noBracketClose {
-			if brEnd := scanSQLBracketIdent(text, i); brEnd > i {
+			brEnd, noMore := scanSQLBracketIdent(text, i)
+			if brEnd > i {
 				i = brEnd
 				continue
 			}
-			noBracketClose = strings.IndexByte(text[i+1:], ']') < 0
+			if noMore {
+				noBracketClose = true
+			}
 		}
 		if isFastIdentStart(ch) {
 			if (ch == 'E' || ch == 'e') && i+1 < n && text[i+1] == '\'' && (i == 0 || !isFastIdentPart(text[i-1])) {
@@ -247,16 +282,12 @@ func highlightSQLLineState(text string, pal Palette, in LexState) ([]Span, LexSt
 		if open {
 			return spans, stateBlockComment
 		}
-	} else if in == stateSQLDollarQuote {
-		j := 0
-		for j+1 < n && (text[j] != '$' || text[j+1] != '$') {
-			j++
-		}
-		if j+1 >= n {
-			return appendSpan(nil, n, Span{Start: 0, End: n, FG: pal.String}), stateSQLDollarQuote
-		}
-		end := j + 2
+	} else if in.base() == stateSQLDollarQuote {
+		end, closed := scanSQLDollarClose(text, in)
 		spans = appendSpan(spans, n, Span{Start: 0, End: end, FG: pal.String})
+		if !closed {
+			return spans, in
+		}
 		i = end
 	}
 	escFG := pal.Warning
@@ -302,10 +333,7 @@ func highlightSQLLineState(text string, pal Palette, in LexState) ([]Span, LexSt
 					continue
 				}
 				spans = appendSpan(spans, n, Span{Start: i, End: n, FG: pal.String})
-				if tag == "$$" {
-					return spans, stateSQLDollarQuote
-				}
-				return spans, StateNormal
+				return spans, sqlDollarStateForTag(tag)
 			}
 		}
 		if ch == '\'' {
@@ -355,12 +383,15 @@ func highlightSQLLineState(text string, pal Palette, in LexState) ([]Span, LexSt
 			continue
 		}
 		if ch == '[' && !noBracketClose {
-			if brEnd := scanSQLBracketIdent(text, i); brEnd > i {
+			brEnd, noMore := scanSQLBracketIdent(text, i)
+			if brEnd > i {
 				spans = appendSpan(spans, n, Span{Start: i, End: brEnd, FG: pal.Type})
 				i = brEnd
 				continue
 			}
-			noBracketClose = strings.IndexByte(text[i+1:], ']') < 0
+			if noMore {
+				noBracketClose = true
+			}
 		}
 		if ch == ':' && i+1 < n && text[i+1] == ':' {
 			spans = appendSpan(spans, n, Span{Start: i, End: i + 2, FG: pal.Keyword})
@@ -376,12 +407,19 @@ func highlightSQLLineState(text string, pal Palette, in LexState) ([]Span, LexSt
 			i = j
 			continue
 		}
-		if ch >= '0' && ch <= '9' && (i == 0 || !isFastIdentPart(text[i-1])) {
+		if (ch >= '0' && ch <= '9' && (i == 0 || !isFastIdentPart(text[i-1]))) ||
+			(ch == '.' && i+1 < n && text[i+1] >= '0' && text[i+1] <= '9' && (i == 0 || (!isFastIdentPart(text[i-1]) && text[i-1] != '.'))) {
 			isHex := ch == '0' && i+1 < n && (text[i+1] == 'x' || text[i+1] == 'X')
+			seenDot := ch == '.'
 			j := i + 1
 			for j < n {
 				c := text[j]
-				if isFastIdentPart(c) || c == '.' {
+				if isFastIdentPart(c) {
+					j++
+					continue
+				}
+				if c == '.' && !seenDot && !isHex && j+1 < n && text[j+1] >= '0' && text[j+1] <= '9' {
+					seenDot = true
 					j++
 					continue
 				}

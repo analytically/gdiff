@@ -521,9 +521,11 @@ func scanMarkdownLink(text string, brOpen, end int) (labelEnd, urlStart, tokEnd 
 	return labelEnd, urlStart, k + 1, true
 }
 
-func precomputeMarkdownBracketMatches(text string, start, end int) map[int]int {
-	var stack []int
-	var matches map[int]int
+func precomputeMarkdownLinkMaps(text string, start, end int) (map[int]int, map[int]int) {
+	var brStack []int
+	var parenStack []int
+	var brMatches map[int]int
+	var parenMatches map[int]int
 	for j := start; j < end; {
 		c := text[j]
 		if c == '\\' && j+1 < end {
@@ -536,47 +538,27 @@ func precomputeMarkdownBracketMatches(text string, start, end int) map[int]int {
 			continue
 		}
 		if c == '[' {
-			stack = append(stack, j)
-		} else if c == ']' && len(stack) > 0 {
-			open := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			if matches == nil {
-				matches = make(map[int]int)
+			brStack = append(brStack, j)
+		} else if c == ']' && len(brStack) > 0 {
+			open := brStack[len(brStack)-1]
+			brStack = brStack[:len(brStack)-1]
+			if brMatches == nil {
+				brMatches = make(map[int]int)
 			}
-			matches[open] = j
+			brMatches[open] = j
+		} else if c == '(' {
+			parenStack = append(parenStack, j)
+		} else if c == ')' && len(parenStack) > 0 {
+			open := parenStack[len(parenStack)-1]
+			parenStack = parenStack[:len(parenStack)-1]
+			if parenMatches == nil {
+				parenMatches = make(map[int]int)
+			}
+			parenMatches[open] = j
 		}
 		j++
 	}
-	return matches
-}
-
-func scanMarkdownLinkURL(text string, labelEnd, end int) (mid, urlStart, tokEnd int, ok bool) {
-	if labelEnd+2 >= end || text[labelEnd+1] != '(' {
-		return 0, 0, 0, false
-	}
-	urlStart = labelEnd + 2
-	pDepth := 1
-	k := urlStart
-	for k < end && pDepth > 0 {
-		c := text[k]
-		if c == '\\' && k+1 < end {
-			k += 2
-			continue
-		}
-		if c == '(' {
-			pDepth++
-		} else if c == ')' {
-			pDepth--
-			if pDepth == 0 {
-				break
-			}
-		}
-		k++
-	}
-	if pDepth != 0 || k == urlStart {
-		return 0, 0, 0, false
-	}
-	return labelEnd, urlStart, k + 1, true
+	return brMatches, parenMatches
 }
 
 func highlightMarkdownInlineInto(spans []Span, text string, start, end int, pal Palette, baseFG tcell.Color, baseBold, baseItalic bool, depth int) []Span {
@@ -605,6 +587,7 @@ func highlightMarkdownInlineInto(spans []Span, text string, start, end int, pal 
 	noAutoGT := false
 	failedLinks := 0
 	var bracketMap map[int]int
+	var parenMap map[int]int
 	bracketMapBuilt := false
 
 	for i := start; i < end; {
@@ -711,7 +694,11 @@ func highlightMarkdownInlineInto(spans []Span, text string, start, end int, pal 
 				var ok bool
 				if bracketMapBuilt {
 					if closeBr, exists := bracketMap[brOpen]; exists {
-						mid, urlStart, tokEnd, ok = scanMarkdownLinkURL(text, closeBr, end)
+						if closeBr+2 < end && text[closeBr+1] == '(' {
+							if closeParen, hasParen := parenMap[closeBr+1]; hasParen && closeParen > closeBr+2 {
+								mid, urlStart, tokEnd, ok = closeBr, closeBr+2, closeParen+1, true
+							}
+						}
 					}
 				} else {
 					mid, urlStart, tokEnd, ok = scanMarkdownLink(text, brOpen, end)
@@ -723,7 +710,7 @@ func highlightMarkdownInlineInto(spans []Span, text string, start, end int, pal 
 						} else {
 							failedLinks++
 							if failedLinks >= 4 {
-								bracketMap = precomputeMarkdownBracketMatches(text, brOpen, end)
+								bracketMap, parenMap = precomputeMarkdownLinkMaps(text, brOpen, end)
 								bracketMapBuilt = true
 							}
 						}
@@ -748,10 +735,22 @@ func highlightMarkdownInlineInto(spans []Span, text string, start, end int, pal 
 		if !noAutoGT && b == '<' && i+8 < end {
 			rest := text[i+1 : end]
 			if strings.HasPrefix(rest, "https://") || strings.HasPrefix(rest, "http://") || strings.HasPrefix(rest, "mailto:") {
-				gt := strings.IndexByte(rest, '>')
-				if gt < 0 {
+				gt := -1
+				hitBreak := false
+				for k := 0; k < len(rest); k++ {
+					rc := rest[k]
+					if rc == '>' {
+						gt = k
+						break
+					}
+					if rc == ' ' || rc == '\t' || rc == '<' {
+						hitBreak = true
+						break
+					}
+				}
+				if gt < 0 && !hitBreak {
 					noAutoGT = true
-				} else if gt > 0 && !strings.ContainsAny(rest[:gt], " \t") {
+				} else if gt > 0 {
 					flushPlain(i)
 					tokEnd := i + 1 + gt + 1
 					spans = appendSpan(spans, n, Span{Start: i + 1, End: tokEnd - 1, FG: pal.Accent, Bold: baseBold, Italic: baseItalic, Underline: true})

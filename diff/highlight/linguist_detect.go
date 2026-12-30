@@ -122,7 +122,7 @@ func ResolveLanguageOverride(langName string) string {
 	case "c#", "csharp":
 		return "override.cs"
 	case "f#", "fsharp":
-		return "override.fs"
+		return "chroma:FSharp"
 	case "makefile", "make":
 		return "Makefile"
 	case "cmake":
@@ -153,7 +153,7 @@ func ResolveLanguageOverride(langName string) string {
 		return "override.jl"
 	case "dart":
 		return "override.dart"
-	case "scala":
+	case "scala", "scala2", "scala3", "sbt", "dotty":
 		return "override.scala"
 	case "groovy":
 		return "override.groovy"
@@ -179,7 +179,10 @@ func ResolveLanguageOverride(langName string) string {
 		return ""
 	default:
 		if !strings.ContainsAny(norm, "/\\ \t") {
-			return ResolveFenceLangFile(norm)
+			syn := ResolveFenceLangFile(norm)
+			if strings.HasPrefix(syn, "chroma:") || detectLangPath(syn, fastExtLower(syn)) != langNone || lexers.Match(syn) != nil {
+				return syn
+			}
 		}
 		return ""
 	}
@@ -260,9 +263,7 @@ func splitShebangFields(s string) []string {
 			}
 			inner := s[i+1 : j]
 			// Expand `env -S "uv run --script"` quoted split-strings into tokens.
-			for _, f := range strings.Fields(inner) {
-				out = append(out, f)
-			}
+			out = append(out, strings.Fields(inner)...)
 			if j < n {
 				j++
 			}
@@ -363,7 +364,7 @@ func mapInterpreterToFile(cmd string) string {
 		return "script.kts"
 	case low == "swift":
 		return "script.swift"
-	case low == "scala" || low == "scala-cli":
+	case low == "scala" || low == "scala-cli" || low == "amm" || low == "mill":
 		return "script.scala"
 	case low == "rscript":
 		return "script.r"
@@ -748,7 +749,7 @@ func isSassStylesheetLine(line string) bool {
 			validProp := true
 			for i := 0; i < colon; i++ {
 				c := t[i]
-				if !((c >= 'a' && c <= 'z') || c == '-') {
+				if (c < 'a' || c > 'z') && c != '-' {
 					validProp = false
 					break
 				}

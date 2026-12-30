@@ -399,7 +399,7 @@ func (a *App) drawSidebar(x, y, w, h int) {
 			}
 			nameSt := rowSt
 			if a.slots[item.fileIdx].collapsed && (e.Generated || e.Vendored) &&
-				!(ri == a.sidebarCursor && a.focusSidebar) && item.fileIdx != activeFile {
+				(ri != a.sidebarCursor || !a.focusSidebar) && item.fileIdx != activeFile {
 				nameSt = rowSt.Foreground(a.theme.Muted)
 			}
 			drawEllipsizedLeft(a.screen, cx, rowY, cx+nameMax, name, nameMax, nameSt)
@@ -498,7 +498,7 @@ func (a *App) fileTypeColor(ext string) tcell.Color {
 			return pal.Type
 		}
 		return a.theme.HunkFG
-	case ".java", ".kt", ".kts", ".swift", ".rb", ".rake", ".gemspec", "Ruby":
+	case ".java", ".kt", ".kts", ".scala", ".sc", ".sbt", ".mill", ".swift", ".rb", ".rake", ".gemspec", "Ruby":
 		if pal.Keyword != 0 && pal.Keyword != tcell.ColorDefault {
 			return pal.Keyword
 		}

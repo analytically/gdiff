@@ -186,13 +186,6 @@ func scanAsmNumberEnd(text string, start int) int {
 	return j
 }
 
-// highlightAsmLine lexes Go / Plan 9 (.s), GNU GAS (.s / .S), ARM64, and NASM (.asm / .nasm)
-// assembly without Chroma regex overhead or false Error tokens.
-func highlightAsmLine(text string, pal Palette) []Span {
-	spans, _ := highlightAsmLineState(text, pal, StateNormal)
-	return spans
-}
-
 func nextAsmLexState(text string, in LexState) LexState {
 	n := len(text)
 	i := 0
@@ -544,7 +537,7 @@ func highlightAsmLineState(text string, pal Palette, in LexState) ([]Span, LexSt
 				break
 			}
 			tok := text[i:j]
-			if j < n && text[j] == ':' {
+			if expectMnemonic && j < n && text[j] == ':' {
 				spans = appendSpan(spans, n, Span{Start: i, End: j + 1, FG: pal.Func, Bold: true})
 				i = j + 1
 				continue

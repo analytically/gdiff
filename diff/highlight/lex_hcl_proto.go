@@ -71,18 +71,37 @@ var (
 
 // ---------------- HCL / Terraform ----------------
 
-func scanHCLInterpExprEnd(text string, exprStart int) int {
+func scanHCLInterpExprEndDepth(text string, exprStart, depth int) int {
 	n := len(text)
+	if depth > 24 {
+		return n
+	}
 	k := exprStart
 	b := 1
 	for k < n && b > 0 {
-		if text[k] == '"' {
-			k = scanHCLDoubleStringEnd(text, k)
+		c := text[k]
+		if c == '#' || (c == '/' && k+1 < n && text[k+1] == '/') {
+			return n
+		}
+		if c == '/' && k+1 < n && text[k+1] == '*' {
+			k += 2
+			for k+1 < n && (text[k] != '*' || text[k+1] != '/') {
+				k++
+			}
+			if k+1 >= n {
+				return n
+			}
+			k += 2
 			continue
 		}
-		if text[k] == '{' {
+		if c == '"' {
+			k = scanHCLDoubleStringEndDepth(text, k, depth+1)
+			continue
+		}
+		switch c {
+		case '{':
 			b++
-		} else if text[k] == '}' {
+		case '}':
 			b--
 			if b == 0 {
 				return k
@@ -94,7 +113,14 @@ func scanHCLInterpExprEnd(text string, exprStart int) int {
 }
 
 func scanHCLDoubleStringEnd(text string, start int) int {
+	return scanHCLDoubleStringEndDepth(text, start, 0)
+}
+
+func scanHCLDoubleStringEndDepth(text string, start, depth int) int {
 	n := len(text)
+	if depth > 24 {
+		return n
+	}
 	j := start + 1
 	for j < n {
 		c := text[j]
@@ -111,7 +137,7 @@ func scanHCLDoubleStringEnd(text string, start int) int {
 				continue
 			}
 			if j+1 < n && text[j+1] == '{' {
-				closeBrace := scanHCLInterpExprEnd(text, j+2)
+				closeBrace := scanHCLInterpExprEndDepth(text, j+2, depth+1)
 				if closeBrace >= n {
 					return n
 				}
@@ -277,6 +303,7 @@ func isHCLNamespace(word string) bool {
 
 func appendHCLDoubleString(spans []Span, text string, start int, pal Palette, depth int) ([]Span, int) {
 	n := len(text)
+	end := scanHCLDoubleStringEnd(text, start)
 	escFG := pal.Warning
 	if escFG == tcell.ColorDefault || escFG == pal.String {
 		escFG = pal.Type
@@ -284,14 +311,13 @@ func appendHCLDoubleString(spans []Span, text string, start int, pal Palette, de
 	canHighlightEsc := escFG != tcell.ColorDefault && escFG != pal.String
 	segStart := start
 	j := start + 1
-	for j < n {
+	for j < end {
 		c := text[j]
 		if c == '"' {
-			j++
 			break
 		}
 		if c == '\\' {
-			escEnd := scanGoStringEscape(text, j)
+			escEnd := min(scanGoStringEscape(text, j), end)
 			if canHighlightEsc {
 				if j > segStart {
 					spans = appendSpan(spans, n, Span{Start: segStart, End: j, FG: pal.String})
@@ -303,23 +329,23 @@ func appendHCLDoubleString(spans []Span, text string, start int, pal Palette, de
 			continue
 		}
 		if c == '$' || c == '%' {
-			if j+2 < n && text[j+1] == c && text[j+2] == '{' {
+			if j+2 < end && text[j+1] == c && text[j+2] == '{' {
 				j += 3
 				continue
 			}
-			if j+1 < n && text[j+1] == '{' {
+			if j+1 < end && text[j+1] == '{' {
 				if j > segStart {
 					spans = appendSpan(spans, n, Span{Start: segStart, End: j, FG: pal.String})
 				}
 				spans = appendSpan(spans, n, Span{Start: j, End: j + 2, FG: pal.Accent})
 				exprStart := j + 2
-				k := scanHCLInterpExprEnd(text, exprStart)
+				k := scanHCLInterpExprEndDepth(text[:end], exprStart, 1)
 				if k > exprStart && depth+1 < maxInterpDepth {
 					mark := len(spans)
 					spans, _ = highlightHCLLineStateInto(spans, text[exprStart:k], pal, StateNormal, depth+1)
 					shiftSpansFrom(spans, mark, exprStart)
 				}
-				if k < n && text[k] == '}' {
+				if k < end && text[k] == '}' {
 					spans = appendSpan(spans, n, Span{Start: k, End: k + 1, FG: pal.Accent})
 					j = k + 1
 					segStart = j
@@ -332,13 +358,10 @@ func appendHCLDoubleString(spans []Span, text string, start int, pal Palette, de
 		}
 		j++
 	}
-	if j > n {
-		j = n
+	if end > segStart {
+		spans = appendSpan(spans, n, Span{Start: segStart, End: end, FG: pal.String})
 	}
-	if j > segStart {
-		spans = appendSpan(spans, n, Span{Start: segStart, End: j, FG: pal.String})
-	}
-	return spans, j
+	return spans, end
 }
 
 // ---------------- Protocol Buffers ----------------

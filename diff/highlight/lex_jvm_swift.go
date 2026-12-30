@@ -191,6 +191,63 @@ func scanKotlinInterpExprEnd(text string, exprStart, limit int) int {
 	return scanKotlinInterpExprEndDepth(text, exprStart, limit, 0)
 }
 
+func scanKotlinTripleQuoteDepth(text string, start, depth int) (end int, closed bool) {
+	n := len(text)
+	if depth > 24 {
+		return n, false
+	}
+	for j := start; j < n; j++ {
+		if text[j] == '$' && j+1 < n && text[j+1] == '{' {
+			closeBrace := scanKotlinInterpExprEndDepth(text, j+2, n, depth+1)
+			if closeBrace >= n {
+				return n, false
+			}
+			j = closeBrace
+			continue
+		}
+		if j+2 < n && text[j] == '"' && text[j+1] == '"' && text[j+2] == '"' {
+			return j + 3, true
+		}
+	}
+	return n, false
+}
+
+func scanSwiftTripleRawBody(text string, start, hashes int) (end int, closed bool) {
+	n := len(text)
+	for j := start; j+2+hashes < n; j++ {
+		if text[j] != '"' || text[j+1] != '"' || text[j+2] != '"' {
+			continue
+		}
+		ok := true
+		for h := 0; h < hashes; h++ {
+			if text[j+3+h] != '#' {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return j + 3 + hashes, true
+		}
+	}
+	return n, false
+}
+
+func hasHexFloatExp(text string, start int) bool {
+	n := len(text)
+	j := start
+	for j < n && (isHexDigit(text[j]) || text[j] == '_') {
+		j++
+	}
+	if j >= n || (text[j] != 'p' && text[j] != 'P') {
+		return false
+	}
+	j++
+	if j < n && (text[j] == '+' || text[j] == '-') {
+		j++
+	}
+	return j < n && text[j] >= '0' && text[j] <= '9'
+}
+
 func scanKotlinInterpExprEndDepth(text string, exprStart, limit, depth int) int {
 	if depth > 24 {
 		return limit
@@ -199,9 +256,30 @@ func scanKotlinInterpExprEndDepth(text string, exprStart, limit, depth int) int 
 	b := 1
 	for k < limit && b > 0 {
 		c := text[k]
+		if c == '/' && k+1 < limit && text[k+1] == '/' {
+			return limit
+		}
+		if c == '/' && k+1 < limit && text[k+1] == '*' {
+			endC, rem := scanBlockCommentDepth(text[:limit], k+2, 1, true)
+			if rem > 0 {
+				return limit
+			}
+			k = endC
+			continue
+		}
+		if c == '`' {
+			k++
+			for k < limit && text[k] != '`' {
+				k++
+			}
+			if k < limit {
+				k++
+			}
+			continue
+		}
 		if c == '"' {
 			if k+2 < limit && text[k+1] == '"' && text[k+2] == '"' {
-				endTri, _ := scanTripleQuote(text[:limit], k+3, '"', true)
+				endTri, _ := scanKotlinTripleQuoteDepth(text[:limit], k+3, depth+1)
 				k = endTri
 				continue
 			}
@@ -223,9 +301,10 @@ func scanKotlinInterpExprEndDepth(text string, exprStart, limit, depth int) int 
 			}
 			continue
 		}
-		if c == '{' {
+		switch c {
+		case '{':
 			b++
-		} else if c == '}' {
+		case '}':
 			b--
 			if b == 0 {
 				return k
@@ -265,10 +344,6 @@ func scanKotlinDoubleStringEndDepth(text string, start, depth int) int {
 	return n
 }
 
-func scanSwiftInterpExprEnd(text string, exprStart int) int {
-	return scanSwiftInterpExprEndDepth(text, exprStart, 0)
-}
-
 func scanSwiftInterpExprEndDepth(text string, exprStart, depth int) int {
 	n := len(text)
 	if depth > 24 {
@@ -278,9 +353,25 @@ func scanSwiftInterpExprEndDepth(text string, exprStart, depth int) int {
 	p := 1
 	for k < n && p > 0 {
 		c := text[k]
+		if c == '/' && k+1 < n && text[k+1] == '/' {
+			return n
+		}
+		if c == '/' && k+1 < n && text[k+1] == '*' {
+			endC, rem := scanBlockCommentDepth(text, k+2, 1, true)
+			if rem > 0 {
+				return n
+			}
+			k = endC
+			continue
+		}
 		if c == '#' {
-			if bodyStart, hashes, ok := matchSwiftRawPrefix(text, k); ok {
-				end, _ := scanHashRawStringBody(text, bodyStart, hashes)
+			if bodyStart, hashes, triple, ok := matchSwiftRawPrefix(text, k); ok {
+				var end int
+				if triple {
+					end, _ = scanSwiftTripleRawBody(text, bodyStart, hashes)
+				} else {
+					end, _ = scanHashRawStringBody(text, bodyStart, hashes)
+				}
 				k = end
 				continue
 			}
@@ -294,9 +385,10 @@ func scanSwiftInterpExprEndDepth(text string, exprStart, depth int) int {
 			k = scanSwiftDoubleStringEndDepth(text, k, depth+1)
 			continue
 		}
-		if c == '(' {
+		switch c {
+		case '(':
 			p++
-		} else if c == ')' {
+		case ')':
 			p--
 			if p == 0 {
 				return k
@@ -313,6 +405,9 @@ func scanSwiftDoubleStringEnd(text string, start int) int {
 
 func scanSwiftDoubleStringEndDepth(text string, start, depth int) int {
 	n := len(text)
+	if depth > 24 {
+		return n
+	}
 	j := start + 1
 	for j < n {
 		c := text[j]
@@ -348,11 +443,25 @@ func nextJVMOrSwiftLexState(lang langID, text string, in LexState) LexState {
 		}
 		i = end
 	} else if (in == stateTripleDouble || in == stateLiteralTripleDouble) && lang != langZig {
-		end, closed := scanTripleQuote(text, 0, '"', rawTriple || in == stateLiteralTripleDouble)
+		var end int
+		var closed bool
+		if lang == langKotlin {
+			end, closed = scanKotlinTripleQuoteDepth(text, 0, 0)
+		} else {
+			end, closed = scanTripleQuote(text, 0, '"', rawTriple || in == stateLiteralTripleDouble)
+		}
 		if !closed {
 			return in
 		}
 		i = end
+	} else if lang == langSwift {
+		if hashes, ok := rustRawHashesFromState(in); ok && hashes > 0 {
+			end, closed := scanSwiftTripleRawBody(text, 0, hashes)
+			if !closed {
+				return in
+			}
+			i = end
+		}
 	}
 	for i < n {
 		ch := text[i]
@@ -387,14 +496,28 @@ func nextJVMOrSwiftLexState(lang langID, text string, in LexState) LexState {
 			continue
 		}
 		if lang == langSwift && ch == '#' {
-			if bodyStart, hashes, ok := matchSwiftRawPrefix(text, i); ok {
+			if bodyStart, hashes, triple, ok := matchSwiftRawPrefix(text, i); ok {
+				if triple {
+					end, closed := scanSwiftTripleRawBody(text, bodyStart, hashes)
+					if !closed {
+						return rustRawStateForHashes(hashes)
+					}
+					i = end
+					continue
+				}
 				end, _ := scanHashRawStringBody(text, bodyStart, hashes)
 				i = end
 				continue
 			}
 		}
 		if ch == '"' && lang != langZig && i+2 < n && text[i+1] == '"' && text[i+2] == '"' {
-			end, closed := scanTripleQuote(text, i+3, '"', rawTriple)
+			var end int
+			var closed bool
+			if lang == langKotlin {
+				end, closed = scanKotlinTripleQuoteDepth(text, i+3, 0)
+			} else {
+				end, closed = scanTripleQuote(text, i+3, '"', rawTriple)
+			}
 			if !closed {
 				if rawTriple {
 					return stateLiteralTripleDouble
@@ -447,16 +570,19 @@ func nextJVMOrSwiftLexState(lang langID, text string, in LexState) LexState {
 	return StateNormal
 }
 
-func matchSwiftRawPrefix(text string, i int) (bodyStart, hashes int, ok bool) {
+func matchSwiftRawPrefix(text string, i int) (bodyStart, hashes int, triple, ok bool) {
 	n := len(text)
 	j := i
 	for j < n && text[j] == '#' && j-i <= 8 {
 		j++
 	}
 	if j > i && j < n && text[j] == '"' {
-		return j + 1, j - i, true
+		if j+2 < n && text[j+1] == '"' && text[j+2] == '"' {
+			return j + 3, j - i, true, true
+		}
+		return j + 1, j - i, false, true
 	}
-	return 0, 0, false
+	return 0, 0, false, false
 }
 
 func highlightJVMOrSwiftLineState(lang langID, text string, pal Palette, in LexState) ([]Span, LexState) {
@@ -477,16 +603,28 @@ func highlightJVMOrSwiftLineStateInto(spans []Span, lang langID, text string, pa
 		}
 		i = end
 	} else if (in == stateTripleDouble || in == stateLiteralTripleDouble) && lang != langZig {
-		end, closed := scanTripleQuote(text, 0, '"', rawTriple || in == stateLiteralTripleDouble)
+		var end int
+		var closed bool
 		if lang == langKotlin {
+			end, closed = scanKotlinTripleQuoteDepth(text, 0, 0)
 			spans = appendKotlinTemplateRange(spans, text, 0, end, pal, true, depth)
 		} else {
+			end, closed = scanTripleQuote(text, 0, '"', rawTriple || in == stateLiteralTripleDouble)
 			spans = appendSpan(spans, n, Span{Start: 0, End: end, FG: pal.String})
 		}
 		if !closed {
 			return spans, in
 		}
 		i = end
+	} else if lang == langSwift {
+		if hashes, ok := rustRawHashesFromState(in); ok && hashes > 0 {
+			end, closed := scanSwiftTripleRawBody(text, 0, hashes)
+			spans = appendSpan(spans, n, Span{Start: 0, End: end, FG: pal.String})
+			if !closed {
+				return spans, in
+			}
+			i = end
+		}
 	}
 
 	var identMap map[string]uint8
@@ -566,7 +704,17 @@ func highlightJVMOrSwiftLineStateInto(spans []Span, lang langID, text string, pa
 			continue
 		}
 		if lang == langSwift && ch == '#' {
-			if bodyStart, hashes, ok := matchSwiftRawPrefix(text, i); ok {
+			if bodyStart, hashes, triple, ok := matchSwiftRawPrefix(text, i); ok {
+				if triple {
+					end, closed := scanSwiftTripleRawBody(text, bodyStart, hashes)
+					spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.String})
+					if !closed {
+						out = rustRawStateForHashes(hashes)
+						break
+					}
+					i = end
+					continue
+				}
 				end, _ := scanHashRawStringBody(text, bodyStart, hashes)
 				spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.String})
 				i = end
@@ -583,10 +731,13 @@ func highlightJVMOrSwiftLineStateInto(spans []Span, lang langID, text string, pa
 			}
 		}
 		if ch == '"' && lang != langZig && i+2 < n && text[i+1] == '"' && text[i+2] == '"' {
-			end, closed := scanTripleQuote(text, i+3, '"', rawTriple)
+			var end int
+			var closed bool
 			if lang == langKotlin {
+				end, closed = scanKotlinTripleQuoteDepth(text, i+3, 0)
 				spans = appendKotlinTemplateRange(spans, text, i, end, pal, true, depth)
 			} else {
+				end, closed = scanTripleQuote(text, i+3, '"', rawTriple)
 				spans = appendSpan(spans, n, Span{Start: i, End: end, FG: pal.String})
 			}
 			if !closed {
@@ -660,7 +811,8 @@ func highlightJVMOrSwiftLineStateInto(spans []Span, lang langID, text string, pa
 					j++
 					continue
 				}
-				if c == '.' && j+1 < n && ((text[j+1] >= '0' && text[j+1] <= '9') || (isHex && isHexDigit(text[j+1])) || lang == langJava) {
+				if c == '.' && j+1 < n && (((!isHex) && ((text[j+1] >= '0' && text[j+1] <= '9') || (lang == langJava && !isFastIdentStart(text[j+1]) && text[j+1] != '.'))) ||
+					(isHex && lang != langKotlin && hasHexFloatExp(text, j+1))) {
 					j++
 					continue
 				}
@@ -858,6 +1010,7 @@ func appendKotlinTemplateRange(spans []Span, text string, start, end int, pal Pa
 
 func appendSwiftDoubleString(spans []Span, text string, start int, pal Palette, depth int) ([]Span, int) {
 	n := len(text)
+	end := scanSwiftDoubleStringEnd(text, start)
 	escFG := pal.Warning
 	if escFG == tcell.ColorDefault || escFG == pal.String {
 		escFG = pal.Type
@@ -865,26 +1018,25 @@ func appendSwiftDoubleString(spans []Span, text string, start int, pal Palette, 
 	canHighlightEsc := escFG != tcell.ColorDefault && escFG != pal.String
 	segStart := start
 	j := start + 1
-	for j < n {
+	for j < end {
 		c := text[j]
 		if c == '"' {
-			j++
 			break
 		}
-		if c == '\\' && j+1 < n {
+		if c == '\\' && j+1 < end {
 			if text[j+1] == '(' {
 				if j > segStart {
 					spans = appendSpan(spans, n, Span{Start: segStart, End: j, FG: pal.String})
 				}
 				spans = appendSpan(spans, n, Span{Start: j, End: j + 2, FG: pal.Accent})
 				exprStart := j + 2
-				k := scanSwiftInterpExprEnd(text, exprStart)
+				k := scanSwiftInterpExprEndDepth(text[:end], exprStart, 1)
 				if k > exprStart && depth+1 < maxInterpDepth {
 					mark := len(spans)
 					spans, _ = highlightJVMOrSwiftLineStateInto(spans, langSwift, text[exprStart:k], pal, StateNormal, depth+1)
 					shiftSpansFrom(spans, mark, exprStart)
 				}
-				if k < n && text[k] == ')' {
+				if k < end && text[k] == ')' {
 					spans = appendSpan(spans, n, Span{Start: k, End: k + 1, FG: pal.Accent})
 					j = k + 1
 					segStart = j
@@ -894,7 +1046,7 @@ func appendSwiftDoubleString(spans []Span, text string, start int, pal Palette, 
 				segStart = j
 				continue
 			}
-			escEnd := scanUnicodeBraceOrHexEscape(text, j)
+			escEnd := min(scanUnicodeBraceOrHexEscape(text, j), end)
 			if canHighlightEsc {
 				if j > segStart {
 					spans = appendSpan(spans, n, Span{Start: segStart, End: j, FG: pal.String})
@@ -907,13 +1059,10 @@ func appendSwiftDoubleString(spans []Span, text string, start int, pal Palette, 
 		}
 		j++
 	}
-	if j > n {
-		j = n
+	if end > segStart {
+		spans = appendSpan(spans, n, Span{Start: segStart, End: end, FG: pal.String})
 	}
-	if j > segStart {
-		spans = appendSpan(spans, n, Span{Start: segStart, End: j, FG: pal.String})
-	}
-	return spans, j
+	return spans, end
 }
 
 // isZigIntType matches arbitrary bit-width Zig signed/unsigned integer types (i0..i65535, u0..u65535).

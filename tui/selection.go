@@ -712,9 +712,10 @@ func (a *App) selectedText() string {
 						continue
 					}
 					n := lineNumForKind(ln)
-					if a.sel.side == selSideLeft {
+					switch a.sel.side {
+					case selSideLeft:
 						n = ln.OldNum
-					} else if a.sel.side == selSideRight {
+					case selSideRight:
 						n = ln.NewNum
 					}
 					if n >= a.sel.blockMinNum && n <= a.sel.blockMaxNum {

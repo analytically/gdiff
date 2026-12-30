@@ -144,9 +144,6 @@ func scanPyFStringExprEnd(text string, exprStart int) int {
 	b := 1
 	for k < n && b > 0 {
 		c := text[k]
-		if c == '#' {
-			return n
-		}
 		if c == '"' || c == '\'' {
 			q := c
 			k++
@@ -163,9 +160,10 @@ func scanPyFStringExprEnd(text string, exprStart int) int {
 			}
 			continue
 		}
-		if c == '{' {
+		switch c {
+		case '{':
 			b++
-		} else if c == '}' {
+		case '}':
 			b--
 			if b == 0 {
 				return k
@@ -176,14 +174,14 @@ func scanPyFStringExprEnd(text string, exprStart int) int {
 	return n
 }
 
-func scanPySingleLineStringEnd(text string, quoteIdx int, isFmt bool) int {
+func scanPySingleLineStringEnd(text string, quoteIdx int, isFmt bool) (int, bool) {
 	n := len(text)
 	q := text[quoteIdx]
 	j := quoteIdx + 1
 	for j < n {
 		c := text[j]
 		if c == q {
-			return j + 1
+			return j + 1, true
 		}
 		// In Python's tokenizer, \" escapes the quote in both normal "..." and raw r"...".
 		if c == '\\' && j+1 < n {
@@ -197,14 +195,14 @@ func scanPySingleLineStringEnd(text string, quoteIdx int, isFmt bool) int {
 			}
 			closeBrace := scanPyFStringExprEnd(text, j+1)
 			if closeBrace >= n {
-				return n
+				return n, false
 			}
 			j = closeBrace + 1
 			continue
 		}
 		j++
 	}
-	return n
+	return n, false
 }
 
 func nextPyLexState(text string, in LexState) LexState {
@@ -237,7 +235,7 @@ func nextPyLexState(text string, in LexState) LexState {
 				i = end
 				continue
 			}
-			i = scanPySingleLineStringEnd(text, i, isFmt)
+			i, _ = scanPySingleLineStringEnd(text, i, isFmt)
 			continue
 		}
 		if isFastIdentStart(ch) {
@@ -320,7 +318,7 @@ func highlightPyLineStateInto(spans []Span, text string, pal Palette, in LexStat
 			if i+2 < n && text[i+1] == q && text[i+2] == q {
 				end, closed := scanPyTripleQuote(text, i+3, q)
 				if isFmt {
-					spans = appendPyFStringRange(spans, text, strStart, i+3, end, pal, isRaw, canHighlightEsc, escFG, depth)
+					spans = appendPyFStringRange(spans, text, strStart, i+3, end, pal, isFmt, isRaw, canHighlightEsc, escFG, depth, closed, 3)
 				} else {
 					spans = appendSpan(spans, n, Span{Start: strStart, End: end, FG: pal.String})
 				}
@@ -331,9 +329,9 @@ func highlightPyLineStateInto(spans []Span, text string, pal Palette, in LexStat
 				i = end
 				continue
 			}
-			strEnd := scanPySingleLineStringEnd(text, i, isFmt)
+			strEnd, closed := scanPySingleLineStringEnd(text, i, isFmt)
 			if isFmt || (!isRaw && canHighlightEsc) {
-				spans = appendPyFStringRange(spans, text, strStart, i+1, strEnd, pal, isRaw, canHighlightEsc, escFG, depth)
+				spans = appendPyFStringRange(spans, text, strStart, i+1, strEnd, pal, isFmt, isRaw, canHighlightEsc, escFG, depth, closed, 1)
 			} else {
 				spans = appendSpan(spans, n, Span{Start: strStart, End: strEnd, FG: pal.String})
 			}
@@ -344,10 +342,17 @@ func highlightPyLineStateInto(spans []Span, text string, pal Palette, in LexStat
 		if (ch >= '0' && ch <= '9' && (i == 0 || !isFastIdentPart(text[i-1]))) ||
 			(ch == '.' && i+1 < n && text[i+1] >= '0' && text[i+1] <= '9' && (i == 0 || (!isFastIdentPart(text[i-1]) && text[i-1] != '.'))) {
 			isHex := ch == '0' && i+1 < n && (text[i+1] == 'x' || text[i+1] == 'X')
+			seenDot := ch == '.'
 			j := i + 1
 			for j < n {
 				c := text[j]
-				if isFastIdentPart(c) || c == '.' {
+				if isFastIdentPart(c) {
+					j++
+					continue
+				}
+				if c == '.' && !seenDot && !isHex &&
+					(j+1 >= n || (!isFastIdentStart(text[j+1]) && text[j+1] != '.')) {
+					seenDot = true
 					j++
 					continue
 				}
@@ -411,7 +416,7 @@ func highlightPyLineStateInto(spans []Span, text string, pal Palette, in LexStat
 				for k < n && (text[k] == ' ' || text[k] == '\t') {
 					k++
 				}
-				if k < n && text[k] != ':' && !(text[k] == '=' && (k+1 >= n || text[k+1] != '=')) {
+				if k < n && text[k] != ':' && (text[k] != '=' || (k+1 < n && text[k+1] == '=')) {
 					// Allow `case (x, y):` and whitespace-separated `match (x, y):`, while keeping `match(x)` / `type(x)` as calls.
 					if text[k] != '(' || word == "case" || (word == "match" && k > j) {
 						spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Keyword})
@@ -469,24 +474,13 @@ func highlightPyLineStateInto(spans []Span, text string, pal Palette, in LexStat
 	return spans, out
 }
 
-func appendPyFStringRange(spans []Span, text string, strStart, bodyStart, strEnd int, pal Palette, isRaw, canHighlightEsc bool, escFG tcell.Color, depth int) []Span {
+func appendPyFStringRange(spans []Span, text string, strStart, bodyStart, strEnd int, pal Palette, isFmt, isRaw, canHighlightEsc bool, escFG tcell.Color, depth int, closed bool, quoteLen int) []Span {
 	n := len(text)
-	isFmt := false
-	// Check prefix before bodyStart for f/F.
-	for p := strStart - 1; p >= 0 && p >= strStart-2 && isFastIdentStart(text[p]); p-- {
-		if text[p] == 'f' || text[p] == 'F' {
-			isFmt = true
-		}
-	}
 	segStart := strStart
 	j := bodyStart
 	limit := strEnd
-	if limit > bodyStart && (text[limit-1] == '"' || text[limit-1] == '\'') {
-		if limit-bodyStart >= 3 && text[limit-2] == text[limit-1] && text[limit-3] == text[limit-1] && bodyStart >= strStart+3 {
-			limit -= 3
-		} else {
-			limit--
-		}
+	if closed && limit-bodyStart >= quoteLen {
+		limit -= quoteLen
 	}
 	for j < limit {
 		c := text[j]

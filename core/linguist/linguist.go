@@ -272,10 +272,7 @@ func IsBinaryContent(relPath string, content []byte) bool {
 		return true
 	}
 	trimmed := bytes.TrimPrefix(sample, []byte("\xef\xbb\xbf"))
-	if bytes.HasPrefix(trimmed, []byte("%PDF-")) {
-		return true
-	}
-	return false
+	return bytes.HasPrefix(trimmed, []byte("%PDF-"))
 }
 
 // ClassifyEntry populates Binary, Generated, Vendored, and LanguageOverride on e using

@@ -452,13 +452,9 @@ func markdownTableColWidths(texts []string, idx int) ([]int, int, int) {
 
 var palZero highlight.Palette
 
-// computeMarkdownTableWordDiff computes per-cell inline word-diff byte spans against
+// computeMarkdownTableWordDiffWithWidths computes per-cell inline word-diff byte spans against
 // the rendered Markdown table rows so cross-row column padding never masks or pollutes
 // word-level highlights inside table cells.
-func computeMarkdownTableWordDiff(hunkLines []changeset.DiffLine, oldIdx, newIdx int, oldRaw, newRaw string, pal highlight.Palette) (oldSpans, newSpans []changeset.Span) {
-	return computeMarkdownTableWordDiffWithWidths(hunkLines, nil, oldIdx, newIdx, oldRaw, newRaw, pal)
-}
-
 func computeMarkdownTableWordDiffWithWidths(hunkLines []changeset.DiffLine, lineWidths [][]int, oldIdx, newIdx int, oldRaw, newRaw string, pal highlight.Palette) (oldSpans, newSpans []changeset.Span) {
 	oldTrim := strings.TrimLeft(oldRaw, " \t")
 	newTrim := strings.TrimLeft(newRaw, " \t")
@@ -1295,10 +1291,6 @@ func renderMarkdownStreamWithWidths(texts []string, tableWidths [][]int, pal hig
 		i = j
 	}
 	return res
-}
-
-func buildRenderedMDHunk(hk changeset.Hunk, pal highlight.Palette, hl *highlight.Highlighter) *renderedMDHunk {
-	return buildRenderedMDHunkWithWidths(hk, tableWidthsForLines(hk.Lines), pal, hl)
 }
 
 func buildRenderedMDHunkWithWidths(hk changeset.Hunk, lineWidths [][]int, pal highlight.Palette, hl *highlight.Highlighter) *renderedMDHunk {

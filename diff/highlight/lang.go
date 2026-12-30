@@ -1,8 +1,13 @@
 package highlight
 
-import "strings"
+import (
+	"strings"
+	"sync"
 
-// langID identifies one of the 28 native zero-regex highlighters (or langNone for Chroma fallback).
+	"github.com/alecthomas/chroma/v3/lexers"
+)
+
+// langID identifies one of the 29 native zero-regex highlighters (or langNone for Chroma fallback).
 type langID uint8
 
 const (
@@ -27,6 +32,7 @@ const (
 	langJava
 	langSwift
 	langKotlin
+	langScala
 	langRuby
 	langHTML
 	langCSS
@@ -47,14 +53,6 @@ const (
 	exTokFunc     uint8 = 4
 	exFlagRegex   uint8 = 1 << 4
 )
-
-func isMarkdownExt(ext string) bool {
-	switch ext {
-	case ".md", ".mdx", ".markdown", ".mdown", ".mkd", ".mkdn", ".qmd", ".rmd":
-		return true
-	}
-	return false
-}
 
 func detectLang(ext string) langID {
 	switch ext {
@@ -110,6 +108,8 @@ func detectLang(ext string) langID {
 		return langSwift
 	case ".kt", ".kts":
 		return langKotlin
+	case ".scala", ".sc", ".sbt", ".mill":
+		return langScala
 	case ".rb", ".ru", ".rake", ".gemspec", ".podspec", ".irbrc", ".pryrc":
 		return langRuby
 	case ".html", ".htm", ".xml", ".svg", ".xhtml", ".vue", ".svelte",
@@ -143,7 +143,7 @@ func detectLangByFilename(base string) langID {
 		return langGoMod
 	case "Cargo.lock", "Cargo.toml.orig", "Gopkg.lock", "poetry.lock", "uv.lock", "pdm.lock", "pylock.toml", "Pipfile", "rust-toolchain":
 		return langTOML
-	case "flake.lock", "composer.lock", "Pipfile.lock", "Package.resolved", "mcmod.info":
+	case "flake.lock", "composer.lock", "Pipfile.lock", "Package.resolved", "mcmod.info", "MODULE.bazel.lock":
 		return langJSON
 	case "yarn.lock", "Chart.lock", "pubspec.lock", "Podfile.lock":
 		return langYAML
@@ -151,7 +151,7 @@ func detectLangByFilename(base string) langID {
 		"Guardfile", "Thorfile", "Berksfile", "Dangerfile", "Capfile", "Puppetfile",
 		"Appfile", "Deliverfile", "Matchfile", "Scanfile", "Snapfile", "Gymfile":
 		return langRuby
-	case "BUILD", "BUILD.bazel", "WORKSPACE", "WORKSPACE.bazel", "MODULE.bazel", "MODULE.bazel.lock",
+	case "BUILD", "BUILD.bazel", "WORKSPACE", "WORKSPACE.bazel", "MODULE.bazel",
 		"BUCK", "Tiltfile", "SConstruct", "SConscript", "Snakefile", "wscript":
 		return langPython
 	case "PKGBUILD", "APKBUILD":
@@ -179,17 +179,53 @@ func detectLangPath(filePath, ext string) langID {
 	if l := detectLang(ext); l != langNone {
 		return l
 	}
-	// Never classify Elixir or other code files (e.g. dockerfile.ex) as Dockerfiles.
-	if ext == ".ex" || ext == ".exs" {
-		return langNone
-	}
 	if asciiHasPrefixFold(base, "Dockerfile.") || asciiHasPrefixFold(base, "Containerfile.") {
-		return langDockerfile
+		// Never classify Chroma-backed code files (e.g. dockerfile.lua, dockerfile.gleam) as Dockerfiles.
+		if !isChromaCodeExt(ext) {
+			return langDockerfile
+		}
+		return langNone
 	}
 	if strings.HasPrefix(base, ".env.") {
 		return langShell
 	}
 	return langNone
+}
+
+var (
+	chromaCodeExtOnce sync.Once
+	chromaCodeExts    map[string]bool
+)
+
+// isChromaCodeExt reports whether ext is a registered Chroma v3 code extension
+// (excluding Docker itself and common Dockerfile variant suffixes like .build, .slim, .service, .tmpl).
+func isChromaCodeExt(ext string) bool {
+	if ext == "" {
+		return false
+	}
+	chromaCodeExtOnce.Do(func() {
+		m := make(map[string]bool, 512)
+		for _, l := range lexers.All() {
+			cfg := l.Config()
+			if cfg == nil {
+				continue
+			}
+			switch cfg.Name {
+			case "Docker", "INI", "SYSTEMD", "plaintext", "Cheetah", "Slim":
+				continue
+			}
+			for _, fn := range cfg.Filenames {
+				if strings.HasPrefix(fn, "*.") && !strings.ContainsAny(fn[2:], "*?[") {
+					m[strings.ToLower(fn[1:])] = true
+				}
+			}
+		}
+		for _, variant := range []string{".core", ".load", ".batch", ".d", ".io", ".os", ".pr", ".run", ".tst"} {
+			delete(m, variant)
+		}
+		chromaCodeExts = m
+	})
+	return chromaCodeExts[ext]
 }
 
 var nativeLangCacheKeys = [...]string{
@@ -214,6 +250,7 @@ var nativeLangCacheKeys = [...]string{
 	langJava:          ":java",
 	langSwift:         ":swift",
 	langKotlin:        ":kotlin",
+	langScala:         ":scala",
 	langRuby:          ":ruby",
 	langHTML:          ":html",
 	langCSS:           ":css",
@@ -282,6 +319,8 @@ func ResolveFenceLangFile(fenceLang string) string {
 		return "fence.java"
 	case "kt", "kts", "kotlin":
 		return "fence.kt"
+	case "scala", "scala2", "scala3", "sbt", "dotty":
+		return "fence.scala"
 	case "swift":
 		return "fence.swift"
 	case "zig", "zon":
@@ -347,7 +386,7 @@ func ResolveFenceLangFile(fenceLang string) string {
 	case "cs", "csharp", "c#":
 		return "fence.cs"
 	case "fs", "fsharp", "f#":
-		return "fence.fs"
+		return "chroma:FSharp"
 	case "makefile", "make", "mk", "bsdmake", "mf":
 		return "Makefile"
 	case "cmake":
@@ -397,6 +436,8 @@ func nextLangLexState(lang langID, text string, in LexState) LexState {
 		return nextSQLLexState(text, in)
 	case langJava, langSwift, langKotlin, langZig:
 		return nextJVMOrSwiftLexState(lang, text, in)
+	case langScala:
+		return nextScalaLexState(text, in)
 	case langHCL:
 		return nextHCLLexState(text, in)
 	case langCSS:
@@ -468,6 +509,8 @@ func highlightLangLineState(lang langID, text string, pal Palette, in LexState) 
 		return highlightSQLLineState(text, pal, in)
 	case langJava, langSwift, langKotlin, langZig:
 		return highlightJVMOrSwiftLineState(lang, text, pal, in)
+	case langScala:
+		return highlightScalaLineState(text, pal, in)
 	case langRuby:
 		return highlightRubyLine(text, pal), StateNormal
 	case langHTML:

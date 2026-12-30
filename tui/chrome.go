@@ -1115,24 +1115,6 @@ func (a *App) drawMenuDropdown(w, h int) {
 	}
 }
 
-func scrollbarMetrics(h, total, scrollY int) (thumbPos, thumbH, maxScroll int) {
-	if h <= 2 || total <= h {
-		return 0, h, 0
-	}
-	thumbH = (h * h) / total
-	if thumbH < 2 {
-		thumbH = 2
-	}
-	if thumbH > h {
-		thumbH = h
-	}
-	maxScroll = total - h
-	if maxScroll < 0 {
-		maxScroll = 0
-	}
-	return scrollbarMetricsWithMax(h, total, scrollY, maxScroll)
-}
-
 func scrollbarMetricsWithMax(h, total, scrollY, maxScroll int) (thumbPos, thumbH, outMax int) {
 	if h <= 0 || total <= h {
 		return 0, h, 0

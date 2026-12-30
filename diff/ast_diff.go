@@ -823,13 +823,9 @@ func extractNumberedGoLines(rawLines []string, startLine int, ignoreComments boo
 	return out
 }
 
-// buildSourceDeclHunks aligns the real old/new source lines of a declaration
+// buildSourceDeclHunksOpts aligns the real old/new source lines of a declaration
 // (preserving real tabs, comments, and 1-based file line numbers) and splits
 // disjoint change clusters into compact hunks with 2 context lines around each change.
-func buildSourceDeclHunks(oldLines, newLines []string, oldStart, newStart int, suffix string) []changeset.Hunk {
-	return buildSourceDeclHunksOpts(oldLines, newLines, oldStart, newStart, suffix, false)
-}
-
 func buildSourceDeclHunksOpts(oldLines, newLines []string, oldStart, newStart int, suffix string, ignoreComments bool) []changeset.Hunk {
 	oldNum := extractNumberedGoLines(oldLines, oldStart, ignoreComments)
 	newNum := extractNumberedGoLines(newLines, newStart, ignoreComments)

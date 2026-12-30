@@ -623,3 +623,101 @@ func TestReviewFailedCLIHandOff(t *testing.T) {
 		t.Errorf("failed handoff changed review state: %s", a.statusMsg)
 	}
 }
+
+func TestEOFMarkerStylingMarkdownAndCopy(t *testing.T) {
+	// 1. Code line with NoNewline keeps copy metadata clean and styles marker muted italic (not syntax Type).
+	goPatch := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-x := 1\n+return 42\n\\ No newline at end of file\n"
+	for _, mode := range []changeset.DiffMode{changeset.ModeUnified, changeset.ModeSplit} {
+		opts := changeset.Options{Source: changeset.SourcePatch, Mode: mode, RawPatch: []byte(goPatch)}
+		a := New(opts)
+		sim := newTestSimScreen(t, 128, 24)
+		a.screen = sim
+		a.width, a.height = 128, 24
+		entries, err := git.LoadIndex(t.Context(), opts)
+		if err != nil || len(entries) != 1 {
+			t.Fatal(err, entries)
+		}
+		a.applyEntries(entries)
+		a.onPatchLoaded(0, git.LoadFileDiff(t.Context(), opts, entries[0]))
+		a.render()
+		screenText := readSimScreen(sim, 128, 24)
+		if !strings.Contains(screenText, "[No newline at end of file]") {
+			t.Fatalf("mode %v: missing EOF marker on screen", mode)
+		}
+		for _, cr := range a.codeRows {
+			if strings.Contains(cr.text, "No newline at end of file") {
+				t.Fatalf("mode %v: copy metadata polluted with EOF marker: %q", mode, cr.text)
+			}
+		}
+		// Locate 'N' in "[No newline" on screen and assert muted italic style.
+		foundMarkerCell := false
+		for y := 0; y < 24; y++ {
+			var row strings.Builder
+			for x := 0; x < 128; x++ {
+				r, _, _, _ := sim.GetContent(x, y)
+				if r == 0 {
+					r = ' '
+				}
+				row.WriteRune(r)
+			}
+			if col := strings.Index(row.String(), "[No newline"); col >= 0 {
+				_, _, st, _ := sim.GetContent(col+1, y)
+				fg, _, attr := st.Decompose()
+				if fg != a.theme.Muted || attr&tcell.AttrItalic == 0 {
+					t.Fatalf("mode %v: expected EOF marker muted italic (fg=%v), got fg=%v italic=%v", mode, a.theme.Muted, fg, attr&tcell.AttrItalic != 0)
+				}
+				foundMarkerCell = true
+				break
+			}
+		}
+		if !foundMarkerCell {
+			t.Fatalf("mode %v: could not locate EOF marker cell", mode)
+		}
+	}
+
+	// 2. Rendered Markdown line with NoNewline still displays EOF marker.
+	mdPatch := "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-old\n+# Title\n\\ No newline at end of file\n"
+	mdOpts := changeset.Options{Source: changeset.SourcePatch, Mode: changeset.ModeUnified, RenderMarkdown: true, RawPatch: []byte(mdPatch)}
+	a := New(mdOpts)
+	sim := newTestSimScreen(t, 128, 24)
+	a.screen = sim
+	a.width, a.height = 128, 24
+	entries, err := git.LoadIndex(t.Context(), mdOpts)
+	if err != nil || len(entries) != 1 {
+		t.Fatal(err, entries)
+	}
+	a.applyEntries(entries)
+	a.onPatchLoaded(0, git.LoadFileDiff(t.Context(), mdOpts, entries[0]))
+	a.render()
+	if !strings.Contains(readSimScreen(sim, 128, 24), "No newline at end of file") {
+		t.Fatalf("rendered Markdown dropped EOF marker:\n%s", readSimScreen(sim, 128, 24))
+	}
+}
+
+func TestOpenWrapToggleResetsHorizontalScroll(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "wide.txt")
+	if err := os.WriteFile(path, []byte("LEADMARK"+strings.Repeat("x", 120)+"ENDMARK\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sim := newTestSimScreen(t, 80, 20)
+	// Scroll right twice in unwrapped mode, then toggle wrap on with 'w', then quit.
+	for _, ev := range []*tcell.EventKey{
+		tcell.NewEventKey(tcell.KeyRight, 0, 0),
+		tcell.NewEventKey(tcell.KeyRight, 0, 0),
+		tcell.NewEventKey(tcell.KeyRight, 0, 0),
+		tcell.NewEventKey(tcell.KeyRune, 'w', 0),
+		tcell.NewEventKey(tcell.KeyRune, 'q', 0),
+	} {
+		if err := sim.PostEvent(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := runOpenWithScreen(t.Context(), dir, path, changeset.Options{Wrap: false}, sim); err != nil {
+		t.Fatal(err)
+	}
+	out := readSimScreen(sim, 80, 20)
+	if !strings.Contains(out, "LEADMARK") {
+		t.Fatalf("toggling wrap in open mode clipped start of line with stale scrollX:\n%s", out)
+	}
+}

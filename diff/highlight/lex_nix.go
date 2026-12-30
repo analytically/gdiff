@@ -57,14 +57,22 @@ func scanNixInterpExprEnd(text string, exprStart, limit, depth int) int {
 			k = scanNixDoubleStringEnd(text, k, limit, depth+1)
 			continue
 		}
+		if isFastIdentStart(c) {
+			k++
+			for k < limit && (isFastIdentPart(text[k]) || text[k] == '-' || text[k] == '\'') {
+				k++
+			}
+			continue
+		}
 		if c == '\'' && k+1 < limit && text[k+1] == '\'' {
 			endMulti, _ := scanNixMultilineEndDepth(text[:limit], k+2, depth+1)
 			k = endMulti
 			continue
 		}
-		if c == '{' {
+		switch c {
+		case '{':
 			b++
-		} else if c == '}' {
+		case '}':
 			b--
 			if b == 0 {
 				return k
@@ -130,13 +138,14 @@ func scanNixMultilineEndDepth(text string, start, depth int) (end int, closed bo
 func nextNixLexState(text string, in LexState) LexState {
 	n := len(text)
 	i := 0
-	if in == stateBlockComment {
+	switch in {
+	case stateBlockComment:
 		idx := strings.Index(text, "*/")
 		if idx < 0 {
 			return stateBlockComment
 		}
 		i = idx + 2
-	} else if in == stateNixMultilineString {
+	case stateNixMultilineString:
 		end, closed := scanNixMultilineEnd(text, 0)
 		if !closed {
 			return stateNixMultilineString
@@ -208,7 +217,8 @@ func highlightNixLineStateInto(spans []Span, text string, pal Palette, in LexSta
 	n := len(text)
 	i := 0
 	out := StateNormal
-	if in == stateBlockComment {
+	switch in {
+	case stateBlockComment:
 		var open bool
 		var cSpans []Span
 		cSpans, i, open = consumeBlockCommentPrefix(text, pal)
@@ -218,9 +228,9 @@ func highlightNixLineStateInto(spans []Span, text string, pal Palette, in LexSta
 		if open {
 			return spans, stateBlockComment
 		}
-	} else if in == stateNixMultilineString {
+	case stateNixMultilineString:
 		end, closed := scanNixMultilineEnd(text, 0)
-		spans = appendNixInterpolatedSegment(spans, text, 0, end, pal, true, depth)
+		spans = appendNixInterpolatedSegment(spans, text, 0, end, pal, true, false, depth)
 		if !closed {
 			return spans, stateNixMultilineString
 		}
@@ -254,7 +264,7 @@ func highlightNixLineStateInto(spans []Span, text string, pal Palette, in LexSta
 		}
 		if ch == '\'' && i+1 < n && text[i+1] == '\'' {
 			end, closed := scanNixMultilineEnd(text, i+2)
-			spans = appendNixInterpolatedSegment(spans, text, i, end, pal, true, depth)
+			spans = appendNixInterpolatedSegment(spans, text, i, end, pal, true, true, depth)
 			if !closed {
 				out = stateNixMultilineString
 				break
@@ -264,7 +274,7 @@ func highlightNixLineStateInto(spans []Span, text string, pal Palette, in LexSta
 		}
 		if ch == '"' {
 			j := scanNixDoubleStringEnd(text, i, n, depth)
-			spans = appendNixInterpolatedSegment(spans, text, i, j, pal, false, depth)
+			spans = appendNixInterpolatedSegment(spans, text, i, j, pal, false, true, depth)
 			i = j
 			continue
 		}
@@ -307,9 +317,10 @@ func highlightNixLineStateInto(spans []Span, text string, pal Palette, in LexSta
 			}
 			if isNixKw {
 				fg := pal.Keyword
-				if word == "true" || word == "false" || word == "null" {
+				switch word {
+				case "true", "false", "null":
 					fg = pal.Number
-				} else if word == "builtins" {
+				case "builtins":
 					fg = pal.Type
 				}
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: fg})
@@ -362,7 +373,7 @@ func scanNixSearchOrRelPath(text string, i int) int {
 	return i
 }
 
-func appendNixInterpolatedSegment(spans []Span, text string, start, end int, pal Palette, multiline bool, depth int) []Span {
+func appendNixInterpolatedSegment(spans []Span, text string, start, end int, pal Palette, multiline, hasOpener bool, depth int) []Span {
 	n := len(text)
 	escFG := pal.Warning
 	if escFG == tcell.ColorDefault || escFG == pal.String {
@@ -371,10 +382,12 @@ func appendNixInterpolatedSegment(spans []Span, text string, start, end int, pal
 	canHighlightEsc := escFG != tcell.ColorDefault && escFG != pal.String
 	segStart := start
 	j := start
-	if !multiline && j < end && text[j] == '"' {
-		j++
-	} else if multiline && j+1 < end && text[j] == '\'' && text[j+1] == '\'' {
-		j += 2
+	if hasOpener {
+		if !multiline && j < end && text[j] == '"' {
+			j++
+		} else if multiline && j+1 < end && text[j] == '\'' && text[j+1] == '\'' {
+			j += 2
+		}
 	}
 	for j < end {
 		if !multiline && text[j] == '\\' && j+1 < end {

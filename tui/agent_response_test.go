@@ -234,7 +234,7 @@ func TestInlineAgentExplanationInsertsBetweenSourceLines(t *testing.T) {
 		t.Fatalf("missing expected rows (explained=%d top=%d body=%d close=%d after=%d):\n%s",
 			explainedY, cardTopY, cardBodyY, cardCloseY, afterY, frame)
 	}
-	if !(explainedY < cardTopY && cardTopY < cardBodyY && cardBodyY < cardCloseY && cardCloseY < afterY) {
+	if explainedY >= cardTopY || cardTopY >= cardBodyY || cardBodyY >= cardCloseY || cardCloseY >= afterY {
 		t.Fatalf("expected strict vertical inline order explained < top < body < close < after, got %d < %d < %d < %d < %d\n%s",
 			explainedY, cardTopY, cardBodyY, cardCloseY, afterY, frame)
 	}
@@ -346,7 +346,7 @@ func TestInlineAgentFileHeaderAnchorAndCollapse(t *testing.T) {
 			hunkY = i
 		}
 	}
-	if !(hdrY >= 0 && hdrY < bodyY && bodyY < hunkY) {
+	if hdrY < 0 || hdrY >= bodyY || bodyY >= hunkY {
 		t.Fatalf("expected file-header inline card between header (%d) and hunk (%d), got body=%d:\n%s", hdrY, hunkY, bodyY, frame)
 	}
 
@@ -635,7 +635,7 @@ func TestInlineCardReviewBugFixes(t *testing.T) {
 		return idx
 	}
 	pL2, pEarly, pL3, pL4, pLater, pL5 := posOf("line2"), posOf("Early body."), posOf("line3"), posOf("line4"), posOf("Later body."), posOf("line5")
-	if !(pL2 < pEarly && pEarly < pL3 && pL3 < pL4 && pL4 < pLater && pLater < pL5) {
+	if pL2 >= pEarly || pEarly >= pL3 || pL3 >= pL4 || pL4 >= pLater || pLater >= pL5 {
 		t.Fatalf("out-of-order cards misaligned diff stream: %d %d %d %d %d %d\n%s", pL2, pEarly, pL3, pL4, pLater, pL5, frame)
 	}
 

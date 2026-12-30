@@ -234,6 +234,19 @@ func scanShellDollarExpansionDepth(text string, i, depth int) int {
 				j += 2
 				continue
 			}
+			if b == '$' && j+1 < n && text[j+1] == '\'' {
+				j += 2
+				for j < n && text[j] != '\'' {
+					if text[j] == '\\' && j+1 < n {
+						j++
+					}
+					j++
+				}
+				if j < n {
+					j++
+				}
+				continue
+			}
 			if b == '$' && j+1 < n && (text[j+1] == '{' || text[j+1] == '(') {
 				if endExp := scanShellDollarExpansionDepth(text, j, depth+1); endExp > j {
 					j = endExp
@@ -270,9 +283,10 @@ func scanShellDollarExpansionDepth(text string, i, depth int) int {
 				}
 				continue
 			}
-			if b == openCh {
+			switch b {
+			case openCh:
 				d++
-			} else if b == closeCh {
+			case closeCh:
 				d--
 			}
 			j++
@@ -439,6 +453,8 @@ func inferHeredocEmbedFile(openerLine, delim string, opIdx int) string {
 		return "heredoc.swift"
 	case "KT", "KOTLIN":
 		return "heredoc.kt"
+	case "SCALA", "SBT":
+		return "heredoc.scala"
 	case "TF", "HCL", "TERRAFORM":
 		return "heredoc.tf"
 	case "PROTO", "PROTOBUF":
@@ -527,7 +543,7 @@ func inferHeredocEmbedFile(openerLine, delim string, opIdx int) string {
 		case ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".cu", ".cuh",
 			".go", ".py", ".js", ".ts", ".rs", ".sh", ".bash",
 			".json", ".yaml", ".yml", ".toml", ".sql", ".html", ".xml", ".css", ".md",
-			".rb", ".java", ".swift", ".kt", ".tf", ".hcl", ".proto", ".zig", ".blood", ".nix":
+			".rb", ".java", ".swift", ".kt", ".scala", ".sc", ".sbt", ".mill", ".tf", ".hcl", ".proto", ".zig", ".blood", ".nix":
 			return "heredoc" + ext
 		}
 	}
@@ -623,6 +639,12 @@ func parseShellHeredocOpener(line string) (shellHeredocSpec, bool) {
 			inAnsiSingle = true
 			i++
 			continue
+		}
+		if ch == '$' && i+1 < n && line[i+1] == '{' {
+			if endExp := scanShellDollarExpansion(line, i); endExp > i {
+				i = endExp - 1
+				continue
+			}
 		}
 		if ch == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t' || line[i-1] == ';' || line[i-1] == '|' || line[i-1] == '&' || line[i-1] == '(') {
 			return shellHeredocSpec{}, false

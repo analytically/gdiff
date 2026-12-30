@@ -150,13 +150,14 @@ func nextGoLexState(text string, in LexState) LexState {
 		return in
 	}
 	i := 0
-	if in == stateBlockComment {
+	switch in {
+	case stateBlockComment:
 		idx := strings.Index(text, "*/")
 		if idx < 0 {
 			return stateBlockComment
 		}
 		i = idx + 2
-	} else if in == stateRawString {
+	case stateRawString:
 		idx := strings.IndexByte(text, '`')
 		if idx < 0 {
 			return stateRawString
@@ -215,13 +216,6 @@ func nextGoLexState(text string, in LexState) LexState {
 	return StateNormal
 }
 
-// highlightGoLine produces semantic Go syntax spans (functions, methods, builtins,
-// primitive types, constants, struct tags, string escapes/verbs, and italic comments).
-func highlightGoLine(text string, pal Palette) []Span {
-	spans, _ := highlightGoLineState(text, pal, StateNormal)
-	return spans
-}
-
 func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexState) {
 	if len(text) == 0 {
 		return nil, in
@@ -230,7 +224,8 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 	n := len(text)
 	i := 0
 	out := StateNormal
-	if in == stateBlockComment {
+	switch in {
+	case stateBlockComment:
 		j := 0
 		for j+1 < n && (text[j] != '*' || text[j+1] != '/') {
 			j++
@@ -241,7 +236,7 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 		end := j + 2
 		spans = appendSpan(spans, n, Span{Start: 0, End: end, FG: pal.Comment, Italic: pal.commentItalic()})
 		i = end
-	} else if in == stateRawString {
+	case stateRawString:
 		j := 0
 		for j < n && text[j] != '`' {
 			j++
@@ -313,13 +308,76 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 
 	var delimStack [32]byte
 	var delimPos [32]int
+	var parenNamedPos [32]int
+	for k := range parenNamedPos {
+		parenNamedPos[k] = -1
+	}
+	var parenNamedVal [32]bool
 	delimDepth := 0
 	braceDepth := 0
-	lastParenOpen := -1
-	lastParenHasNamed := false
+	stmtStart := ws
+	codeEnd := -1
+	mutChainEnd := -1
+	mutChainRes := false
+	genericChecks := 0
+	var goBracketMap map[int]int
+	goBracketMapBuilt := false
 	expectTypeExpr := false
 	expectTypeAfterParen := false
 	var nextBracketTag byte
+
+	checkGenericBracket := func(brStart int, wantNext byte) bool {
+		if goBracketMapBuilt {
+			closeIdx, ok := goBracketMap[brStart]
+			if !ok || closeIdx+1 >= n || text[closeIdx+1] != wantNext {
+				return false
+			}
+			return isGoGenericBracketInner(text, brStart, closeIdx)
+		}
+		genericChecks++
+		if genericChecks >= 4 {
+			goBracketMap = precomputeGoBracketMap(text, brStart)
+			goBracketMapBuilt = true
+			closeIdx, ok := goBracketMap[brStart]
+			if !ok || closeIdx+1 >= n || text[closeIdx+1] != wantNext {
+				return false
+			}
+			return isGoGenericBracketInner(text, brStart, closeIdx)
+		}
+		end, ok := isGoGenericBracketArgs(text, brStart)
+		return ok && end < n && text[end] == wantNext
+	}
+	checkCompositeLit := func(i, j int) bool {
+		if j < n && text[j] == '{' {
+			if strings.HasPrefix(trimmed, "if ") || strings.HasPrefix(trimmed, "if\t") ||
+				strings.HasPrefix(trimmed, "for ") || strings.HasPrefix(trimmed, "for\t") ||
+				strings.HasPrefix(trimmed, "switch ") || strings.HasPrefix(trimmed, "switch\t") {
+				prev := byte(0)
+				if i > 0 {
+					prev = text[i-1]
+				}
+				if codeEnd < 0 {
+					codeEnd = len(stripTrailingGoComment(text))
+				}
+				if prev != '&' && prev != '.' && prev != '(' && j+1 >= codeEnd {
+					return false
+				}
+			}
+			return true
+		}
+		return j < n && text[j] == '[' && checkGenericBracket(j, '{')
+	}
+	checkMutable := func(i, j int) bool {
+		if j <= mutChainEnd {
+			return mutChainRes
+		}
+		res, endPos := isGoMutableIdentContextSpan(text, i, j)
+		if endPos > j {
+			mutChainEnd = endPos
+			mutChainRes = res
+		}
+		return res
+	}
 
 	// Scan line while respecting strings and comments.
 	for i < n {
@@ -455,15 +513,15 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 
 			if isSelector {
 				switch {
-				case isCall || (hasBracketAfter && !expectTypeExpr && !inDeclTypeZone && !inSig && topDelim != 'T' && topDelim != 'M' && isGoGenericCall(text, j)):
+				case isCall || (hasBracketAfter && !expectTypeExpr && !inDeclTypeZone && !inSig && topDelim != 'T' && topDelim != 'M' && checkGenericBracket(j, '(')):
 					spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Func})
 					if hasBracketAfter {
 						nextBracketTag = 'T'
 					}
 					expectTypeExpr = false
 				case !hasDotAfter && (expectTypeExpr || topDelim == 'T' || topDelim == 'M' || inDeclTypeZone || inSig ||
-					isGoCompositeLitType(text, trimmed, i, j) || isGoFollowedByStructTag(text, j) ||
-					(word[0] >= 'A' && word[0] <= 'Z' && (isTypeQualifiedSelector(text, i) || isGoParenPtrTypeConv(text, i, j) || isGoCasePtrType(text, i, word)))):
+					checkCompositeLit(i, j) || isGoFollowedByStructTag(text, j) ||
+					(word[0] >= 'A' && word[0] <= 'Z' && (isTypeQualifiedSelector(text, i) || isGoParenPtrTypeConv(text, i, j) || isGoCasePtrTypeAt(text, stmtStart, i, word)))):
 					spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Type})
 					if hasBracketAfter {
 						nextBracketTag = 'T'
@@ -517,7 +575,7 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 			case tokKind == goTokType:
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Type})
 				expectTypeExpr = false
-			case tokKind == goTokBuiltin && isCall && !(isInterfaceMethodSig && i == ws):
+			case tokKind == goTokBuiltin && isCall && (!isInterfaceMethodSig || i != ws):
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Warning})
 				expectTypeExpr = false
 				if word == "new" {
@@ -530,25 +588,25 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Func})
 				nextBracketTag = 'T'
 				expectTypeExpr = false
-			case hasBracketAfter && !expectTypeExpr && !inDeclTypeZone && !inSig && topDelim != 'T' && topDelim != 'M' && isGoGenericCall(text, j):
+			case hasBracketAfter && !expectTypeExpr && !inDeclTypeZone && !inSig && topDelim != 'T' && topDelim != 'M' && checkGenericBracket(j, '('):
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Func})
 				nextBracketTag = 'T'
 				expectTypeExpr = false
 			case hasDotAfter:
 				// Package or receiver qualifier before '.' stays default FG; keep expectTypeExpr alive for []pkg.Type / chan pkg.Type.
-			case !expectTypeExpr && !inDeclTypeZone && !inSig && isGoCompositeLitFieldKey(text, i, j, ws, topDelim):
+			case !expectTypeExpr && !inDeclTypeZone && !inSig && isGoCompositeLitFieldKeyAt(text, stmtStart, i, j, ws, topDelim):
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
 			case expectTypeExpr || topDelim == 'T' || topDelim == 'M' || inDeclTypeZone ||
-				(inSig && topDelim != 'A' && isGoSigIdentTypeFast(text, funcSigStart, funcSigEnd, i, j, delimDepth, topDelim, &delimPos, &lastParenOpen, &lastParenHasNamed)) ||
-				isGoCompositeLitType(text, trimmed, i, j) || isGoFollowedByStructTag(text, j) ||
-				(word[0] >= 'A' && word[0] <= 'Z' && (isGoParenPtrTypeConv(text, i, j) || isGoCasePtrType(text, i, word))):
+				(inSig && topDelim != 'A' && isGoSigIdentTypeFast(text, funcSigStart, funcSigEnd, i, j, delimDepth, topDelim, &delimPos, &parenNamedPos, &parenNamedVal)) ||
+				checkCompositeLit(i, j) || isGoFollowedByStructTag(text, j) ||
+				(word[0] >= 'A' && word[0] <= 'Z' && (isGoParenPtrTypeConv(text, i, j) || isGoCasePtrTypeAt(text, stmtStart, i, word))):
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Type})
 				if hasBracketAfter {
 					nextBracketTag = 'T'
 				}
 				expectTypeExpr = false
-			case !inSig && !(isVarDecl && i < varTypeStart) && !(isMultilineParam && i < multilineParamTypeStart) &&
-				!hasBracketAfter && len(word) >= 2 && word[0] >= 'A' && word[0] <= 'Z' && !isGoMutableIdentContext(text, i, j):
+			case !inSig && (!isVarDecl || i >= varTypeStart) && (!isMultilineParam || i >= multilineParamTypeStart) &&
+				!hasBracketAfter && len(word) >= 2 && word[0] >= 'A' && word[0] <= 'Z' && !checkMutable(i, j):
 				// Unqualified exported/PascalCase enum & package constants (e.g. ModelRAP, SourceECMWF, StateNormal, EOF).
 				spans = appendSpan(spans, n, Span{Start: i, End: j, FG: pal.Number})
 				expectTypeExpr = false
@@ -628,6 +686,14 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 			}
 			delimDepth++
 			braceDepth++
+			stmtStart = i + 1
+			expectTypeExpr = false
+			expectTypeAfterParen = false
+			nextBracketTag = 0
+			i++
+			continue
+		case ';':
+			stmtStart = i + 1
 			expectTypeExpr = false
 			expectTypeAfterParen = false
 			nextBracketTag = 0
@@ -649,6 +715,11 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 			nextBracketTag = 0
 			i++
 			continue
+		case '~':
+			expectTypeExpr = true
+			nextBracketTag = 0
+			i++
+			continue
 		case '<':
 			if i+1 < n && text[i+1] == '-' {
 				nextBracketTag = 0
@@ -660,7 +731,7 @@ func highlightGoLineState(text string, pal Palette, in LexState) ([]Span, LexSta
 				i++
 				continue
 			}
-			if !(expectTypeExpr && i > 0 && isIdentChar(text[i-1])) {
+			if !expectTypeExpr || i == 0 || !isIdentChar(text[i-1]) {
 				expectTypeExpr = false
 			}
 			nextBracketTag = 0
@@ -723,9 +794,10 @@ func scanGoBalancedClose(s string, openIdx int, openCh, closeCh byte) int {
 			}
 			continue
 		}
-		if ch == openCh {
+		switch ch {
+		case openCh:
 			depth++
-		} else if ch == closeCh {
+		case closeCh:
 			depth--
 			if depth == 0 {
 				return i
@@ -773,12 +845,73 @@ func isGoGenericBracketArgs(text string, bracketStart int) (endAfterBracket int,
 	if depth != 0 || j <= bracketStart+2 {
 		return 0, false
 	}
-	inner := strings.TrimSpace(text[bracketStart+1 : j-1])
-	if inner == "" || (inner[0] >= '0' && inner[0] <= '9') {
-		return 0, false
-	}
-	if hasComma || inner[0] == '*' || inner[0] == '[' || strings.HasPrefix(inner, "<-chan") {
+	if hasComma || isGoGenericBracketInner(text, bracketStart, j-1) {
 		return j, true
+	}
+	return 0, false
+}
+
+func precomputeGoBracketMap(text string, start int) map[int]int {
+	n := len(text)
+	var stack []int
+	var matches map[int]int
+	for j := start; j < n; {
+		c := text[j]
+		if c == '/' && j+1 < n && text[j+1] == '/' {
+			break
+		}
+		if c == '/' && j+1 < n && text[j+1] == '*' {
+			j += 2
+			for j+1 < n && (text[j] != '*' || text[j+1] != '/') {
+				j++
+			}
+			if j+1 < n {
+				j += 2
+				continue
+			}
+			break
+		}
+		if c == '"' || c == '\'' || c == '`' {
+			q := c
+			j++
+			for j < n {
+				if q != '`' && text[j] == '\\' && j+1 < n {
+					j += 2
+					continue
+				}
+				if text[j] == q {
+					j++
+					break
+				}
+				j++
+			}
+			continue
+		}
+		if c == '[' {
+			stack = append(stack, j)
+		} else if c == ']' && len(stack) > 0 {
+			open := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if matches == nil {
+				matches = make(map[int]int)
+			}
+			matches[open] = j
+		}
+		j++
+	}
+	return matches
+}
+
+func isGoGenericBracketInner(text string, bracketStart, closeIdx int) bool {
+	if closeIdx <= bracketStart+1 {
+		return false
+	}
+	inner := strings.TrimSpace(text[bracketStart+1 : closeIdx])
+	if inner == "" || (inner[0] >= '0' && inner[0] <= '9') {
+		return false
+	}
+	if inner[0] == '*' || inner[0] == '[' || strings.HasPrefix(inner, "<-chan") {
+		return true
 	}
 	if isIdentStart(inner[0]) {
 		k := 1
@@ -788,29 +921,29 @@ func isGoGenericBracketArgs(text string, bracketStart int) (endAfterBracket int,
 		tok := inner[:k]
 		switch tok {
 		case "map", "chan", "func", "struct", "interface":
-			return j, true
+			return true
 		}
 		if lookupGoIdent(tok) == goTokType {
-			return j, true
+			return true
 		}
 		if k < len(inner) && inner[k] == '.' && k+1 < len(inner) {
-			return j, inner[k+1] >= 'A' && inner[k+1] <= 'Z'
+			return inner[k+1] >= 'A' && inner[k+1] <= 'Z'
 		}
 		if tok[0] >= 'A' && tok[0] <= 'Z' {
-			return j, true
+			return true
+		}
+		// Check for top-level comma (multi-arg generic instantiation like f[t1, t2](...)).
+		if k < len(inner) {
+			m := k
+			for m < len(inner) && (inner[m] == ' ' || inner[m] == '\t') {
+				m++
+			}
+			if m < len(inner) && inner[m] == ',' {
+				return true
+			}
 		}
 	}
-	return 0, false
-}
-
-func isGoGenericCall(text string, bracketStart int) bool {
-	end, ok := isGoGenericBracketArgs(text, bracketStart)
-	return ok && end < len(text) && text[end] == '('
-}
-
-func isGoGenericCompositeLit(text string, bracketStart int) bool {
-	end, ok := isGoGenericBracketArgs(text, bracketStart)
-	return ok && end < len(text) && text[end] == '{'
+	return false
 }
 
 func isGoTypeStartAt(s string, k int) bool {
@@ -911,7 +1044,7 @@ func parenGroupHasNamedParams(s string, openParen, closeParen int) bool {
 // isGoSigIdentTypeFast classifies whether non-keyword identifier text[i:j] inside a Go
 // function signature [sigStart, sigEnd) is a type/type-parameter rather than a parameter name,
 // reusing the main loop's O(1) delimiter stack and caching named-parameter group checks.
-func isGoSigIdentTypeFast(text string, sigStart, sigEnd, i, j, delimDepth int, topDelim byte, delimPos *[32]int, lastParenOpen *int, lastParenHasNamed *bool) bool {
+func isGoSigIdentTypeFast(text string, sigStart, sigEnd, i, j, delimDepth int, topDelim byte, delimPos *[32]int, parenNamedPos *[32]int, parenNamedVal *[32]bool) bool {
 	if j < len(text) && text[j] == '[' {
 		return true
 	}
@@ -959,15 +1092,15 @@ func isGoSigIdentTypeFast(text string, sigStart, sigEnd, i, j, delimDepth int, t
 		return false
 	}
 	openParen := delimPos[topIdx]
-	if openParen != *lastParenOpen {
+	if openParen != parenNamedPos[topIdx] {
 		closeParen := scanGoBalancedClose(text[:sigEnd], openParen, '(', ')')
 		if closeParen < 0 {
 			closeParen = sigEnd
 		}
-		*lastParenOpen = openParen
-		*lastParenHasNamed = parenGroupHasNamedParams(text, openParen, closeParen)
+		parenNamedPos[topIdx] = openParen
+		parenNamedVal[topIdx] = parenGroupHasNamedParams(text, openParen, closeParen)
 	}
-	return !*lastParenHasNamed
+	return !parenNamedVal[topIdx]
 }
 
 func stripTrailingGoComment(s string) string {
@@ -1348,22 +1481,25 @@ func detectGoConstSpec(text string, ws int, trimmed string) (nameStart, nameEnd,
 // mutable/addressable variable position where a Go constant is illegal:
 // address-of (&Var), unary dereference (*Ptr), inc/dec (Var++/Var--), channel send (Ch <- v),
 // compound assignment (+=, |=, &^=, ...), or ":=" / "=" assignment LHS.
-func isGoMutableIdentContext(text string, identStart, identEnd int) bool {
+func isGoMutableIdentContextSpan(text string, identStart, identEnd int) (bool, int) {
 	if identStart > 0 {
 		switch text[identStart-1] {
 		case '&':
 			if identStart < 2 || (text[identStart-2] != '&' && !isIdentChar(text[identStart-2]) && text[identStart-2] != ')' && text[identStart-2] != ']') {
-				return true
+				return true, identEnd
 			}
 		case '*':
 			if identStart < 2 || (!isIdentChar(text[identStart-2]) && text[identStart-2] != ')' && text[identStart-2] != ']') {
-				return true
+				return true, identEnd
 			}
 		}
 	}
 	n := len(text)
+	if identEnd >= n {
+		return false, identEnd
+	}
 	if identEnd+1 < n && ((text[identEnd] == '+' && text[identEnd+1] == '+') || (text[identEnd] == '-' && text[identEnd+1] == '-')) {
-		return true
+		return true, identEnd
 	}
 	k := identEnd
 	for {
@@ -1380,14 +1516,14 @@ func isGoMutableIdentContext(text string, identStart, identEnd int) bool {
 				k++
 			}
 			if k == s {
-				return false
+				return false, k
 			}
 			continue
 		}
 		break
 	}
 	if k >= n {
-		return false
+		return false, k
 	}
 	if k+1 < n {
 		switch {
@@ -1395,11 +1531,11 @@ func isGoMutableIdentContext(text string, identStart, identEnd int) bool {
 			text[k] == '<' && text[k+1] == '-',
 			(text[k] == '+' || text[k] == '-' || text[k] == '*' || text[k] == '/' ||
 				text[k] == '%' || text[k] == '&' || text[k] == '|' || text[k] == '^') && text[k+1] == '=':
-			return true
+			return true, k
 		case k+2 < n && ((text[k] == '<' && text[k+1] == '<' && text[k+2] == '=') ||
 			(text[k] == '>' && text[k+1] == '>' && text[k+2] == '=') ||
 			(text[k] == '&' && text[k+1] == '^' && text[k+2] == '=')):
-			return true
+			return true, k
 		}
 	}
 	if text[k] == '=' && (k+1 >= n || text[k+1] != '=') {
@@ -1407,9 +1543,9 @@ func isGoMutableIdentContext(text string, identStart, identEnd int) bool {
 		if k > 0 {
 			prev = text[k-1]
 		}
-		return prev != '!' && prev != '<' && prev != '>'
+		return prev != '!' && prev != '<' && prev != '>', k
 	}
-	return false
+	return false, k
 }
 
 func detectGoMultilineParam(trimmed string) (typeOffset int, ok bool) {
@@ -1486,7 +1622,7 @@ func detectGoMultilineParam(trimmed string) (typeOffset int, ok bool) {
 	return typeOffset, pDepth == 0 && bDepth == 0 && brDepth == 0
 }
 
-func isGoCompositeLitFieldKey(text string, i, j, ws int, topDelim byte) bool {
+func isGoCompositeLitFieldKeyAt(text string, stmtStart, i, j, ws int, topDelim byte) bool {
 	if topDelim == '[' || topDelim == '(' || topDelim == 'T' || topDelim == 'M' || topDelim == 'A' {
 		return false
 	}
@@ -1499,10 +1635,7 @@ func isGoCompositeLitFieldKey(text string, i, j, ws int, topDelim byte) bool {
 		return false
 	}
 	// Exclude switch "case Foo:" clauses while allowing "case Foo: return Span{Start: 0}".
-	cStart := i
-	for cStart > 0 && text[cStart-1] != '{' && text[cStart-1] != ';' {
-		cStart--
-	}
+	cStart := stmtStart
 	for cStart < i && (text[cStart] == ' ' || text[cStart] == '\t') {
 		cStart++
 	}
@@ -1530,25 +1663,6 @@ func isGoCompositeLitFieldKey(text string, i, j, ws int, topDelim byte) bool {
 	return true
 }
 
-func isGoCompositeLitType(text, trimmed string, i, j int) bool {
-	n := len(text)
-	if j < n && text[j] == '{' {
-		if strings.HasPrefix(trimmed, "if ") || strings.HasPrefix(trimmed, "if\t") ||
-			strings.HasPrefix(trimmed, "for ") || strings.HasPrefix(trimmed, "for\t") ||
-			strings.HasPrefix(trimmed, "switch ") || strings.HasPrefix(trimmed, "switch\t") {
-			prev := byte(0)
-			if i > 0 {
-				prev = text[i-1]
-			}
-			if prev != '&' && prev != '.' && prev != '(' && stripTrailingGoComment(text[j+1:]) == "" {
-				return false
-			}
-		}
-		return true
-	}
-	return j < n && text[j] == '[' && isGoGenericCompositeLit(text, j)
-}
-
 func isGoParenPtrTypeConv(text string, identStart, identEnd int) bool {
 	if identEnd+1 >= len(text) || text[identEnd] != ')' || text[identEnd+1] != '(' {
 		return false
@@ -1563,7 +1677,7 @@ func isGoParenPtrTypeConv(text string, identStart, identEnd int) bool {
 	return k >= 2 && text[k-1] == '*' && text[k-2] == '('
 }
 
-func isGoCasePtrType(text string, identStart int, word string) bool {
+func isGoCasePtrTypeAt(text string, stmtStart, identStart int, word string) bool {
 	if len(word) == 0 || word[0] < 'A' || word[0] > 'Z' {
 		return false
 	}
@@ -1577,10 +1691,7 @@ func isGoCasePtrType(text string, identStart int, word string) bool {
 	if k == 0 || text[k-1] != '*' {
 		return false
 	}
-	cStart := k - 1
-	for cStart > 0 && text[cStart-1] != '{' && text[cStart-1] != ';' {
-		cStart--
-	}
+	cStart := stmtStart
 	for cStart < k && (text[cStart] == ' ' || text[cStart] == '\t') {
 		cStart++
 	}

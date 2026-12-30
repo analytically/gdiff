@@ -66,15 +66,6 @@ func scanPTXNumberEnd(text string, start int) int {
 	return scanAsmNumberEnd(text, start)
 }
 
-// highlightPTXLine lexes NVIDIA CUDA PTX (.ptx) and SASS (.sass) assembly.
-// Unlike GAS/NASM, ';' is a statement terminator (not a comment), predicates use
-// @%pN / @!%pN before mnemonics, registers use %r/%rd/%f/%p/%tid.x with arbitrary
-// indices, and hex floats use 0fXXXXXXXX / 0dXXXXXXXXXXXXXXXX.
-func highlightPTXLine(text string, pal Palette) []Span {
-	spans, _ := highlightPTXLineState(text, pal, StateNormal)
-	return spans
-}
-
 func nextPTXLexState(text string, in LexState) LexState {
 	n := len(text)
 	i := 0

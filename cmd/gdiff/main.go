@@ -1143,7 +1143,7 @@ func runReviews(ctx context.Context, args []string) int {
 `)
 		return 0
 	}
-	if len(args) > 0 && !(len(args) == 1 && args[0] == "--json") && !(len(args) <= 2 && args[0] == "approve") {
+	if len(args) > 0 && (len(args) != 1 || args[0] != "--json") && (len(args) > 2 || args[0] != "approve") {
 		fmt.Fprintln(os.Stderr, "expected reviews [--json] or reviews approve [commit]")
 		return 2
 	}

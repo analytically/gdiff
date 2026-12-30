@@ -451,24 +451,26 @@ func (a *App) handleSearchModalKey(ctx context.Context, ev *tcell.EventKey) bool
 		a.searchScroll = 0
 		a.triggerSearch(ctx)
 	case tcell.KeyLeft:
-		if a.searchScope == search.ScopeCommits {
+		switch a.searchScope {
+		case search.ScopeCommits:
 			a.searchScope = search.ScopeRepo
 			a.searchCursor = 0
 			a.searchScroll = 0
 			a.triggerSearch(ctx)
-		} else if a.searchScope == search.ScopeRepo {
+		case search.ScopeRepo:
 			a.searchScope = search.ScopeModified
 			a.searchCursor = 0
 			a.searchScroll = 0
 			a.triggerSearch(ctx)
 		}
 	case tcell.KeyRight:
-		if a.searchScope == search.ScopeModified {
+		switch a.searchScope {
+		case search.ScopeModified:
 			a.searchScope = search.ScopeRepo
 			a.searchCursor = 0
 			a.searchScroll = 0
 			a.triggerSearch(ctx)
-		} else if a.searchScope == search.ScopeRepo {
+		case search.ScopeRepo:
 			a.searchScope = search.ScopeCommits
 			a.searchCursor = 0
 			a.searchScroll = 0

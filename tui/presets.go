@@ -126,14 +126,6 @@ func (a *App) buildPresetPromptWithContext(p config.ReviewPreset, scope, extraCt
 	return b.String()
 }
 
-func (a *App) sendPresetToAgent(ctx context.Context, p config.ReviewPreset, isCommit bool) {
-	scope := "selection"
-	if isCommit {
-		scope = "commit"
-	}
-	a.sendPresetWithContext(ctx, p, scope, "")
-}
-
 func isEditPreset(p config.ReviewPreset) bool {
 	switch strings.ToLower(strings.TrimSpace(p.ID)) {
 	case "tests", "increase-coverage", "simplify", "add-to-source":

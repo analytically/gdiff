@@ -360,7 +360,11 @@ func runOpenWithScreen(ctx context.Context, rootDir, initialFile string, opts ch
 					}
 					cx = drawText(screen, cx, ry, w, fmt.Sprintf("%*s  ", gutterW-2, label), bg.Foreground(th.LineNumFG))
 				}
-				drawHighlightedRange(screen, cx, ry, w-cx, lines[li][start:end], start, scrollX, tabW, bg, spans)
+				skipCols := scrollX
+				if wrap {
+					skipCols = 0
+				}
+				drawHighlightedRange(screen, cx, ry, w-cx, lines[li][start:end], start, skipCols, tabW, bg, spans)
 			}
 		}
 
@@ -518,6 +522,9 @@ func runOpenWithScreen(ctx context.Context, rootDir, initialFile string, opts ch
 					}
 				case 'w':
 					wrap = !wrap
+					if wrap {
+						scrollX = 0
+					}
 				case 'j':
 					if focusSidebar {
 						if cursor < len(entries)-1 {

@@ -329,7 +329,7 @@ func (p rewritePlan) createCommit(msg string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	for name, value := range map[string]string{"commondir": common, "HEAD": p.base} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(value+"\n"), 0600); err != nil {
 			return "", err

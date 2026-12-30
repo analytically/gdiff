@@ -487,9 +487,7 @@ func (a *App) agentResponseStyledLines(innerW int) []styledRespLine {
 					start = len(nonEmpty) - 12
 				}
 				for _, nl := range nonEmpty[start:] {
-					for _, wl := range wrapStyledLine("  "+nl, []highlight.Span{{Start: 0, End: len("  " + nl), FG: a.theme.Muted}}, innerW) {
-						out = append(out, wl)
-					}
+					out = append(out, wrapStyledLine("  "+nl, []highlight.Span{{Start: 0, End: len("  " + nl), FG: a.theme.Muted}}, innerW)...)
 				}
 			} else {
 				snippet := nonEmpty[len(nonEmpty)-1]
@@ -972,8 +970,8 @@ func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 		return
 	}
 
-	switch {
-	case inlineRow == 0:
+	switch inlineRow {
+	case 0:
 		// Top rounded border with inline title, collapse toggle, and clickable delete/close glyph.
 		a.screen.SetContent(cx, y, '╭', nil, borderSt)
 		for c := 1; c < cardW-1; c++ {
@@ -1041,7 +1039,7 @@ func (a *App) drawInlineAgentRow(x, y, w int, cardID string, inlineRow int) {
 			})
 		}
 
-	case inlineRow == totalH-1:
+	case totalH - 1:
 		// Bottom rounded border with compact clickable actions.
 		a.screen.SetContent(cx, y, '╰', nil, borderSt)
 		for c := 1; c < cardW-1; c++ {
