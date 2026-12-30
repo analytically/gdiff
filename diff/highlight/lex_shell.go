@@ -445,6 +445,8 @@ func inferHeredocEmbedFile(openerLine, delim string, opIdx int) string {
 		return "heredoc.proto"
 	case "ZIG":
 		return "heredoc.zig"
+	case "BLOOD":
+		return "heredoc.blood"
 	case "NIX":
 		return "heredoc.nix"
 	case "DOCKER", "DOCKERFILE":
@@ -525,7 +527,7 @@ func inferHeredocEmbedFile(openerLine, delim string, opIdx int) string {
 		case ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".cu", ".cuh",
 			".go", ".py", ".js", ".ts", ".rs", ".sh", ".bash",
 			".json", ".yaml", ".yml", ".toml", ".sql", ".html", ".xml", ".css", ".md",
-			".rb", ".java", ".swift", ".kt", ".tf", ".hcl", ".proto", ".zig", ".nix":
+			".rb", ".java", ".swift", ".kt", ".tf", ".hcl", ".proto", ".zig", ".blood", ".nix":
 			return "heredoc" + ext
 		}
 	}

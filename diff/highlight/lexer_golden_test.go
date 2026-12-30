@@ -220,6 +220,19 @@ func TestSyntaxLexerGoldenCorpus(t *testing.T) {
 				`pub fn allocBuf(allocator: std.mem.Allocator, n: usize) ![]u8 { return try allocator.alloc(u8, n); }`,
 			},
 		},
+		{
+			file: "shop.blood",
+			lines: []string{
+				`namespace shop`,
+				`@derive(std.Json, Eq, Show)`,
+				`pub struct Item { name: str, price: u64, qty: u64 = 1 }`,
+				`pub fn Item.total(item: view Item) -> u64 needs { std.sys.Fs } fails { IoError } {`,
+				`    let msg = "total for $name: $$${item.price * item.qty}\n"`,
+				`    let raw = r#"raw "quote" $literal"#; let bytes = b"hi\x00"`,
+				`    item.price * item.qty // compute total`,
+				`}`,
+			},
+		},
 	}
 
 	for _, tc := range cases {

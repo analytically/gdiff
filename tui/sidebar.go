@@ -493,7 +493,7 @@ func (a *App) fileTypeColor(ext string) tcell.Color {
 		return a.theme.AddFG
 	case ".sh", ".bash", ".zsh", ".fish", ".nix", ".py", ".pyi", ".bzl", ".rs", "Shell", "Bazel":
 		return a.theme.Accent
-	case ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hxx", ".mm", ".cu", ".cuh", ".cl", ".metal", ".zig", ".zon", ".s", ".asm", ".ptx":
+	case ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hxx", ".mm", ".cu", ".cuh", ".cl", ".metal", ".zig", ".zon", ".blood", ".s", ".asm", ".ptx":
 		if pal.Type != 0 && pal.Type != tcell.ColorDefault {
 			return pal.Type
 		}

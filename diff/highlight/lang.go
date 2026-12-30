@@ -2,7 +2,7 @@ package highlight
 
 import "strings"
 
-// langID identifies one of the 26 native zero-regex highlighters (or langNone for Chroma fallback).
+// langID identifies one of the 28 native zero-regex highlighters (or langNone for Chroma fallback).
 type langID uint8
 
 const (
@@ -34,6 +34,7 @@ const (
 	langProto
 	langDockerfile
 	langZig
+	langBlood
 )
 
 // Shared compact identifier token classification flags used across domain lexers.
@@ -127,6 +128,8 @@ func detectLang(ext string) langID {
 		return langDockerfile
 	case ".zig", ".zon":
 		return langZig
+	case ".blood":
+		return langBlood
 	default:
 		return langNone
 	}
@@ -218,6 +221,7 @@ var nativeLangCacheKeys = [...]string{
 	langProto:         ":proto",
 	langDockerfile:    ":dockerfile",
 	langZig:           ":zig",
+	langBlood:         ":blood",
 }
 
 func langCacheKey(lang langID) string {
@@ -282,6 +286,8 @@ func ResolveFenceLangFile(fenceLang string) string {
 		return "fence.swift"
 	case "zig", "zon":
 		return "fence.zig"
+	case "blood":
+		return "fence.blood"
 	case "rb", "ruby", "jruby", "macruby", "rake":
 		return "fence.rb"
 	case "html", "htm", "xhtml":
@@ -381,6 +387,8 @@ func nextLangLexState(lang langID, text string, in LexState) LexState {
 		return nextCLexState(text, in)
 	case langRust:
 		return nextRustLexState(text, in)
+	case langBlood:
+		return nextBloodLexState(text, in)
 	case langJS:
 		return nextJSLexState(text, in)
 	case langPython:
@@ -432,6 +440,8 @@ func highlightLangLineState(lang langID, text string, pal Palette, in LexState) 
 		return highlightCLineState(text, pal, in)
 	case langRust:
 		return highlightRustLineState(text, pal, in)
+	case langBlood:
+		return highlightBloodLineState(text, pal, in)
 	case langJS:
 		return highlightJSLineState(text, pal, in)
 	case langPython:

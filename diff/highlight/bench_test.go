@@ -118,6 +118,7 @@ var all25FastLexBenchCases = []struct {
 	{"TSX", "view.tsx", "export const Row = ({ item }: Props): JSX.Element => <div className={`row-${item.id}`} onClick={save}>{/ok/gi.test(item.name)}</div>;"},
 	{"Python", "train.py", `@torch.no_grad() def run_step(self, x: float, limit: int = 10) -> list[str]: return [f"v={x:.3f}\n" for _ in range(limit)]`},
 	{"Zig", "alloc.zig", `pub fn allocBuf(allocator: std.mem.Allocator, bits: u12, len: usize) ![]u8 { return try allocator.alloc(u8, len); }`},
+	{"Blood", "shop.blood", `@derive(std.Json) pub fn Item.total(item: view Item) -> u64 needs { std.sys.Fs } { "n=${item.price + 1}\n"; item.price }`},
 	{"SQL", "query.sql", `SELECT u.id, COALESCE(o.payload::jsonb, '{}'::jsonb) AS data FROM "users" u LEFT JOIN orders o ON o.user_id = u.id WHERE u.active = TRUE; -- ok`},
 	{"Java", "Service.java", `@Override public final CompletableFuture<Response<User>> fetchUser(final String id, int timeoutMs) { return client.get("/users/%s\n", 2500); }`},
 	{"Swift", "ViewModel.swift", `@MainActor public func refreshItems(limit: Int = 50) async throws -> [FeedItem] { try await api.fetch(path: "/v1/\(limit)", raw: #"ok"#) }`},

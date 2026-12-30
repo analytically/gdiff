@@ -68,7 +68,7 @@ func SupportsMultilineState(filePath string) bool {
 	}
 	ext := fastExtLower(filePath)
 	switch detectLangPath(filePath, ext) {
-	case langGo, langGoMod, langMarkdown, langC, langRust, langJS, langPython, langSQL,
+	case langGo, langGoMod, langMarkdown, langC, langRust, langBlood, langJS, langPython, langSQL,
 		langJava, langSwift, langKotlin, langZig, langHTML, langCSS, langHCL,
 		langProto, langJSON, langTOML, langShell, langNix, langDockerfile,
 		langAsm, langPTX:
@@ -384,7 +384,7 @@ func (h *Highlighter) LineState(filePath, text string, in LexState) ([]Span, Lex
 		}
 	}
 
-	// Native zero-regex scanner path for all 26 built-in languages.
+	// Native zero-regex scanner path for all 28 built-in languages.
 	if lang != langNone {
 		key := langCacheKey(lang)
 		fc, ok := h.cache[key]

@@ -247,6 +247,8 @@ func commentSyntaxForMovedPath(path string) (slashLine, hashLine, dashLine, cBlo
 		".cu", ".cuh", ".cl", ".metal", ".glsl", ".rs", ".js", ".jsx", ".mjs", ".cjs",
 		".ts", ".tsx", ".java", ".kt", ".kts", ".swift", ".zig", ".proto", ".jsonc":
 		return true, false, false, true
+	case ".blood":
+		return true, false, false, false
 	case ".css", ".scss":
 		return true, false, false, true
 	case ".hcl", ".tf", ".tfvars":

@@ -59,6 +59,8 @@ func ResolveLanguageOverride(langName string) string {
 		return "override.swift"
 	case "zig", "zon":
 		return "override.zig"
+	case "blood":
+		return "override.blood"
 	case "ruby", "rb", "jruby", "rake":
 		return "override.rb"
 	case "shell", "sh", "bash", "zsh", "ksh", "dash", "ash", "fish", "gentoo-ebuild":
@@ -383,6 +385,8 @@ func mapInterpreterToFile(cmd string) string {
 		return "script.go"
 	case low == "rust-script" || low == "run-cargo-script":
 		return "script.rs"
+	case low == "blood":
+		return "script.blood"
 	case low == "make" || low == "gmake":
 		return "Makefile"
 	default:

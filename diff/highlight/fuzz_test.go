@@ -44,6 +44,7 @@ func FuzzFastLexAllLanguages(f *testing.F) {
 	f.Add(`#include <vector>`)
 	f.Add(`#define FOO(x) ((x) + 1.5e-3f)`)
 	f.Add(`kernel void k(global const half *p) { return 1'024ULL; }`)
+	f.Add(`pub fn greet(name: view str) -> str needs { std.sys.Fs } { "hi $$${name} $name" }`)
 	f.Add("\xff\xc0\"a\\")
 	f.Add("")
 
@@ -52,7 +53,7 @@ func FuzzFastLexAllLanguages(f *testing.F) {
 	h.SetPalette(pal)
 	files := []string{
 		"a.ts", "b.tsx", "c.json", "d.yaml", "e.toml", "f.sh", "g.nix", "h.py", "i.rs", "j.c", "k.cpp", "l.cl",
-		"m.sql", "n.java", "o.swift", "p.kt", "q.rb", "r.html", "s.css", "t.tf", "u.proto", "Dockerfile", "v.zig",
+		"m.sql", "n.java", "o.swift", "p.kt", "q.rb", "r.html", "s.css", "t.tf", "u.proto", "Dockerfile", "v.zig", "w.blood",
 	}
 
 	f.Fuzz(func(t *testing.T, line string) {
@@ -100,13 +101,14 @@ func FuzzHighlightLineState(f *testing.F) {
 	f.Add("x = \"hello ${\"/*\"}\"\nx = ''script ${\"''\"} tail''\nval s = \"outer ${\"inner ${\"}\"}\"}\" /*\n")
 	f.Add("let s = \"val = \\(#\")\"#)\" /*\n\\$${\"/*\"}\n")
 	f.Add("```golang\nfunc F() { /* open\nend */ }\n```\n~~~dockerfile\nRUN a \\\n\nUSER b\n~~~\n")
+	f.Add("pub fn f() { let s = r#\"open \"quote\"\nend\"#; let t = \"$$${r#\"}\"#} $x\" }\n")
 	f.Add("<script\n  lang=\"ts\">\nconst s = `a\nb`; /* c\n*/</script><style>.a { /*\n*/ }</style>\n")
 
 	h := New("github-dark-default")
 	pal := defaultPalette()
 	h.SetPalette(pal)
 	files := []string{
-		"main.go", "README.md", "kernel.cl", "engine.cpp", "lib.rs", "app.tsx", "train.py",
+		"main.go", "README.md", "kernel.cl", "engine.cpp", "lib.rs", "main.blood", "app.tsx", "train.py",
 		"q.sql", "S.java", "V.swift", "R.kt", "i.html", "App.vue", "t.css", "m.tf", "s.proto",
 		"c.jsonc", "cfg.toml", "flake.nix", "Dockerfile", "k.asm", "k.ptx",
 	}
@@ -131,6 +133,8 @@ func FuzzHighlightLineState(f *testing.F) {
 			return st == mdGoFence || st == mdDockerContFence
 		case "lib.rs":
 			return st == stateBlockComment || st == stateRawString || st == rustRaw1 || st == rustRaw2 || st == rustRaw3
+		case "main.blood":
+			return st == stateRawString || st == rustRaw1 || st == rustRaw2 || st == rustRaw3
 		case "train.py":
 			return st == stateTripleDouble || st == stateTripleSingle || st == statePyRawTripleDouble || st == statePyRawTripleSingle
 		case "q.sql":

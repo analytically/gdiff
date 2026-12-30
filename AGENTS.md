@@ -32,7 +32,7 @@ go build -o ~/.local/bin/gdiff ./cmd/gdiff
 
 - `cmd/gdiff/` — CLI entrypoint, flag parsing, help text, and black-box subprocess contract tests (`cli_test.go`).
 - `core/` — Domain models & shared configuration (`changeset`, `config`, `diag`, `linguist`, `theme`, `version`). Must not import `tui`, `vcs`, or `agent`.
-- `diff/` — Unified diff parser, token-aware word diffs, Go/JSON AST structural engine, `difft` adapter, `coverage`, `highlight` (27 zero-regex native lexers + Chroma v3 fallback), `proofs`, and `search`.
+- `diff/` — Unified diff parser, token-aware word diffs, Go/JSON AST structural engine, `difft` adapter, `coverage`, `highlight` (28 zero-regex native lexers + Chroma v3 fallback), `proofs`, and `search`.
 - `vcs/` — Git/JJ/Sapling providers, persistent `git cat-file --batch` pools, `git diff-pairs` fast-first commit loading (`vcs/git`), GitHub integration (`vcs/gh`), native FSEvents/`inotify` watching (`vcs/watch`), and rebase-safe review tracking (`vcs/reviewlog`).
 - `agent/` — JSON-RPC 2.0 ACP streaming client (`agent/acp`), external session bridges (`agent/agents`), loopback HTTP/WS daemon (`agent/session`), skills, and STML note markup.
 - `tui/` — Interactive terminal UI (`tcell` + custom DEC-2026 `fastScreen`), macOS Find Pasteboard (`kPasteboardFind`) bridge, and `tui/pager`.

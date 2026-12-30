@@ -18,11 +18,13 @@ func TestFastLexCommonLanguages(t *testing.T) {
 		{"flake.nix", `let pkgs = import nixpkgs { }; in pkgs.hello`},
 		{"train.py", `def run_step(x: int) -> None: # doc`},
 		{"lib.rs", `pub fn parse(s: &str) -> bool { true }`},
+		{"shop.blood", `pub fn greet(name: view str) -> str { "hello, $name" }`},
 		// Edge cases: trailing escape / unclosed strings / comments must never panic.
 		{"edge.ts", `const s = "trailing\`},
 		{"edge.py", `x = 'unclosed\`},
 		{"edge.rs", `/* unclosed block comment`},
 		{"edge.nix", `${UNCLOSED`},
+		{"edge.blood", `let s = "${UNCLOSED`},
 	}
 	for _, tc := range cases {
 		spans := h.Line(tc.file, tc.line)

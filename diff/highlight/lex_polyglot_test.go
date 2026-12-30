@@ -692,7 +692,7 @@ func TestPolyglotMarkdownFencesAndHTMLScriptStyle(t *testing.T) {
 	}
 
 	// 3. SupportsMultilineState coverage check across all stateful modes.
-	for _, f := range []string{"a.go", "README.md", "k.cu", "lib.rs", "app.tsx", "api.py", "q.sql", "A.java", "V.swift", "R.kt", "m.zig", "App.vue", "a.scss", "m.tf", "s.proto", "c.jsonc", "c.toml", "run.sh", "flake.nix", "Dockerfile", "k.s", "k.ptx", "plug.ex"} {
+	for _, f := range []string{"a.go", "README.md", "k.cu", "lib.rs", "main.blood", "app.tsx", "api.py", "q.sql", "A.java", "V.swift", "R.kt", "m.zig", "App.vue", "a.scss", "m.tf", "s.proto", "c.jsonc", "c.toml", "run.sh", "flake.nix", "Dockerfile", "k.s", "k.ptx", "plug.ex"} {
 		if !SupportsMultilineState(f) {
 			t.Fatalf("expected SupportsMultilineState(%q) == true", f)
 		}
